@@ -17,6 +17,8 @@ struct AppOptions
     std::optional<std::filesystem::path> capturePath;
     // Simulated input: the player runs, sprints and jumps on its own (for automated testing).
     bool autopilot = false;
+    // Start next to the landmark (tea table) instead of the spawn point.
+    bool startAtLandmark = false;
     // Initial player camera distance (0 = first person).
     std::optional<float> cameraDistance;
     // Initial debug view (see gfx::DebugView).

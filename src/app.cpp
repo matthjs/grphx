@@ -78,6 +78,8 @@ int run(AppOptions const &options)
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
         PlayerCamera playerCamera;
+        if (options.startAtLandmark)
+            player.teleport(world.landmark() + glm::vec3(0.0f, 0.5f, -4.0f));
         if (options.cameraDistance)
             playerCamera.setDistance(*options.cameraDistance);
 
@@ -137,8 +139,8 @@ int run(AppOptions const &options)
                     if (ImGui::Button("Respawn (R)"))
                         respawn();
                     ImGui::SameLine();
-                    if (ImGui::Button("Teleport to ruins"))
-                        player.teleport(world.ruinsCenter() + glm::vec3(0, 2, 0));
+                    if (ImGui::Button("Teleport to tea table"))
+                        player.teleport(world.landmark() + glm::vec3(0, 2, 0));
                 }
                 if (ImGui::CollapsingHeader("Player camera"))
                 {

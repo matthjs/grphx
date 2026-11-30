@@ -21,9 +21,9 @@ namespace grphx
 namespace
 {
 
-glm::vec3 const kStone(0.86f, 0.84f, 0.79f);
+glm::vec3 const kPorcelain(0.93f, 0.93f, 0.91f);
+glm::vec3 const kTeaBlue(0.55f, 0.66f, 0.86f);
 glm::vec3 const kRock(0.52f, 0.51f, 0.48f);
-glm::vec3 const kWood(0.66f, 0.47f, 0.27f);
 
 float uniform(std::mt19937 &rng, float lo, float hi)
 {
@@ -62,7 +62,7 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
 
     d_spawn = {0.0f, d_terrain.heightAt(0.0f, 0.0f) + 0.2f, 0.0f};
 
-    buildRuins(renderer);
+    buildTeaParty(renderer);
     buildRocks(renderer, seed);
     buildDynamicObjects(renderer);
     physics.system().OptimizeBroadPhase();
@@ -80,7 +80,7 @@ bool World::findSpot(
         float const z = uniform(rng, -range, range);
         if (glm::length(glm::vec2(x, z)) < minDistanceFromSpawn)
             continue;
-        if (glm::length(glm::vec2(x - d_ruinsCenter.x, z - d_ruinsCenter.z)) < 20.0f)
+        if (glm::length(glm::vec2(x - d_landmark.x, z - d_landmark.z)) < 12.0f)
             continue;
         if (1.0f - d_terrain.normalAt(x, z).y > maxSlope)
             continue;
@@ -137,153 +137,95 @@ void World::buildRocks(gfx::Renderer &renderer, uint32_t seed)
             glm::angleAxis(yaw, glm::vec3(0, 1, 0)));
     };
 
-    for (size_t idx = 0; idx < 110; ++idx)
+    for (size_t idx = 0; idx < 14; ++idx)
     {
         glm::vec3 p;
         if (findSpot(rng, 12.0f, 0.45f, p))
             place(p, uniform(rng, 0.4f, 1.0f) * uniform(rng, 0.6f, 2.8f));
     }
     // A few big boulders to climb on, near the spawn.
-    for (size_t idx = 0; idx < 4; ++idx)
+    for (size_t idx = 0; idx < 2; ++idx)
     {
         float const angle = uniform(rng, 0.0f, glm::two_pi<float>());
         float const distance = uniform(rng, 16.0f, 30.0f);
         float const x = std::cos(angle) * distance;
         float const z = std::sin(angle) * distance;
-        place({x, d_terrain.heightAt(x, z), z}, uniform(rng, 2.5f, 4.0f));
+        place({x, d_terrain.heightAt(x, z), z}, uniform(rng, 1.8f, 2.6f));
     }
 }
 
-void World::buildRuins(gfx::Renderer &renderer)
+void World::buildTeaParty(gfx::Renderer &renderer)
 {
-    // Put the ruins on the highest point found in a ring around the spawn: a landmark to run
-    // towards.
+    // A white tea table with two chairs on the highest point found in a ring around the spawn:
+    // a landmark to run towards.
     // NOLINTNEXTLINE(bugprone-random-generator-seed): the world must be identical every run
     std::mt19937 rng(42);
     float bestHeight = -1e9f;
     for (size_t idx = 0; idx < 400; ++idx)
     {
         float const angle = uniform(rng, 0.0f, glm::two_pi<float>());
-        float const distance = uniform(rng, 60.0f, 120.0f);
+        float const distance = uniform(rng, 50.0f, 110.0f);
         float const x = std::cos(angle) * distance;
         float const z = std::sin(angle) * distance;
-        float const h = d_terrain.heightAt(x, z);
-        if (h > bestHeight)
+        float const height = d_terrain.heightAt(x, z);
+        if (height > bestHeight)
         {
-            bestHeight = h;
-            d_ruinsCenter = {x, h, z};
+            bestHeight = height;
+            d_landmark = {x, height, z};
         }
     }
 
-    // Platform: a flat stone floor whose sides are buried in the hill.
-    float const floorTop = d_ruinsCenter.y + 0.4f;
+    // Table: round top on a single pedestal, with a tea set.
     {
         MeshBuilder b;
-        b.box({0, -2.0f, 0}, {11.0f, 2.0f, 11.0f}, kStone * 0.92f);
-        glm::vec3 const center = {d_ruinsCenter.x, floorTop, d_ruinsCenter.z};
-        d_statics.push_back(
-            {renderer.uploadMesh(b.data()), glm::translate(glm::mat4(1.0f), center)});
+        b.cylinder({0, 0, 0}, 0.28f, 0.03f, 20, kPorcelain);
+        b.cylinder({0, 0.03f, 0}, 0.05f, 0.67f, 10, kPorcelain);
+        b.cylinder({0, 0.70f, 0}, 0.60f, 0.04f, 28, kPorcelain);
+        b.blob({0.08f, 0.82f, -0.05f}, 0.09f, 2, kPorcelain, {}, {1.2f, 0.9f, 1.2f}); // teapot
+        b.cylinder({0.08f, 0.89f, -0.05f}, 0.035f, 0.03f, 10, kTeaBlue);              // its lid
+        b.cone({0.19f, 0.80f, -0.05f}, 0.025f, 0.08f, 8, kPorcelain);                 // spout
+        for (float const side : {-1.0f, 1.0f})
+        {
+            b.cylinder({side * 0.32f, 0.74f, 0.1f}, 0.07f, 0.01f, 16, kTeaBlue); // saucer
+            b.cylinder({side * 0.32f, 0.75f, 0.1f}, 0.035f, 0.05f, 12, kPorcelain, 1.2f);
+        }
+        float const ground = d_terrain.heightAt(d_landmark.x, d_landmark.z);
+        glm::vec3 const position{d_landmark.x, ground, d_landmark.z};
+        d_statics.push_back({renderer.uploadMesh(b.data()), placement(position, 0.3f, 1.0f)});
         d_physics.addStatic(
-            createShape(JPH::BoxShapeSettings({11.0f, 2.0f, 11.0f})),
-            center + glm::vec3(0, -2.0f, 0));
+            createShape(JPH::CylinderShapeSettings(0.37f, 0.6f)),
+            position + glm::vec3(0, 0.37f, 0));
     }
 
-    // Pillar meshes: a full one and a broken one.
-    auto pillarMesh = [&](float height)
+    // Two chairs facing the table from either side.
+    MeshBuilder chair;
+    chair.box({0, 0.45f, 0}, {0.22f, 0.025f, 0.22f}, kPorcelain);
+    for (float const x : {-0.18f, 0.18f})
     {
-        MeshBuilder b;
-        b.box({0, 0.2f, 0}, {0.85f, 0.2f, 0.85f}, kStone * 0.95f);
-        b.cylinder({0, 0.4f, 0}, 0.55f, height, 10, kStone, 0.92f);
-        if (height > 4.0f)
-            b.box({0, height + 0.6f, 0}, {0.8f, 0.2f, 0.8f}, kStone * 0.95f);
-        return renderer.uploadMesh(b.data());
-    };
-    gfx::MeshId const fullPillar = pillarMesh(5.0f);
-    gfx::MeshId const brokenPillar = pillarMesh(2.6f);
-
-    // A ring of pillars, some broken.
-    for (size_t idx = 0; idx < 12; ++idx)
-    {
-        float const angle = glm::two_pi<float>() * static_cast<float>(idx) / 12.0f;
-        glm::vec3 const p = {
-            d_ruinsCenter.x + std::cos(angle) * 8.5f,
-            floorTop,
-            d_ruinsCenter.z + std::sin(angle) * 8.5f};
-        bool const broken = idx % 3 == 1;
-        if (idx == 4)
-            continue; // a gap: this one has fallen over (below)
-        d_statics.push_back(
-            {broken ? brokenPillar : fullPillar, glm::translate(glm::mat4(1.0f), p)});
-        float const height = broken ? 3.0f : 5.8f;
-        d_physics.addStatic(
-            createShape(JPH::CylinderShapeSettings(height * 0.5f, 0.7f)),
-            p + glm::vec3(0, height * 0.5f, 0));
+        for (float const z : {-0.18f, 0.18f})
+            chair.cylinder({x, 0, z}, 0.02f, 0.45f, 8, kPorcelain);
+        chair.cylinder({x, 0.45f, -0.2f}, 0.02f, 0.5f, 8, kPorcelain); // backrest posts
     }
+    chair.box({0, 0.85f, -0.2f}, {0.2f, 0.06f, 0.015f}, kPorcelain);
+    gfx::MeshId const chairMesh = renderer.uploadMesh(chair.data());
+    JPH::ShapeRefC const chairShape = createShape(JPH::BoxShapeSettings({0.24f, 0.47f, 0.24f}));
 
-    // The fallen pillar, lying across the floor.
+    for (float const side : {-1.0f, 1.0f})
     {
-        float const angle = glm::two_pi<float>() * 4.0f / 12.0f;
-        glm::vec3 const p = {
-            d_ruinsCenter.x + std::cos(angle) * 5.0f,
-            floorTop + 0.55f,
-            d_ruinsCenter.z + std::sin(angle) * 5.0f};
-        glm::quat const rotation = glm::angleAxis(angle + 0.4f, glm::vec3(0, 1, 0)) *
-            glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 0, 1));
-        glm::mat4 model = glm::translate(glm::mat4(1.0f), p) * glm::mat4_cast(rotation) *
-            glm::translate(glm::mat4(1.0f), {0, -2.9f, 0});
-        d_statics.push_back({fullPillar, model});
-        d_physics.addStatic(createShape(JPH::CylinderShapeSettings(2.9f, 0.6f)), p, rotation);
-    }
-
-    // An archway in the middle.
-    {
-        MeshBuilder b;
-        b.box({-2.2f, 2.5f, 0}, {0.6f, 2.5f, 0.6f}, kStone);
-        b.box({2.2f, 2.5f, 0}, {0.6f, 2.5f, 0.6f}, kStone);
-        b.box({0, 5.4f, 0}, {3.2f, 0.45f, 0.75f}, kStone * 0.96f);
-        glm::vec3 const base = {d_ruinsCenter.x, floorTop, d_ruinsCenter.z};
-        d_statics.push_back({renderer.uploadMesh(b.data()), glm::translate(glm::mat4(1.0f), base)});
+        float const yaw = 0.3f + side * glm::half_pi<float>();
+        glm::vec3 const offset{std::cos(0.3f) * side * 1.0f, 0.0f, -std::sin(0.3f) * side * 1.0f};
+        float const x = d_landmark.x + offset.x;
+        float const z = d_landmark.z + offset.z;
+        glm::vec3 const position{x, d_terrain.heightAt(x, z), z};
+        d_statics.push_back({chairMesh, placement(position, yaw, 1.0f)});
         d_physics.addStatic(
-            createShape(JPH::BoxShapeSettings({0.6f, 2.5f, 0.6f})),
-            base + glm::vec3(-2.2f, 2.5f, 0));
-        d_physics.addStatic(
-            createShape(JPH::BoxShapeSettings({0.6f, 2.5f, 0.6f})),
-            base + glm::vec3(2.2f, 2.5f, 0));
-        d_physics.addStatic(
-            createShape(JPH::BoxShapeSettings({3.2f, 0.45f, 0.75f})), base + glm::vec3(0, 5.4f, 0));
+            chairShape, position + glm::vec3(0, 0.47f, 0), glm::angleAxis(yaw, glm::vec3(0, 1, 0)));
     }
 }
 
 void World::buildDynamicObjects(gfx::Renderer &renderer)
 {
-    // Crates: a small pyramid in front of the spawn, to push and knock over.
-    MeshBuilder crateBuilder;
-    crateBuilder.box({0, 0, 0}, {0.5f, 0.5f, 0.5f}, kWood);
-    crateBuilder.box({0, 0, 0.5f}, {0.42f, 0.42f, 0.02f}, kWood * 0.8f); // darker panels
-    crateBuilder.box({0, 0, -0.5f}, {0.42f, 0.42f, 0.02f}, kWood * 0.8f);
-    gfx::MeshId const crateMesh = renderer.uploadMesh(crateBuilder.data());
-    JPH::ShapeRefC const crateShape = createShape(JPH::BoxShapeSettings({0.5f, 0.5f, 0.5f}));
-
-    glm::vec2 const pyramid = {3.0f, 12.0f};
-    float const ground = d_terrain.heightAt(pyramid.x, pyramid.y);
-    for (size_t row = 0; row < 4; ++row)
-    {
-        for (size_t idx = 0; idx < 4 - row; ++idx)
-        {
-            glm::vec3 const p = {
-                pyramid.x +
-                    (static_cast<float>(idx) - (3.0f - static_cast<float>(row)) * 0.5f) * 1.05f,
-                ground + 0.55f + static_cast<float>(row) * 1.02f,
-                pyramid.y};
-            d_dynamics.push_back(
-                {crateMesh,
-                 d_physics.addDynamic(crateShape, p, glm::quat(1, 0, 0, 0), 15.0f),
-                 p,
-                 glm::quat(1, 0, 0, 0)});
-        }
-    }
-
-    // Big balls to kick around.
+    // A few big balls to kick around near the spawn.
     glm::vec3 const ballColors[] = {
         {0.85f, 0.35f, 0.3f}, {0.3f, 0.5f, 0.85f}, {0.95f, 0.8f, 0.3f}, {0.9f, 0.9f, 0.92f}};
     JPH::ShapeRefC const ballShape = createShape(JPH::SphereShapeSettings(0.7f));
@@ -293,11 +235,11 @@ void World::buildDynamicObjects(gfx::Renderer &renderer)
         b.blob({0, 0, 0}, 0.7f, 2, ballColors[idx]);
         float const x = -6.0f + static_cast<float>(idx) * 2.0f;
         float const z = 8.0f;
-        glm::vec3 const p = {x, d_terrain.heightAt(x, z) + 1.0f, z};
+        glm::vec3 const position = {x, d_terrain.heightAt(x, z) + 1.0f, z};
         d_dynamics.push_back(
             {renderer.uploadMesh(b.data()),
-             d_physics.addDynamic(ballShape, p, glm::quat(1, 0, 0, 0), 8.0f, 0.8f),
-             p,
+             d_physics.addDynamic(ballShape, position, glm::quat(1, 0, 0, 0), 8.0f, 0.8f),
+             position,
              glm::quat(1, 0, 0, 0)});
     }
 }
@@ -310,8 +252,8 @@ gfx::GrassField World::grassField() const
         d_terrain.samples(),
         d_terrain.spacing(),
         {origin.x, origin.z},
-        {d_ruinsCenter.x, d_ruinsCenter.z},
-        {11.2f, 11.2f}};
+        {0.0f, 0.0f},
+        {0.0f, 0.0f}};
 }
 
 void World::collectDraws(std::vector<gfx::DrawItem> &out) const

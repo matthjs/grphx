@@ -122,11 +122,12 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
     // --- Blade shape ---
     float patch = meadowPatch(rootXZ);
-    float height = push.blade.y * lerp(0.55, 1.35, random(cell, 3)) * lerp(0.7, 1.2, patch)
+    // Little per-blade variation: the field should read as one soft surface, not as noise.
+    float height = push.blade.y * lerp(0.8, 1.2, random(cell, 3)) * lerp(0.9, 1.1, patch)
         * ringScale;
     float yaw = random(cell, 4) * 6.2831853;
     float3 across = float3(cos(yaw), 0.0, sin(yaw));
-    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.4, random(cell, 5));
+    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.25, random(cell, 5));
 
     // Wind: slow travelling gusts plus a little per-blade flutter.
     float2 windDirection = normalize(float2(1.0, 0.35));
@@ -162,13 +163,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float3 normal = normalize(cross(across, along));
     if (dot(normal, scene.cameraPos.xyz - root) < 0.0)
         normal = -normal;
-    normal = normalize(normal + across * side * 0.3 + float3(0.0, 0.6, 0.0));
+    // Mostly pointing up: neighbouring blades shade alike, which keeps the field calm.
+    normal = normalize(lerp(normal, float3(0.0, 1.0, 0.0), 0.75));
 
-    // Color: lush or dry depending on the patch, dark at the root.
-    float3 lush = float3(0.13, 0.32, 0.05);
-    float3 dry = float3(0.40, 0.42, 0.12);
-    float3 tip = lerp(lush, dry, saturate(patch * 1.4 - 0.55)) * lerp(0.8, 1.2, random(cell, 7));
-    output.color = lerp(tip * 0.3, tip, t);
+    // Color: a vivid green with gentle patches. Gusts bend the blades and catch the light,
+    // sending bright waves across the meadow.
+    float3 lush = float3(0.10, 0.34, 0.04);
+    float3 fresh = float3(0.20, 0.42, 0.06);
+    float3 tip = lerp(lush, fresh, patch) * lerp(0.94, 1.06, random(cell, 7));
+    tip *= 1.0 + 0.35 * gust * push.blade.w * t;
+    output.color = lerp(tip * 0.55, tip, t);
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
     output.worldPos = position;
@@ -190,10 +194,10 @@ float4 fragmentMain(VSOut input) : SV_Target
     // Grass is thin: light passes through when looking towards the sun.
     float3 toCamera = normalize(scene.cameraPos.xyz - input.worldPos);
     float diffuse = saturate(dot(n, l)) * 0.7 + 0.3 * saturate(l.y);
-    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.8;
-    float occlusion = lerp(0.3, 1.0, input.height); // denser, darker near the ground
+    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.4;
+    float occlusion = lerp(0.55, 1.0, input.height); // a bit darker near the ground
 
-    float3 direct = scene.sunColor.rgb * (diffuse + translucency) * shadow * lerp(0.5, 1.0, input.height);
+    float3 direct = scene.sunColor.rgb * (diffuse + translucency) * shadow * lerp(0.7, 1.0, input.height);
     float3 color = input.color * (direct + ambientLight(scene, n) * occlusion);
     return float4(applyFog(scene, color, input.worldPos), 1.0);
 }

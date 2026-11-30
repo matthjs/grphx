@@ -22,7 +22,8 @@ void printUsage()
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
-        "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion");
+        "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion\n"
+        "  --start-at-landmark   start next to the tea table");
 }
 
 } // namespace
@@ -52,6 +53,8 @@ int main(int argc, char **argv)
         }
         else if (arg == "--dev")
             options.devModeVisible = true;
+        else if (arg == "--start-at-landmark")
+            options.startAtLandmark = true;
         else if (arg == "--autopilot")
             options.autopilot = true;
         else if (arg == "--debug-view" and hasValue)

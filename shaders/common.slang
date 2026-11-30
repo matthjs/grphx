@@ -20,7 +20,7 @@ public struct SceneData
     public float4 skyHorizon;
     public float4 groundColor;
     public float4 player;   // xyz: player position, w: grass interaction radius (0 = none)
-    public float4 lighting; // x: sky light intensity, y: fog height falloff
+    public float4 lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
     public float time;
     public float fogDensity;
     public int shadingStyle;

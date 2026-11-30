@@ -14,9 +14,9 @@ struct TerrainSettings
 {
     uint32_t samples = 256; // grid resolution per side (power of 2 for the physics heightfield)
     float    spacing = 2.0f; // metres between samples
-    float    hillHeight = 26.0f; // amplitude of the rolling hills
-    float    hillScale = 170.0f; // metres per noise period: larger = broader hills
-    float    rimHeight = 45.0f; // hills rising at the world edge
+    float    hillHeight = 18.0f; // amplitude of the rolling hills
+    float    hillScale = 260.0f; // metres per noise period: larger = broader hills
+    float    rimHeight = 32.0f; // hills rising at the world edge
     uint32_t seed = 1337;
 };
 

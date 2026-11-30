@@ -197,6 +197,8 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat(
             "Fog density", &s.fogDensity, 0.0f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("Fog height falloff", &s.fogHeightFalloff, 0.0f, 0.2f);
+        ImGui::SliderFloat("Cloud coverage", &s.cloudCoverage, 0.0f, 1.0f);
+        ImGui::SliderFloat("Cloud speed", &s.cloudSpeed, 0.0f, 5.0f);
     }
 
     if (ImGui::CollapsingHeader("Shadows, AO & grass", ImGuiTreeNodeFlags_DefaultOpen))

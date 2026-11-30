@@ -27,16 +27,16 @@ Terrain::Terrain(TerrainSettings const &settings) :
             // Broad rolling hills plus a little small-scale variation.
             float const hills = noise.fbm(wx / settings.hillScale, wz / settings.hillScale, 4) *
                 settings.hillHeight;
-            float const detail = noise.fbm(wx / 23.0f + 100.0f, wz / 23.0f, 2) * 1.2f;
+            float const detail = noise.fbm(wx / 23.0f + 100.0f, wz / 23.0f, 2) * 0.4f;
 
             // Keep the spawn area gentle.
             float const fromCenter = std::sqrt(wx * wx + wz * wz);
             float const spawnFlatten = std::clamp((fromCenter - 10.0f) / 40.0f, 0.25f, 1.0f);
 
-            // Hills rise towards the edge of the world, enclosing the meadow.
-            float const edge = std::max(std::abs(wx), std::abs(wz)) / half;
+            // Hills rise towards the edge of the world, enclosing the meadow in a round bowl.
+            float const edge = std::sqrt(wx * wx + wz * wz) / half;
             float const rim =
-                std::pow(std::clamp((edge - 0.72f) / 0.28f, 0.0f, 1.0f), 2.0f) * settings.rimHeight;
+                std::pow(std::clamp((edge - 0.75f) / 0.3f, 0.0f, 1.0f), 2.0f) * settings.rimHeight;
 
             d_heights[static_cast<size_t>(z) * n + x] = (hills + detail) * spawnFlatten + rim;
         }
@@ -86,9 +86,9 @@ gfx::MeshData Terrain::buildMesh() const
     gfx::MeshData mesh;
     mesh.vertices.reserve(static_cast<size_t>(n) * n);
 
-    glm::vec3 const lushGrass(0.09f, 0.22f, 0.04f);
-    glm::vec3 const brightGrass(0.14f, 0.28f, 0.06f);
-    glm::vec3 const dryGrass(0.26f, 0.28f, 0.09f);
+    glm::vec3 const lushGrass(0.08f, 0.26f, 0.03f);
+    glm::vec3 const brightGrass(0.14f, 0.32f, 0.05f);
+    glm::vec3 const dryGrass(0.18f, 0.30f, 0.06f);
     glm::vec3 const dirt(0.22f, 0.20f, 0.11f);
 
     for (uint32_t z = 0; z < n; ++z)

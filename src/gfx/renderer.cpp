@@ -32,11 +32,12 @@ struct alignas(16) SceneData
     glm::vec4 skyHorizon;
     glm::vec4 groundColor;
     glm::vec4 player;   // xyz: player position, w: grass interaction radius
-    glm::vec4 lighting; // x: sky light intensity, y: fog height falloff
-    float     time;
-    float     fogDensity;
-    int       shadingStyle;
-    int       debugView;
+    glm::vec4
+        lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
+    float time;
+    float fogDensity;
+    int   shadingStyle;
+    int   debugView;
 
     glm::mat4 shadowViewProj[4];
     glm::vec4 cascadeSplits; // view depth where each cascade ends
@@ -651,7 +652,11 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.skyHorizon = glm::vec4(settings.skyHorizon, 1.0f);
     scene.groundColor = glm::vec4(settings.groundColor, 1.0f);
     scene.player = input.player;
-    scene.lighting = glm::vec4(settings.skyLightIntensity, settings.fogHeightFalloff, 0.0f, 0.0f);
+    scene.lighting = glm::vec4(
+        settings.skyLightIntensity,
+        settings.fogHeightFalloff,
+        settings.cloudCoverage,
+        settings.cloudSpeed);
     scene.time = input.time;
     scene.fogDensity = settings.fogDensity;
     scene.shadingStyle = static_cast<int>(settings.shadingStyle);

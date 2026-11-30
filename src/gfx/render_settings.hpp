@@ -29,24 +29,30 @@ enum class DebugView : int
     AmbientOcclusion = 4
 };
 
-// Everything the dev mode can tweak live. Defaults: a clear, warm afternoon.
+// Everything the dev mode can tweak live. Defaults: a bright, clear, dreamlike meadow.
 struct RenderSettings
 {
     // Sky
-    glm::vec3 skyZenith{0.18f, 0.38f, 0.82f};
-    glm::vec3 skyHorizon{0.60f, 0.74f, 0.90f};
+    glm::vec3 skyZenith{0.08f, 0.27f, 0.80f};
+    glm::vec3 skyHorizon{0.55f, 0.76f, 1.00f};
     glm::vec3 groundColor{0.28f, 0.42f, 0.16f}; // light bounced up from the ground
 
     // Sun
     float     sunAzimuthDegrees = 35.0f;
-    float     sunElevationDegrees = 32.0f;
-    glm::vec3 sunColor{1.0f, 0.92f, 0.80f};
-    float     sunIntensity = 2.8f;
-    float     skyLightIntensity = 0.55f; // ambient light from the sky dome
+    float     sunElevationDegrees = 48.0f;
+    glm::vec3 sunColor{1.0f, 0.96f, 0.90f};
+    float     sunIntensity = 3.0f;
+    float skyLightIntensity =
+        0.6f; // ambient light from the sky dome // ambient light from the sky dome
 
     // Atmosphere: exponential height fog
-    float fogDensity = 0.0025f;
-    float fogHeightFalloff = 0.045f; // larger: fog hugs the valleys more
+    float fogDensity = 0.0012f;
+    float fogHeightFalloff =
+        0.03f; // larger: fog hugs the valleys more // larger: fog hugs the valleys more
+
+    // Clouds
+    float cloudCoverage = 0.5f; // 0 = clear sky, 1 = overcast
+    float cloudSpeed = 1.0f;
 
     // Shadows: cascaded shadow maps from the sun
     bool  shadows = true;
@@ -61,7 +67,7 @@ struct RenderSettings
     // Grass
     bool  grass = true;
     float grassDensity = 1.0f;
-    float grassHeight = 0.55f; // metres, average blade height
+    float grassHeight = 0.38f; // metres, average blade height // metres, average blade height
     float windStrength = 1.0f;
 
     // Shading and output
