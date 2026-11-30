@@ -78,6 +78,7 @@ Context::Context(SDL_Window *window, bool enableValidation)
     features.shaderInt64 = VK_TRUE;      // needed for GPU pointers
     features.fillModeNonSolid = VK_TRUE; // wireframe debug view
     features.samplerAnisotropy = VK_TRUE;
+    features.shaderStorageImageWriteWithoutFormat = VK_TRUE; // compute writes to any format
 
     vkb::PhysicalDeviceSelector selector{d_vkbInstance};
     auto physicalResult = selector.set_surface(d_surface)
@@ -182,14 +183,18 @@ void Context::invalidate(Buffer const &buffer)
 }
 
 Image Context::createImage(
-    VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect)
+    VkExtent2D extent,
+    VkFormat format,
+    VkImageUsageFlags usage,
+    VkImageAspectFlags aspect,
+    uint32_t layers)
 {
     VkImageCreateInfo imageInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.format = format;
     imageInfo.extent = {extent.width, extent.height, 1};
     imageInfo.mipLevels = 1;
-    imageInfo.arrayLayers = 1;
+    imageInfo.arrayLayers = layers;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.usage = usage;
@@ -207,11 +212,23 @@ Image Context::createImage(
 
     VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     viewInfo.image = image.image;
-    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = format;
-    viewInfo.subresourceRange = {aspect, 0, 1, 0, 1};
+    viewInfo.subresourceRange = {aspect, 0, 1, 0, layers};
     VK_CHECK(vkCreateImageView(d_device, &viewInfo, nullptr, &image.view));
     return image;
+}
+
+VkImageView Context::createLayerView(Image const &image, VkImageAspectFlags aspect, uint32_t layer)
+{
+    VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.image = image.image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = image.format;
+    viewInfo.subresourceRange = {aspect, 0, 1, layer, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateImageView(d_device, &viewInfo, nullptr, &view));
+    return view;
 }
 
 void Context::destroyImage(Image &image)

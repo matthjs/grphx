@@ -73,6 +73,7 @@ int run(AppOptions const &options)
         // --- Game world ---
         Physics physics;
         World world(renderer, physics, 1337);
+        renderer.setGrassField(world.grassField());
         SkinnedModel const characterModel = buildMannequin(1.8f);
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
@@ -81,6 +82,8 @@ int run(AppOptions const &options)
             playerCamera.setDistance(*options.cameraDistance);
 
         gfx::RenderSettings settings;
+        if (options.debugView)
+            settings.debugView = static_cast<gfx::DebugView>(*options.debugView);
         FlyCamera flyCamera;
         bool freeCamera = false;
         bool mouseLook = false;     // right mouse held while dev mode is open
@@ -313,8 +316,7 @@ int run(AppOptions const &options)
             frameInput.settings = &settings;
             frameInput.draws = draws;
             frameInput.joints = player.jointMatrices();
-            frameInput.blobShadow =
-                showPlayer ? glm::vec4(player.position(), 0.6f) : glm::vec4(0.0f);
+            frameInput.player = glm::vec4(player.position(), 1.2f); // grass bends within 1.2 m
             frameInput.overlay = [&](VkCommandBuffer cmd) { devUI.record(cmd); };
             if (screenshotRequested)
                 frameInput.capturePath = screenshotPath();
@@ -329,12 +331,13 @@ int run(AppOptions const &options)
             {
                 glm::vec3 const p = player.position();
                 log::info(
-                    "Player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}",
+                    "Player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}, GPU {:.2f} ms",
                     p.x,
                     p.y,
                     p.z,
                     player.horizontalSpeed(),
-                    player.grounded() ? "grounded" : "airborne");
+                    player.grounded() ? "grounded" : "airborne",
+                    renderer.gpuFrameMs());
                 running = false;
             }
         }

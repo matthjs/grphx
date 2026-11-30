@@ -86,10 +86,10 @@ gfx::MeshData Terrain::buildMesh() const
     gfx::MeshData mesh;
     mesh.vertices.reserve(static_cast<size_t>(n) * n);
 
-    glm::vec3 const lushGrass(0.20f, 0.50f, 0.13f);
-    glm::vec3 const brightGrass(0.42f, 0.66f, 0.20f);
-    glm::vec3 const dryGrass(0.58f, 0.62f, 0.28f);
-    glm::vec3 const dirt(0.42f, 0.34f, 0.24f);
+    glm::vec3 const lushGrass(0.09f, 0.22f, 0.04f);
+    glm::vec3 const brightGrass(0.14f, 0.28f, 0.06f);
+    glm::vec3 const dryGrass(0.26f, 0.28f, 0.09f);
+    glm::vec3 const dirt(0.22f, 0.20f, 0.11f);
 
     for (uint32_t z = 0; z < n; ++z)
     {
@@ -107,7 +107,7 @@ gfx::MeshData Terrain::buildMesh() const
             glm::vec3 color =
                 glm::mix(lushGrass, brightGrass, std::clamp(patch * 1.4f - 0.2f, 0.0f, 1.0f));
             color = glm::mix(color, dryGrass, dry * 0.6f);
-            float const steep = std::clamp((1.0f - normal.y - 0.18f) * 4.0f, 0.0f, 1.0f);
+            float const steep = std::clamp((1.0f - normal.y - 0.3f) * 3.0f, 0.0f, 0.7f);
             color = glm::mix(color, dirt, steep);
 
             mesh.vertices.push_back(

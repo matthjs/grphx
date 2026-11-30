@@ -21,7 +21,8 @@ void printUsage()
         "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
-        "  --camera-distance <m> initial camera distance, 0 = first person");
+        "  --camera-distance <m> initial camera distance, 0 = first person\n"
+        "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion");
 }
 
 } // namespace
@@ -53,6 +54,8 @@ int main(int argc, char **argv)
             options.devModeVisible = true;
         else if (arg == "--autopilot")
             options.autopilot = true;
+        else if (arg == "--debug-view" and hasValue)
+            options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
             options.cameraDistance = std::stof(std::string(argv[++idx]));
         else if (arg == "--capture" and hasValue)

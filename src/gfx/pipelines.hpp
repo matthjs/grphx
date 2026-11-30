@@ -10,7 +10,7 @@ namespace grphx::gfx
 struct GraphicsPipelineDesc
 {
     Spirv const *vertex = nullptr;
-    Spirv const *fragment = nullptr;
+    Spirv const *fragment = nullptr; // none: depth-only pipeline
     char const  *vertexEntry = "vertexMain";
     char const  *fragmentEntry = "fragmentMain";
 
@@ -21,10 +21,19 @@ struct GraphicsPipelineDesc
     bool        depthWrite = false;
     VkCompareOp depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL; // reverse-Z: near = 1, far = 0
 
+    // Slope-scaled depth bias, used by shadow maps to avoid self-shadowing ("shadow acne").
+    bool  depthBias = false;
+    float depthBiasConstant = 0.0f;
+    float depthBiasSlope = 0.0f;
+
     VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
     VkPolygonMode   polygonMode = VK_POLYGON_MODE_FILL;
     bool            alphaBlend = false;
 };
+
+// Creates a compute pipeline from one SPIR-V entry point.
+VkPipeline createComputePipeline(
+    VkDevice device, VkPipelineLayout layout, Spirv const &spirv, char const *entry);
 
 // Creates a pipeline for dynamic rendering; viewport and scissor are set per frame.
 VkPipeline

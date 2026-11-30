@@ -7,6 +7,7 @@ struct MeshPush
     SceneData* scene;
     Vertex* vertices;
     float4x4 model;
+    uint cascade; // shadow pass only
 };
 [[vk::push_constant]] ConstantBuffer<MeshPush> push;
 
@@ -37,5 +38,14 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     SceneData scene = push.scene[0];
-    return float4(shadeSurface(scene, input.color, input.normal, input.worldPos, true), 1.0);
+    return float4(shadeSurface(scene, input.color, input.normal, input.worldPos), 1.0);
+}
+
+// Shadow map: depth only, from the sun's point of view.
+[shader("vertex")]
+float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
+{
+    Vertex v = push.vertices[vertexId];
+    float4 world = mul(push.model, float4(v.position.xyz, 1.0));
+    return mul(push.scene[0].shadowViewProj[push.cascade], world);
 }

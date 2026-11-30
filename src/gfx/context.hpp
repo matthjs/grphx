@@ -66,8 +66,15 @@ class Context
         void flush(Buffer const &buffer);      // make CPU writes visible to the GPU
         void invalidate(Buffer const &buffer); // make GPU writes visible to the CPU
 
+        // layers > 1 creates a 2D array image whose view covers all layers.
         Image createImage(
-            VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect);
+            VkExtent2D extent,
+            VkFormat format,
+            VkImageUsageFlags usage,
+            VkImageAspectFlags aspect,
+            uint32_t layers = 1);
+        // A 2D view of one layer of an array image (e.g. to render into one shadow cascade).
+        VkImageView createLayerView(Image const &image, VkImageAspectFlags aspect, uint32_t layer);
         void destroyImage(Image &image);
 
         void waitIdle() const;

@@ -31,12 +31,23 @@ struct FrameInput
     RenderSettings const       *settings = nullptr;
     std::span<DrawItem const>   draws;
     std::span<glm::mat4 const>  joints; // skinning matrices referenced by DrawItem::jointOffset
-    // xyz = position casting a soft round shadow, w = radius
-    glm::vec4 blobShadow{0.0f};
+    // xyz: player position (grass bends away from it), w: interaction radius (0 = no player).
+    glm::vec4 player{0.0f};
     // Draws on top of the final image (used by the dev mode UI).
     std::function<void(VkCommandBuffer)> overlay;
     // If set, the final image of this frame is saved as a PNG.
     std::optional<std::filesystem::path> capturePath;
+};
+
+// The terrain the grass grows on: a heightmap plus a rectangle where no grass grows.
+struct GrassField
+{
+    std::vector<float> heights;
+    uint32_t           samples = 0;  // per side
+    float              spacing = 1.0f;
+    glm::vec2          origin{0.0f}; // world x/z of sample (0, 0)
+    glm::vec2          bareCenter{0.0f};
+    glm::vec2          bareHalfSize{0.0f};
 };
 
 class Renderer
@@ -44,6 +55,9 @@ class Renderer
     static constexpr uint32_t kFramesInFlight = 2;
     static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat kAoFormat = VK_FORMAT_R16_SFLOAT;
+    static constexpr uint32_t kCascadeCount = 4;
+    static constexpr uint32_t kShadowResolution = 2048;
     static constexpr uint32_t kMaxJoints = 4096;
     static constexpr uint32_t kInvalidIndex = ~0u;
 
@@ -63,6 +77,10 @@ class Renderer
         VkPipeline meshWireframe = VK_NULL_HANDLE;
         VkPipeline skinned = VK_NULL_HANDLE;
         VkPipeline skinnedWireframe = VK_NULL_HANDLE;
+        VkPipeline grass = VK_NULL_HANDLE;
+        VkPipeline shadowMesh = VK_NULL_HANDLE;
+        VkPipeline shadowSkinned = VK_NULL_HANDLE;
+        VkPipeline ambientOcclusion = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -84,11 +102,28 @@ class Renderer
     VkSemaphore d_frameTimeline = VK_NULL_HANDLE;
     uint64_t    d_frameNumber = 0;
 
-    Image     d_hdrTarget;
-    Image     d_depthTarget;
-    uint32_t  d_hdrTextureIndex = kInvalidIndex;
+    // Screen-sized targets, recreated on resize; bindless slots stay the same.
+    Image    d_hdrTarget;
+    Image    d_depthTarget;
+    Image    d_aoTarget;
+    uint32_t d_hdrTextureIndex = kInvalidIndex;
+    uint32_t d_depthTextureIndex = kInvalidIndex;
+    uint32_t d_aoTextureIndex = kInvalidIndex;
+    uint32_t d_aoStorageIndex = kInvalidIndex;
+
+    // Cascaded shadow map: one array layer per cascade.
+    Image                                  d_shadowMap;
+    std::array<VkImageView, kCascadeCount> d_shadowLayerViews{};
+    uint32_t                               d_shadowMapIndex = kInvalidIndex;
+    VkSampler                              d_shadowSampler = VK_NULL_HANDLE;
+    uint32_t                               d_shadowSamplerIndex = 0;
+
     VkSampler d_linearSampler = VK_NULL_HANDLE;
     uint32_t  d_linearSamplerIndex = 0;
+
+    Buffer    d_grassHeights;
+    glm::vec4 d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
+    glm::vec4 d_grassBareArea{0.0f};
 
     Pipelines            d_pipelines;
     std::string          d_shaderError;
@@ -108,6 +143,7 @@ class Renderer
 
         // Uploads a mesh to the GPU once; draw it by passing the returned id in a DrawItem.
         MeshId uploadMesh(MeshData const &mesh);
+        void setGrassField(GrassField const &field);
 
         // Recompiles all shaders and rebuilds pipelines. On failure the old pipelines stay active.
         bool reloadShaders();
@@ -120,8 +156,27 @@ class Renderer
     private:
         void createRenderTargets(VkExtent2D extent);
         void destroyRenderTargets();
+        void createShadowMap();
         void destroyPipelines(Pipelines &pipelines);
         void recreateSwapchain(VkExtent2D extent, bool vsync);
+
+        void updateSceneData(Frame &frame, FrameInput const &input);
+        void recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
+        void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
+        void recordDraws(
+            VkCommandBuffer cmd,
+            Frame const &frame,
+            FrameInput const &input,
+            VkPipeline staticPipeline,
+            VkPipeline skinnedPipeline,
+            uint32_t cascade);
+        void recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordAmbientOcclusion(
+            VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
+        void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);
+        void submitAndPresent(
+            VkCommandBuffer cmd, Frame const &frame, uint32_t imageIndex, FrameInput const &input);
         void writePng(std::filesystem::path const &path, VkExtent2D extent, VkFormat format);
 };
 

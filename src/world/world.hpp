@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gfx/mesh.hpp"
+#include "gfx/renderer.hpp"
 #include "physics/physics.hpp"
 #include "world/terrain.hpp"
 
@@ -17,7 +18,7 @@ class Renderer;
 namespace grphx
 {
 
-// The meadow: terrain plus scattered trees, rocks, hilltop ruins, and pushable crates and balls.
+// The meadow: terrain plus scattered rocks, hilltop ruins, and pushable crates and balls.
 // Builds both the render meshes and the physics bodies.
 class World
 {
@@ -52,9 +53,10 @@ class World
         Terrain const &terrain() const { return d_terrain; }
         glm::vec3 spawnPoint() const { return d_spawn; }
         glm::vec3 ruinsCenter() const { return d_ruinsCenter; }
+        // Where grass grows: the terrain, minus the ruins' stone floor.
+        gfx::GrassField grassField() const;
 
     private:
-        void buildTrees(gfx::Renderer &renderer, uint32_t seed);
         void buildRocks(gfx::Renderer &renderer, uint32_t seed);
         void buildRuins(gfx::Renderer &renderer);
         void buildDynamicObjects(gfx::Renderer &renderer);

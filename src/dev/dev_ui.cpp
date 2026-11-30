@@ -170,17 +170,18 @@ void DevUI::renderingPanel(DevModeState &state)
         if (ImGui::Combo("Shading", &style, styles, IM_ARRAYSIZE(styles)))
             s.shadingStyle = static_cast<gfx::ShadingStyle>(style);
 
-        char const *views[] = {"Lit", "Normals", "Distance"};
+        char const *views[] = {"Lit", "Normals", "Distance", "Shadows", "Ambient occlusion"};
         int view = static_cast<int>(s.debugView);
         if (ImGui::Combo("Debug view", &view, views, IM_ARRAYSIZE(views)))
             s.debugView = static_cast<gfx::DebugView>(view);
         ImGui::Checkbox("Wireframe", &s.wireframe);
 
-        char const *tonemappers[] = {"None", "ACES", "Reinhard"};
+        char const *tonemappers[] = {"None", "ACES", "Reinhard", "AgX"};
         int tonemapper = static_cast<int>(s.tonemapper);
         if (ImGui::Combo("Tonemapper", &tonemapper, tonemappers, IM_ARRAYSIZE(tonemappers)))
             s.tonemapper = static_cast<gfx::Tonemapper>(tonemapper);
         ImGui::SliderFloat("Exposure", &s.exposure, 0.1f, 4.0f);
+        ImGui::SliderFloat("Saturation", &s.saturation, 0.0f, 2.0f);
     }
 
     if (ImGui::CollapsingHeader("Sky & sun", ImGuiTreeNodeFlags_DefaultOpen))
@@ -192,8 +193,24 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Sun elevation", &s.sunElevationDegrees, -10.0f, 90.0f);
         ImGui::ColorEdit3("Sun color", glm::value_ptr(s.sunColor));
         ImGui::SliderFloat("Sun intensity", &s.sunIntensity, 0.0f, 10.0f);
+        ImGui::SliderFloat("Sky light", &s.skyLightIntensity, 0.0f, 2.0f);
         ImGui::SliderFloat(
             "Fog density", &s.fogDensity, 0.0f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat("Fog height falloff", &s.fogHeightFalloff, 0.0f, 0.2f);
+    }
+
+    if (ImGui::CollapsingHeader("Shadows, AO & grass", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        ImGui::Checkbox("Shadows", &s.shadows);
+        ImGui::SliderFloat("Shadow distance", &s.shadowDistance, 20.0f, 400.0f);
+        ImGui::SliderFloat("Shadow softness", &s.shadowSoftness, 0.0f, 4.0f);
+        ImGui::Checkbox("Ambient occlusion", &s.ambientOcclusion);
+        ImGui::SliderFloat("AO radius", &s.aoRadius, 0.1f, 3.0f);
+        ImGui::SliderFloat("AO strength", &s.aoStrength, 0.0f, 2.0f);
+        ImGui::Checkbox("Grass", &s.grass);
+        ImGui::SliderFloat("Grass density", &s.grassDensity, 0.1f, 2.0f);
+        ImGui::SliderFloat("Grass height", &s.grassHeight, 0.05f, 1.5f);
+        ImGui::SliderFloat("Wind", &s.windStrength, 0.0f, 3.0f);
     }
 
     if (ImGui::Button("Reset look to defaults"))

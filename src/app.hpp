@@ -19,6 +19,8 @@ struct AppOptions
     bool autopilot = false;
     // Initial player camera distance (0 = first person).
     std::optional<float> cameraDistance;
+    // Initial debug view (see gfx::DebugView).
+    std::optional<int> debugView;
 };
 
 int run(AppOptions const &options);

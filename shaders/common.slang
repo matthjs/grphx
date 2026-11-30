@@ -5,6 +5,8 @@ module common;
 [[vk::binding(0, 0)]] public Texture2D gTextures[];
 [[vk::binding(1, 0)]] public SamplerState gSamplers[];
 [[vk::binding(2, 0)]] public RWTexture2D<float4> gStorageImages[];
+[[vk::binding(3, 0)]] public Texture2DArray gTextureArrays[];
+[[vk::binding(4, 0)]] public SamplerComparisonState gComparisonSamplers[];
 
 // --- Per-frame constants, read through a GPU pointer ---
 public struct SceneData
@@ -17,11 +19,21 @@ public struct SceneData
     public float4 skyZenith;
     public float4 skyHorizon;
     public float4 groundColor;
-    public float4 blobShadow; // xyz: position casting a soft round shadow (the player), w: radius
+    public float4 player;   // xyz: player position, w: grass interaction radius (0 = none)
+    public float4 lighting; // x: sky light intensity, y: fog height falloff
     public float time;
     public float fogDensity;
     public int shadingStyle;
     public int debugView;
+
+    public float4x4 shadowViewProj[4];
+    public float4 cascadeSplits; // view depth where each cascade ends
+    public float4 cascadeTexels; // world-space size of one shadow texel per cascade
+    public float4 shadowParams;  // x: enabled, y: filter radius in texels, z: 1 / resolution
+    public uint shadowMap;
+    public uint shadowSampler;
+    public uint padding0;
+    public uint padding1;
 };
 
 public struct Vertex

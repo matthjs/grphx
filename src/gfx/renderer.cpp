@@ -7,6 +7,8 @@
 #include <stb_image_write.h>
 #include <tracy/Tracy.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <vector>
@@ -24,38 +26,73 @@ struct alignas(16) SceneData
     glm::mat4 viewProj;
     glm::mat4 invViewProj;
     glm::vec4 cameraPos;
-    glm::vec4 sunDir;     // xyz: direction towards the sun
-    glm::vec4 sunColor;   // rgb: color * intensity
+    glm::vec4 sunDir;   // xyz: direction towards the sun
+    glm::vec4 sunColor; // rgb: color * intensity
     glm::vec4 skyZenith;
     glm::vec4 skyHorizon;
     glm::vec4 groundColor;
-    glm::vec4 blobShadow; // xyz position, w radius
+    glm::vec4 player;   // xyz: player position, w: grass interaction radius
+    glm::vec4 lighting; // x: sky light intensity, y: fog height falloff
     float     time;
     float     fogDensity;
     int       shadingStyle;
     int       debugView;
+
+    glm::mat4 shadowViewProj[4];
+    glm::vec4 cascadeSplits; // view depth where each cascade ends
+    glm::vec4 cascadeTexels; // world-space size of one shadow texel per cascade
+    glm::vec4 shadowParams;  // x: enabled, y: filter radius in texels, z: 1 / resolution
+    uint32_t  shadowMap;
+    uint32_t  shadowSampler;
+    uint32_t  padding0;
+    uint32_t  padding1;
 };
 
-// Push constants per shader (max 128 bytes).
+// Push constants per shader (max 128 bytes). Matrices are 16-byte aligned on the GPU.
 struct SkyPush
 {
     VkDeviceAddress scene;
 };
+
 struct MeshPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
     glm::mat4       model;
+    uint32_t        cascade; // shadow pass only
 };
+
 struct SkinnedPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
     VkDeviceAddress joints;
-    VkDeviceAddress padding; // shader-side matrices are 16-byte aligned: model starts at 32
+    VkDeviceAddress padding; // model starts at 32
     glm::mat4       model;
+    uint32_t        cascade; // shadow pass only
 };
-static_assert(offsetof(MeshPush, model) == 16 and offsetof(SkinnedPush, model) == 32);
+
+struct GrassPush
+{
+    VkDeviceAddress scene;
+    VkDeviceAddress heights;
+    glm::vec4       terrain;  // origin x, origin z, sample spacing, samples per side
+    glm::vec4       ring;     // inner radius, outer radius, cell size, cells per side
+    glm::vec4       blade;    // width, height, segments, wind strength
+    glm::vec4       bareArea; // center x, center z, half size x, half size z
+};
+
+struct AoPush
+{
+    VkDeviceAddress scene;
+    uint32_t        depthTexture;
+    uint32_t        aoImage;
+    float           radius;
+    float           strength;
+    uint32_t        width;
+    uint32_t        height;
+};
+
 struct PresentPush
 {
     uint32_t hdrTexture;
@@ -63,8 +100,129 @@ struct PresentPush
     float    exposure;
     int      tonemapper;
     int      encodeSrgb;
+    float    saturation;
+    uint32_t aoTexture;
+    int      aoMode; // 0: off, 1: applied, 2: show AO only
 };
+
+static_assert(offsetof(MeshPush, model) == 16 and offsetof(SkinnedPush, model) == 32);
 static_assert(sizeof(SkinnedPush) <= Bindless::kPushConstantSize);
+static_assert(sizeof(GrassPush) <= Bindless::kPushConstantSize);
+
+// One ring of grass around the camera. Further rings use larger cells and simpler blades.
+struct GrassRing
+{
+    float inner;
+    float outer;
+    float cellSize;
+    float segments;
+};
+
+constexpr std::array<GrassRing, 4> kGrassRings{{
+    {0.0f, 18.0f, 0.10f, 6.0f},
+    {12.0f, 44.0f, 0.20f, 4.0f},
+    {32.0f, 96.0f, 0.42f, 3.0f},
+    {76.0f, 170.0f, 0.85f, 2.0f},
+}};
+
+struct Cascades
+{
+    std::array<glm::mat4, 4> viewProj;
+    glm::vec4                splits;
+    glm::vec4                texels;
+};
+
+// Fits one orthographic shadow map around each slice of the camera frustum. Slices grow with
+// distance (a blend of logarithmic and uniform splits). Each map is snapped to whole texels so
+// shadows don't shimmer when the camera moves.
+Cascades computeCascades(
+    glm::mat4 const &view,
+    glm::mat4 const &projection,
+    glm::vec3 sunDirection,
+    float shadowDistance,
+    float resolution)
+{
+    constexpr float kNear = 0.1f;
+    constexpr float kLambda = 0.8f;
+    constexpr float kCasterReach = 300.0f; // casters this far towards the sun still cast shadows
+
+    float const tanHalfX = 1.0f / projection[0][0];
+    float const tanHalfY = -1.0f / projection[1][1];
+    glm::mat4 const cameraToWorld = glm::inverse(view);
+    glm::vec3 const up = std::abs(sunDirection.y) > 0.99f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+    glm::mat4 const lightRotation = glm::lookAt(glm::vec3(0.0f), -sunDirection, up);
+
+    Cascades cascades{};
+    float sliceStart = kNear;
+    for (size_t idx = 0; idx != 4; ++idx)
+    {
+        float const fraction = static_cast<float>(idx + 1) / 4.0f;
+        float const logarithmic = kNear * std::pow(shadowDistance / kNear, fraction);
+        float const uniform = kNear + (shadowDistance - kNear) * fraction;
+        float const sliceEnd = glm::mix(uniform, logarithmic, kLambda);
+
+        // Bounding sphere of the frustum slice: its size doesn't change as the camera turns.
+        std::array<glm::vec3, 8> corners{};
+        glm::vec3 center(0.0f);
+        for (size_t corner = 0; corner != 8; ++corner)
+        {
+            float const depth = corner < 4 ? sliceStart : sliceEnd;
+            float const x = (corner & 1) ? tanHalfX : -tanHalfX;
+            float const y = (corner & 2) ? tanHalfY : -tanHalfY;
+            glm::vec4 const world = cameraToWorld * glm::vec4(x * depth, y * depth, -depth, 1.0f);
+            corners[corner] = glm::vec3(world);
+            center += corners[corner] / 8.0f;
+        }
+        float radius = 0.0f;
+        for (glm::vec3 const &corner : corners)
+            radius = std::max(radius, glm::length(corner - center));
+        radius = std::ceil(radius * 16.0f) / 16.0f;
+
+        float const texel = 2.0f * radius / resolution;
+        glm::vec3 lightCenter = glm::vec3(lightRotation * glm::vec4(center, 1.0f));
+        lightCenter.x = std::floor(lightCenter.x / texel) * texel;
+        lightCenter.y = std::floor(lightCenter.y / texel) * texel;
+
+        glm::mat4 const projectionLight = glm::ortho(
+            lightCenter.x - radius,
+            lightCenter.x + radius,
+            lightCenter.y - radius,
+            lightCenter.y + radius,
+            -lightCenter.z - radius - kCasterReach,
+            -lightCenter.z + radius);
+
+        cascades.viewProj[idx] = projectionLight * lightRotation;
+        cascades.splits[static_cast<glm::length_t>(idx)] = sliceEnd;
+        cascades.texels[static_cast<glm::length_t>(idx)] = texel;
+        sliceStart = sliceEnd;
+    }
+    return cascades;
+}
+
+VkRenderingAttachmentInfo depthAttachment(VkImageView view, VkAttachmentStoreOp store, float clear)
+{
+    VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = store;
+    depth.clearValue.depthStencil = {clear, 0};
+    return depth;
+}
+
+void setViewport(VkCommandBuffer cmd, VkExtent2D extent)
+{
+    VkViewport const viewport{
+        0.0f,
+        0.0f,
+        static_cast<float>(extent.width),
+        static_cast<float>(extent.height),
+        0.0f,
+        1.0f};
+    VkRect2D const scissor{{0, 0}, extent};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+}
 
 } // namespace
 
@@ -118,12 +276,14 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     samplerInfo.magFilter = VK_FILTER_LINEAR;
     samplerInfo.minFilter = VK_FILTER_LINEAR;
     samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    samplerInfo.addressModeU = samplerInfo.addressModeV = samplerInfo.addressModeW =
-        VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_linearSampler));
     d_linearSamplerIndex = d_bindless.addSampler(d_linearSampler);
 
+    createShadowMap();
     createRenderTargets(d_swapchain->extent());
 
     if (not reloadShaders())
@@ -135,13 +295,18 @@ Renderer::~Renderer()
     d_context.waitIdle();
     destroyPipelines(d_pipelines);
     destroyRenderTargets();
+    for (VkImageView view : d_shadowLayerViews)
+        vkDestroyImageView(d_context.device(), view, nullptr);
+    d_context.destroyImage(d_shadowMap);
     for (GpuMesh &mesh : d_meshes)
     {
         d_context.destroyBuffer(mesh.vertices);
         d_context.destroyBuffer(mesh.indices);
     }
+    d_context.destroyBuffer(d_grassHeights);
     d_context.destroyBuffer(d_captureBuffer);
     vkDestroySampler(d_context.device(), d_linearSampler, nullptr);
+    vkDestroySampler(d_context.device(), d_shadowSampler, nullptr);
     vkDestroyQueryPool(d_context.device(), d_timestampPool, nullptr);
     vkDestroySemaphore(d_context.device(), d_frameTimeline, nullptr);
     for (Frame &frame : d_frames)
@@ -152,6 +317,32 @@ Renderer::~Renderer()
         d_context.destroyBuffer(frame.joints);
     }
     d_swapchain.reset();
+}
+
+void Renderer::createShadowMap()
+{
+    d_shadowMap = d_context.createImage(
+        {kShadowResolution, kShadowResolution},
+        kDepthFormat,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT,
+        kCascadeCount);
+    for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
+        d_shadowLayerViews[cascade] =
+            d_context.createLayerView(d_shadowMap, VK_IMAGE_ASPECT_DEPTH_BIT, cascade);
+    d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view);
+
+    // Hardware depth comparison with bilinear filtering: smooth shadow edges for free.
+    VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.compareEnable = VK_TRUE;
+    samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    VK_CHECK(vkCreateSampler(d_context.device(), &samplerInfo, nullptr, &d_shadowSampler));
+    d_shadowSamplerIndex = d_bindless.addComparisonSampler(d_shadowSampler);
 }
 
 void Renderer::createRenderTargets(VkExtent2D extent)
@@ -166,19 +357,34 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     d_depthTarget = d_context.createImage(
         extent,
         kDepthFormat,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT);
-    // Register in the bindless table once; after a resize, point the same slot at the new image.
+    d_aoTarget = d_context.createImage(
+        extent,
+        kAoFormat,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT);
+
+    // Register in the bindless table once; after a resize, point the same slots at the new images.
     if (d_hdrTextureIndex == kInvalidIndex)
-        d_hdrTextureIndex = d_bindless.addSampledImage(d_hdrTarget.view);
-    else
-        d_bindless.updateSampledImage(d_hdrTextureIndex, d_hdrTarget.view);
+    {
+        d_hdrTextureIndex = d_bindless.addTexture(d_hdrTarget.view);
+        d_depthTextureIndex = d_bindless.addTexture(d_depthTarget.view);
+        d_aoTextureIndex = d_bindless.addTexture(d_aoTarget.view);
+        d_aoStorageIndex = d_bindless.addStorageImage(d_aoTarget.view);
+        return;
+    }
+    d_bindless.updateTexture(d_hdrTextureIndex, d_hdrTarget.view);
+    d_bindless.updateTexture(d_depthTextureIndex, d_depthTarget.view);
+    d_bindless.updateTexture(d_aoTextureIndex, d_aoTarget.view);
+    d_bindless.updateStorageImage(d_aoStorageIndex, d_aoTarget.view);
 }
 
 void Renderer::destroyRenderTargets()
 {
     d_context.destroyImage(d_hdrTarget);
     d_context.destroyImage(d_depthTarget);
+    d_context.destroyImage(d_aoTarget);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -207,15 +413,36 @@ MeshId Renderer::uploadMesh(MeshData const &data)
     return static_cast<MeshId>(d_meshes.size() - 1);
 }
 
+void Renderer::setGrassField(GrassField const &field)
+{
+    d_context.waitIdle();
+    d_context.destroyBuffer(d_grassHeights);
+    size_t const bytes = field.heights.size() * sizeof(float);
+    d_grassHeights =
+        d_context.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
+    std::memcpy(d_grassHeights.mapped, field.heights.data(), bytes);
+    d_context.flush(d_grassHeights);
+
+    d_grassTerrain = {
+        field.origin.x, field.origin.y, field.spacing, static_cast<float>(field.samples)};
+    d_grassBareArea = {
+        field.bareCenter.x, field.bareCenter.y, field.bareHalfSize.x, field.bareHalfSize.y};
+}
+
 bool Renderer::reloadShaders()
 {
     ZoneScoped;
     static constexpr char const *kStages[] = {"vertexMain", "fragmentMain"};
+    static constexpr char const *kStagesWithShadow[] = {
+        "vertexMain", "fragmentMain", "shadowVertexMain"};
+    static constexpr char const *kCompute[] = {"computeMain"};
 
     auto sky = d_shaders.compile("sky", kStages);
-    auto mesh = sky ? d_shaders.compile("mesh", kStages) : sky;
-    auto skinned = mesh ? d_shaders.compile("skinned", kStages) : mesh;
-    auto present = skinned ? d_shaders.compile("present", kStages) : skinned;
+    auto mesh = sky ? d_shaders.compile("mesh", kStagesWithShadow) : sky;
+    auto skinned = mesh ? d_shaders.compile("skinned", kStagesWithShadow) : mesh;
+    auto grass = skinned ? d_shaders.compile("grass", kStages) : skinned;
+    auto ao = grass ? d_shaders.compile("ambient_occlusion", kCompute) : grass;
+    auto present = ao ? d_shaders.compile("present", kStages) : ao;
     if (not present)
     {
         d_shaderError = present.error();
@@ -224,6 +451,7 @@ bool Renderer::reloadShaders()
     }
 
     Pipelines fresh;
+    VkDevice const device = d_context.device();
     VkPipelineLayout const layout = d_bindless.pipelineLayout();
 
     GraphicsPipelineDesc desc{};
@@ -231,28 +459,49 @@ bool Renderer::reloadShaders()
     desc.fragment = &(*sky)[1];
     desc.colorFormat = kHdrFormat;
     desc.depthFormat = kDepthFormat;
-    fresh.sky = createGraphicsPipeline(d_context.device(), layout, desc);
+    fresh.sky = createGraphicsPipeline(device, layout, desc);
 
-    desc.vertex = &(*mesh)[0];
-    desc.fragment = &(*mesh)[1];
     desc.depthTest = true;
     desc.depthWrite = true;
-    fresh.mesh = createGraphicsPipeline(d_context.device(), layout, desc);
-    desc.polygonMode = VK_POLYGON_MODE_LINE;
-    fresh.meshWireframe = createGraphicsPipeline(d_context.device(), layout, desc);
+    for (auto const &[shaders, solid, wireframe] :
+         {std::tuple{&*mesh, &fresh.mesh, &fresh.meshWireframe},
+          std::tuple{&*skinned, &fresh.skinned, &fresh.skinnedWireframe}})
+    {
+        desc.vertex = &(*shaders)[0];
+        desc.fragment = &(*shaders)[1];
+        desc.polygonMode = VK_POLYGON_MODE_FILL;
+        *solid = createGraphicsPipeline(device, layout, desc);
+        desc.polygonMode = VK_POLYGON_MODE_LINE;
+        *wireframe = createGraphicsPipeline(device, layout, desc);
+    }
 
-    desc.vertex = &(*skinned)[0];
-    desc.fragment = &(*skinned)[1];
+    desc.vertex = &(*grass)[0];
+    desc.fragment = &(*grass)[1];
     desc.polygonMode = VK_POLYGON_MODE_FILL;
-    fresh.skinned = createGraphicsPipeline(d_context.device(), layout, desc);
-    desc.polygonMode = VK_POLYGON_MODE_LINE;
-    fresh.skinnedWireframe = createGraphicsPipeline(d_context.device(), layout, desc);
+    fresh.grass = createGraphicsPipeline(device, layout, desc);
+
+    // Shadow maps: depth only, standard depth (0 = near the sun), biased against shadow acne.
+    GraphicsPipelineDesc shadowDesc{};
+    shadowDesc.vertexEntry = "shadowVertexMain";
+    shadowDesc.depthFormat = kDepthFormat;
+    shadowDesc.depthTest = true;
+    shadowDesc.depthWrite = true;
+    shadowDesc.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
+    shadowDesc.depthBias = true;
+    shadowDesc.depthBiasConstant = 1.5f;
+    shadowDesc.depthBiasSlope = 2.0f;
+    shadowDesc.vertex = &(*mesh)[2];
+    fresh.shadowMesh = createGraphicsPipeline(device, layout, shadowDesc);
+    shadowDesc.vertex = &(*skinned)[2];
+    fresh.shadowSkinned = createGraphicsPipeline(device, layout, shadowDesc);
+
+    fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "computeMain");
 
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
     presentDesc.fragment = &(*present)[1];
     presentDesc.colorFormat = d_swapchain->format();
-    fresh.present = createGraphicsPipeline(d_context.device(), layout, presentDesc);
+    fresh.present = createGraphicsPipeline(device, layout, presentDesc);
 
     d_context.waitIdle(); // old pipelines may still be in use by frames in flight
     destroyPipelines(d_pipelines);
@@ -270,6 +519,10 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.meshWireframe,
           pipelines.skinned,
           pipelines.skinnedWireframe,
+          pipelines.grass,
+          pipelines.shadowMesh,
+          pipelines.shadowSkinned,
+          pipelines.ambientOcclusion,
           pipelines.present})
         if (pipeline)
             vkDestroyPipeline(d_context.device(), pipeline, nullptr);
@@ -330,7 +583,7 @@ void Renderer::render(FrameInput const &input)
     }
 
     uint32_t imageIndex = 0;
-    VkResult acquire = vkAcquireNextImageKHR(
+    VkResult const acquire = vkAcquireNextImageKHR(
         d_context.device(),
         d_swapchain->handle(),
         UINT64_MAX,
@@ -346,9 +599,48 @@ void Renderer::render(FrameInput const &input)
     if (acquire != VK_SUCCESS and acquire != VK_SUBOPTIMAL_KHR)
         VK_CHECK(acquire);
 
-    // --- Per-frame constants ---
-    VkExtent2D const extent = d_swapchain->extent();
+    updateSceneData(frame, input);
+
+    VK_CHECK(vkResetCommandPool(d_context.device(), frame.commandPool, 0));
+    VkCommandBuffer const cmd = frame.commandBuffer;
+    VkCommandBufferBeginInfo beginInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
+    vkCmdResetQueryPool(cmd, d_timestampPool, slot * 2, 2);
+    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, d_timestampPool, slot * 2);
+    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+
+    if (settings.shadows)
+        recordShadowPass(cmd, frame, input);
+    recordScenePass(cmd, frame, input);
+    if (settings.ambientOcclusion)
+        recordAmbientOcclusion(cmd, frame, settings);
+    recordPresentPass(cmd, input, imageIndex);
+    if (input.capturePath)
+        recordCapture(cmd, imageIndex);
+
+    vkCmdWriteTimestamp2(
+        cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, d_timestampPool, slot * 2 + 1);
+    VK_CHECK(vkEndCommandBuffer(cmd));
+
+    submitAndPresent(cmd, frame, imageIndex, input);
+    if (acquire == VK_SUBOPTIMAL_KHR)
+        recreateSwapchain(input.windowExtent, settings.vsync);
+
+    if (input.capturePath)
+    {
+        d_context.waitIdle();
+        writePng(*input.capturePath, d_swapchain->extent(), d_swapchain->format());
+    }
+}
+
+void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
+{
+    RenderSettings const &settings = *input.settings;
     glm::mat4 const viewProj = input.projection * input.view;
+
     SceneData scene{};
     scene.viewProj = viewProj;
     scene.invViewProj = glm::inverse(viewProj);
@@ -358,43 +650,88 @@ void Renderer::render(FrameInput const &input)
     scene.skyZenith = glm::vec4(settings.skyZenith, 1.0f);
     scene.skyHorizon = glm::vec4(settings.skyHorizon, 1.0f);
     scene.groundColor = glm::vec4(settings.groundColor, 1.0f);
-    scene.blobShadow = input.blobShadow;
+    scene.player = input.player;
+    scene.lighting = glm::vec4(settings.skyLightIntensity, settings.fogHeightFalloff, 0.0f, 0.0f);
     scene.time = input.time;
     scene.fogDensity = settings.fogDensity;
     scene.shadingStyle = static_cast<int>(settings.shadingStyle);
     scene.debugView = static_cast<int>(settings.debugView);
+
+    Cascades const cascades = computeCascades(
+        input.view,
+        input.projection,
+        settings.sunDirection(),
+        settings.shadowDistance,
+        static_cast<float>(kShadowResolution));
+    for (size_t idx = 0; idx != kCascadeCount; ++idx)
+        scene.shadowViewProj[idx] = cascades.viewProj[idx];
+    scene.cascadeSplits = cascades.splits;
+    scene.cascadeTexels = cascades.texels;
+    scene.shadowParams = {
+        settings.shadows ? 1.0f : 0.0f,
+        settings.shadowSoftness,
+        1.0f / static_cast<float>(kShadowResolution),
+        0.0f};
+    scene.shadowMap = d_shadowMapIndex;
+    scene.shadowSampler = d_shadowSamplerIndex;
+
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     d_context.flush(frame.sceneData);
 
     size_t const jointCount = std::min<size_t>(input.joints.size(), kMaxJoints);
-    if (jointCount > 0)
+    if (jointCount == 0)
+        return;
+    std::memcpy(frame.joints.mapped, input.joints.data(), jointCount * sizeof(glm::mat4));
+    d_context.flush(frame.joints);
+}
+
+void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
+{
+    ZoneScoped;
+    imageBarrier(
+        cmd,
+        d_shadowMap.image,
+        VK_IMAGE_ASPECT_DEPTH_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // previous frame's shadow lookups
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+
+    for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
     {
-        std::memcpy(frame.joints.mapped, input.joints.data(), jointCount * sizeof(glm::mat4));
-        d_context.flush(frame.joints);
+        VkRenderingAttachmentInfo const depth =
+            depthAttachment(d_shadowLayerViews[cascade], VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
+        VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea = {{0, 0}, {kShadowResolution, kShadowResolution}};
+        rendering.layerCount = 1;
+        rendering.pDepthAttachment = &depth;
+        vkCmdBeginRendering(cmd, &rendering);
+        setViewport(cmd, {kShadowResolution, kShadowResolution});
+        recordDraws(cmd, frame, input, d_pipelines.shadowMesh, d_pipelines.shadowSkinned, cascade);
+        vkCmdEndRendering(cmd);
     }
 
-    // --- Record ---
-    VK_CHECK(vkResetCommandPool(d_context.device(), frame.commandPool, 0));
-    VkCommandBuffer cmd = frame.commandBuffer;
-    VkCommandBufferBeginInfo beginInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
-    vkCmdResetQueryPool(cmd, d_timestampPool, slot * 2, 2);
-    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, d_timestampPool, slot * 2);
+    imageBarrier(
+        cmd,
+        d_shadowMap.image,
+        VK_IMAGE_ASPECT_DEPTH_BIT,
+        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
 
-    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
+{
+    ZoneScoped;
+    RenderSettings const &settings = *input.settings;
+    VkExtent2D const extent = d_swapchain->extent();
 
-    VkViewport const viewport{
-        0.0f,
-        0.0f,
-        static_cast<float>(extent.width),
-        static_cast<float>(extent.height),
-        0.0f,
-        1.0f};
-    VkRect2D const scissor{{0, 0}, extent};
-
-    // Scene pass: sky + meshes into the HDR target.
     imageBarrier(
         cmd,
         d_hdrTarget.image,
@@ -411,81 +748,48 @@ void Renderer::render(FrameInput const &input)
         VK_IMAGE_ASPECT_DEPTH_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, // previous frame's AO reads
+        VK_ACCESS_2_NONE,
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    {
-        VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        color.imageView = d_hdrTarget.view;
-        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // the sky covers every pixel
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-        VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        depth.imageView = d_depthTarget.view;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.clearValue.depthStencil = {0.0f, 0}; // reverse-Z: 0 is infinitely far away
+    VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = d_hdrTarget.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // the sky covers every pixel
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    // Reverse-Z: 0 is infinitely far away. Depth is kept for ambient occlusion.
+    VkRenderingAttachmentInfo const depth =
+        depthAttachment(d_depthTarget.view, VK_ATTACHMENT_STORE_OP_STORE, 0.0f);
 
-        VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
-        rendering.renderArea = scissor;
-        rendering.layerCount = 1;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachments = &color;
-        rendering.pDepthAttachment = &depth;
-        vkCmdBeginRendering(cmd, &rendering);
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
+    VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, extent};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    rendering.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &rendering);
+    setViewport(cmd, extent);
 
-        SkyPush const skyPush{frame.sceneData.address};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
-        vkCmdPushConstants(
-            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
-        vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
+    SkyPush const skyPush{frame.sceneData.address};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
+    vkCmdPushConstants(
+        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
+    vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
 
-        // Opaque geometry. Each draw: pick the pipeline, push the GPU pointers + model matrix, draw
-        // indexed.
-        VkPipeline bound = VK_NULL_HANDLE;
-        for (DrawItem const &draw : input.draws)
-        {
-            GpuMesh const &mesh = d_meshes[draw.mesh];
-            VkPipeline const pipeline = mesh.skinned
-                ? (settings.wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned)
-                : (settings.wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh);
-            if (pipeline != bound)
-            {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-                bound = pipeline;
-            }
-            if (mesh.skinned)
-            {
-                SkinnedPush const push{
-                    frame.sceneData.address,
-                    mesh.vertices.address,
-                    frame.joints.address + draw.jointOffset * sizeof(glm::mat4),
-                    0,
-                    draw.model};
-                vkCmdPushConstants(
-                    cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            }
-            else
-            {
-                MeshPush const push{frame.sceneData.address, mesh.vertices.address, draw.model};
-                vkCmdPushConstants(
-                    cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            }
-            vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
-        }
+    recordDraws(
+        cmd,
+        frame,
+        input,
+        settings.wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
+        settings.wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
+        0);
+    if (settings.grass and d_grassHeights.buffer)
+        recordGrass(cmd, frame, settings);
 
-        vkCmdEndRendering(cmd);
-    }
+    vkCmdEndRendering(cmd);
 
-    // Present pass: tonemap HDR into the swapchain image, then draw the dev UI on top.
-    VkImage const swapImage = d_swapchain->image(imageIndex);
     imageBarrier(
         cmd,
         d_hdrTarget.image,
@@ -498,7 +802,136 @@ void Renderer::render(FrameInput const &input)
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     imageBarrier(
         cmd,
-        swapImage,
+        d_depthTarget.image,
+        VK_IMAGE_ASPECT_DEPTH_BIT,
+        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void Renderer::recordDraws(
+    VkCommandBuffer cmd,
+    Frame const &frame,
+    FrameInput const &input,
+    VkPipeline staticPipeline,
+    VkPipeline skinnedPipeline,
+    uint32_t cascade)
+{
+    // Each draw: pick the pipeline, push the GPU pointers + model matrix, draw indexed.
+    VkPipeline bound = VK_NULL_HANDLE;
+    for (DrawItem const &draw : input.draws)
+    {
+        GpuMesh const &mesh = d_meshes[draw.mesh];
+        VkPipeline const pipeline = mesh.skinned ? skinnedPipeline : staticPipeline;
+        if (pipeline != bound)
+        {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            bound = pipeline;
+        }
+        if (mesh.skinned)
+        {
+            SkinnedPush const push{
+                frame.sceneData.address,
+                mesh.vertices.address,
+                frame.joints.address + draw.jointOffset * sizeof(glm::mat4),
+                0,
+                draw.model,
+                cascade};
+            vkCmdPushConstants(
+                cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        }
+        else
+        {
+            MeshPush const push{
+                frame.sceneData.address, mesh.vertices.address, draw.model, cascade};
+            vkCmdPushConstants(
+                cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        }
+        vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
+    }
+}
+
+void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+{
+    ZoneScoped;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.grass);
+
+    // Every blade is generated in the vertex shader from its instance index: one grid cell around
+    // the camera per instance, no per-blade data in memory.
+    float const densityScale = 1.0f / std::sqrt(std::max(settings.grassDensity, 0.05f));
+    for (GrassRing const &ring : kGrassRings)
+    {
+        float const cellSize = ring.cellSize * densityScale;
+        auto const cells = static_cast<uint32_t>(std::ceil(2.0f * ring.outer / cellSize)) + 1;
+        auto const segments = static_cast<uint32_t>(ring.segments);
+        float const width = 0.045f * cellSize / kGrassRings[0].cellSize * densityScale;
+        GrassPush const push{
+            frame.sceneData.address,
+            d_grassHeights.address,
+            d_grassTerrain,
+            {ring.inner, ring.outer, cellSize, static_cast<float>(cells)},
+            {std::min(width, 0.25f), settings.grassHeight, ring.segments, settings.windStrength},
+            d_grassBareArea};
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDraw(cmd, 6 * segments - 3, cells * cells, 0, 0); // quads per segment + tip
+    }
+}
+
+void Renderer::recordAmbientOcclusion(
+    VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+{
+    ZoneScoped;
+    VkExtent2D const extent = d_swapchain->extent();
+    imageBarrier(
+        cmd,
+        d_aoTarget.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // previous frame's present pass
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+    AoPush const push{
+        frame.sceneData.address,
+        d_depthTextureIndex,
+        d_aoStorageIndex,
+        settings.aoRadius,
+        settings.aoStrength,
+        extent.width,
+        extent.height};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.ambientOcclusion);
+    vkCmdPushConstants(
+        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+
+    imageBarrier(
+        cmd,
+        d_aoTarget.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex)
+{
+    ZoneScoped;
+    RenderSettings const &settings = *input.settings;
+    VkExtent2D const extent = d_swapchain->extent();
+
+    imageBarrier(
+        cmd,
+        d_swapchain->image(imageIndex),
         VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -506,99 +939,100 @@ void Renderer::render(FrameInput const &input)
         VK_ACCESS_2_NONE,
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    {
-        VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        color.imageView = d_swapchain->view(imageIndex);
-        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-        VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
-        rendering.renderArea = scissor;
-        rendering.layerCount = 1;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachments = &color;
-        vkCmdBeginRendering(cmd, &rendering);
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
+    VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = d_swapchain->view(imageIndex);
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-        bool const unormSwapchain = d_swapchain->format() == VK_FORMAT_B8G8R8A8_UNORM or
-            d_swapchain->format() == VK_FORMAT_R8G8B8A8_UNORM;
-        PresentPush const push{
-            d_hdrTextureIndex,
-            d_linearSamplerIndex,
-            settings.exposure,
-            static_cast<int>(settings.tonemapper),
-            unormSwapchain ? 1 : 0};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.present);
-        vkCmdPushConstants(
-            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
+    VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, extent};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    setViewport(cmd, extent);
 
-        if (input.overlay)
-            input.overlay(cmd);
-        vkCmdEndRendering(cmd);
-    }
+    bool const unormSwapchain = d_swapchain->format() == VK_FORMAT_B8G8R8A8_UNORM or
+        d_swapchain->format() == VK_FORMAT_R8G8B8A8_UNORM;
+    int aoMode = settings.ambientOcclusion ? 1 : 0;
+    if (settings.ambientOcclusion and settings.debugView == DebugView::AmbientOcclusion)
+        aoMode = 2;
+    PresentPush const push{
+        d_hdrTextureIndex,
+        d_linearSamplerIndex,
+        settings.exposure,
+        static_cast<int>(settings.tonemapper),
+        unormSwapchain ? 1 : 0,
+        settings.saturation,
+        d_aoTextureIndex,
+        aoMode};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.present);
+    vkCmdPushConstants(
+        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+
+    if (input.overlay)
+        input.overlay(cmd);
+    vkCmdEndRendering(cmd);
 
     if (input.capturePath)
-    {
-        VkDeviceSize const size = VkDeviceSize{extent.width} * extent.height * 4;
-        if (d_captureBuffer.size != size)
-        {
-            d_context.destroyBuffer(d_captureBuffer);
-            d_captureBuffer = d_context.createBuffer(
-                size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback);
-        }
-        imageBarrier(
-            cmd,
-            swapImage,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_COPY_BIT,
-            VK_ACCESS_2_TRANSFER_READ_BIT);
-        VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {extent.width, extent.height, 1};
-        vkCmdCopyImageToBuffer(
-            cmd,
-            swapImage,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            d_captureBuffer.buffer,
-            1,
-            &region);
-        imageBarrier(
-            cmd,
-            swapImage,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_PIPELINE_STAGE_2_COPY_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_NONE,
-            VK_ACCESS_2_NONE);
-    }
-    else
-    {
-        imageBarrier(
-            cmd,
-            swapImage,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_NONE,
-            VK_ACCESS_2_NONE);
-    }
+        return; // recordCapture moves the image to the present layout
+    imageBarrier(
+        cmd,
+        d_swapchain->image(imageIndex),
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_NONE,
+        VK_ACCESS_2_NONE);
+}
 
-    vkCmdWriteTimestamp2(
-        cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, d_timestampPool, slot * 2 + 1);
-    VK_CHECK(vkEndCommandBuffer(cmd));
+void Renderer::recordCapture(VkCommandBuffer cmd, uint32_t imageIndex)
+{
+    VkExtent2D const extent = d_swapchain->extent();
+    VkImage const image = d_swapchain->image(imageIndex);
+    VkDeviceSize const size = VkDeviceSize{extent.width} * extent.height * 4;
+    if (d_captureBuffer.size != size)
+    {
+        d_context.destroyBuffer(d_captureBuffer);
+        d_captureBuffer =
+            d_context.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback);
+    }
+    imageBarrier(
+        cmd,
+        image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {extent.width, extent.height, 1};
+    vkCmdCopyImageToBuffer(
+        cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d_captureBuffer.buffer, 1, &region);
+    imageBarrier(
+        cmd,
+        image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_NONE,
+        VK_ACCESS_2_NONE);
+}
 
-    // --- Submit: wait for the swapchain image, signal "render finished" + the frame timeline ---
+void Renderer::submitAndPresent(
+    VkCommandBuffer cmd, Frame const &frame, uint32_t imageIndex, FrameInput const &input)
+{
+    // Wait for the swapchain image, signal "render finished" + the frame timeline.
     VkSemaphoreSubmitInfo waitInfo{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
         .semaphore = frame.imageAvailable,
@@ -631,32 +1065,25 @@ void Renderer::render(FrameInput const &input)
     present.swapchainCount = 1;
     present.pSwapchains = &swapchainHandle;
     present.pImageIndices = &imageIndex;
-    VkResult const presentResult = vkQueuePresentKHR(d_context.graphicsQueue(), &present);
-    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR or presentResult == VK_SUBOPTIMAL_KHR or
-        acquire == VK_SUBOPTIMAL_KHR)
-        recreateSwapchain(input.windowExtent, settings.vsync);
-    else if (presentResult != VK_SUCCESS)
-        VK_CHECK(presentResult);
-
-    if (input.capturePath)
-    {
-        d_context.waitIdle();
-        writePng(*input.capturePath, extent, d_swapchain->format());
-    }
+    VkResult const result = vkQueuePresentKHR(d_context.graphicsQueue(), &present);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR or result == VK_SUBOPTIMAL_KHR)
+        recreateSwapchain(input.windowExtent, input.settings->vsync);
+    else if (result != VK_SUCCESS)
+        VK_CHECK(result);
 }
 
 void Renderer::writePng(std::filesystem::path const &path, VkExtent2D extent, VkFormat format)
 {
     d_context.invalidate(d_captureBuffer);
-    auto *pixels = static_cast<uint8_t *>(d_captureBuffer.mapped);
+    auto const *pixels = static_cast<uint8_t const *>(d_captureBuffer.mapped);
     bool const bgra = format == VK_FORMAT_B8G8R8A8_UNORM or format == VK_FORMAT_B8G8R8A8_SRGB;
     std::vector<uint8_t> rgba(static_cast<size_t>(extent.width) * extent.height * 4);
-    for (size_t i = 0; i < rgba.size(); i += 4)
+    for (size_t idx = 0; idx < rgba.size(); idx += 4)
     {
-        rgba[i + 0] = pixels[i + (bgra ? 2 : 0)];
-        rgba[i + 1] = pixels[i + 1];
-        rgba[i + 2] = pixels[i + (bgra ? 0 : 2)];
-        rgba[i + 3] = 255;
+        rgba[idx + 0] = pixels[idx + (bgra ? 2 : 0)];
+        rgba[idx + 1] = pixels[idx + 1];
+        rgba[idx + 2] = pixels[idx + (bgra ? 0 : 2)];
+        rgba[idx + 3] = 255;
     }
     if (path.has_parent_path())
         std::filesystem::create_directories(path.parent_path());

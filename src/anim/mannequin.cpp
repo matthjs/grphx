@@ -143,7 +143,7 @@ void buildBody(gfx::MeshData &mesh)
     addCapsule(mesh, {0.0f, 0.14f, 0.0f}, {0.0f, 0.14f, 0.0f}, 0.13f, kBody, Bone::Head);
     addCapsule(mesh, {-0.055f, 0.15f, 0.105f}, {0.055f, 0.15f, 0.105f}, 0.035f, kVisor, Bone::Head);
 
-    for (auto const [upper, lower] :
+    for (auto const &[upper, lower] :
          {std::pair{Bone::UpperArmL, Bone::LowerArmL}, std::pair{Bone::UpperArmR, Bone::LowerArmR}})
     {
         addCapsule(mesh, {0.0f, 0.0f, 0.0f}, {0.0f, -0.27f, 0.0f}, 0.055f, kBody, upper);
@@ -151,7 +151,7 @@ void buildBody(gfx::MeshData &mesh)
         addCapsule(mesh, {0.0f, -0.31f, 0.0f}, {0.0f, -0.31f, 0.0f}, 0.055f, kAccent, lower);
     }
 
-    for (auto const [thigh, shin] :
+    for (auto const &[thigh, shin] :
          {std::pair{Bone::ThighL, Bone::ShinL}, std::pair{Bone::ThighR, Bone::ShinR}})
     {
         addCapsule(mesh, {0.0f, 0.0f, 0.0f}, {0.0f, -0.42f, 0.0f}, 0.08f, kBody, thigh);
