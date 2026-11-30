@@ -1,0 +1,18 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Format (clang-format + layout fix-up)",
+      "type": "cmake",
+      "command": "build",
+      "targets": ["format"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Lint (clang-tidy)",
+      "type": "shell",
+      "command": "tools\\tidy.bat",
+      "problemMatcher": []
+    }
+  ]
+}

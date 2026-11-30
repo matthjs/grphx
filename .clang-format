@@ -1,8 +1,60 @@
+# Project code style, see AGENTS.md. Run on every changed file.
 BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+ColumnLimit: 100
 IndentWidth: 4
-ColumnLimit: 120
-PointerAlignment: Left
-AllowShortFunctionsOnASingleLine: Inline
-AllowShortIfStatementsOnASingleLine: WithoutElse
-AccessModifierOffset: -4
-IndentCaseLabels: false
+ContinuationIndentWidth: 4
+UseTab: Never
+
+# Allman braces everywhere
+BreakBeforeBraces: Allman
+
+# Access labels get their own level, members one level deeper
+IndentAccessModifiers: true
+EmptyLineBeforeAccessModifier: LogicalBlock
+
+# Member declarations in classes/structs are column-aligned by tools/format_fixup.cpp; local
+# variables are not aligned.
+AlignConsecutiveDeclarations: false
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+
+# East const, reference/pointer next to the name: std::string const &name
+QualifierAlignment: Right
+PointerAlignment: Right
+ReferenceAlignment: Right
+
+# Long argument and initialiser lists: break after the opening bracket and indent one level,
+# instead of aligning everything far to the right.
+AlignAfterOpenBracket: AlwaysBreak
+BinPackArguments: false
+BinPackParameters: false
+AlignOperands: DontAlign
+
+# `if (x)` but `fun(x)`
+SpaceBeforeParens: ControlStatements
+
+# No braces around single statements; one statement per line
+RemoveBracesLLVM: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortLambdasOnASingleLine: All
+AllowShortEnumsOnASingleLine: false
+
+# Constructor initialisers: one per line under the signature
+BreakConstructorInitializers: AfterColon
+PackConstructorInitializers: Never
+ConstructorInitializerIndentWidth: 4
+
+IndentCaseLabels: true
+InsertNewlineAtEOF: true
+KeepEmptyLines:
+  AtStartOfBlock: false
+MaxEmptyLinesToKeep: 1
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve

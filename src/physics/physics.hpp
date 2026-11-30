@@ -15,52 +15,73 @@
 
 #include <memory>
 
-namespace grphx {
+namespace grphx
+{
 
-namespace PhysicsLayers {
+namespace physics_layers
+{
 constexpr JPH::ObjectLayer kStatic = 0; // terrain, rocks, trees, ruins
 constexpr JPH::ObjectLayer kMoving = 1; // crates, balls, the player
 constexpr JPH::ObjectLayer kCount = 2;
-} // namespace PhysicsLayers
+} // namespace physics_layers
 
-inline JPH::Vec3 toJolt(glm::vec3 v) { return {v.x, v.y, v.z}; }
-inline glm::vec3 toGlm(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
-inline glm::quat toGlm(JPH::QuatArg q) { return {q.GetW(), q.GetX(), q.GetY(), q.GetZ()}; }
-inline JPH::Quat toJolt(glm::quat q) { return {q.x, q.y, q.z, q.w}; }
+inline JPH::Vec3 toJolt(glm::vec3 v)
+{
+    return {v.x, v.y, v.z};
+}
+inline glm::vec3 toGlm(JPH::Vec3Arg v)
+{
+    return {v.GetX(), v.GetY(), v.GetZ()};
+}
+inline glm::quat toGlm(JPH::QuatArg q)
+{
+    return {q.GetW(), q.GetX(), q.GetY(), q.GetZ()};
+}
+inline JPH::Quat toJolt(glm::quat q)
+{
+    return {q.x, q.y, q.z, q.w};
+}
 
 // Owns the Jolt physics world.
-class Physics {
-public:
-    Physics();
-    ~Physics();
-    Physics(const Physics&) = delete;
-    Physics& operator=(const Physics&) = delete;
-
-    void step(float deltaSeconds);
-
-    JPH::BodyID addStatic(const JPH::Shape* shape, glm::vec3 position, glm::quat rotation = glm::quat(1, 0, 0, 0));
-    JPH::BodyID addDynamic(const JPH::Shape* shape, glm::vec3 position, glm::quat rotation, float massKg,
-                           float friction = 0.6f);
-    glm::mat4 bodyTransform(JPH::BodyID body) const;
-
-    // Fraction (0..1) along from->to of the first hit, or 1 if nothing was hit.
-    float raycast(glm::vec3 from, glm::vec3 to) const;
-
-    JPH::PhysicsSystem& system() { return *system_; }
-    JPH::BodyInterface& bodies() { return system_->GetBodyInterface(); }
-    JPH::TempAllocator& tempAllocator() { return *tempAllocator_; }
-
-private:
+class Physics
+{
     class BroadPhaseLayers;
     class ObjectVsBroadPhaseFilter;
     class ObjectLayerFilter;
 
-    std::unique_ptr<BroadPhaseLayers> broadPhaseLayers_;
-    std::unique_ptr<ObjectVsBroadPhaseFilter> objectVsBroadPhaseFilter_;
-    std::unique_ptr<ObjectLayerFilter> objectLayerFilter_;
-    std::unique_ptr<JPH::TempAllocatorImpl> tempAllocator_;
-    std::unique_ptr<JPH::JobSystemThreadPool> jobSystem_;
-    std::unique_ptr<JPH::PhysicsSystem> system_;
+    std::unique_ptr<BroadPhaseLayers>         d_broadPhaseLayers;
+    std::unique_ptr<ObjectVsBroadPhaseFilter> d_objectVsBroadPhaseFilter;
+    std::unique_ptr<ObjectLayerFilter>        d_objectLayerFilter;
+    std::unique_ptr<JPH::TempAllocatorImpl>   d_tempAllocator;
+    std::unique_ptr<JPH::JobSystemThreadPool> d_jobSystem;
+    std::unique_ptr<JPH::PhysicsSystem>       d_system;
+
+    public:
+        Physics();
+        ~Physics();
+        Physics(Physics const &) = delete;
+        Physics &operator=(Physics const &) = delete;
+
+        void step(float deltaSeconds);
+
+        JPH::BodyID addStatic(
+            JPH::Shape const *shape,
+            glm::vec3 position,
+            glm::quat rotation = glm::quat(1, 0, 0, 0));
+        JPH::BodyID addDynamic(
+            JPH::Shape const *shape,
+            glm::vec3 position,
+            glm::quat rotation,
+            float massKg,
+            float friction = 0.6f);
+        glm::mat4 bodyTransform(JPH::BodyID body) const;
+
+        // Fraction (0..1) along from->to of the first hit, or 1 if nothing was hit.
+        float raycast(glm::vec3 from, glm::vec3 to) const;
+
+        JPH::PhysicsSystem &system() { return *d_system; }
+        JPH::BodyInterface &bodies() { return d_system->GetBodyInterface(); }
+        JPH::TempAllocator &tempAllocator() { return *d_tempAllocator; }
 };
 
 } // namespace grphx

@@ -1,11 +1,53 @@
+# Static checks, see AGENTS.md.
 Checks: >
   bugprone-*,
   modernize-*,
   performance-*,
   readability-container-size-empty,
   readability-redundant-*,
+  readability-identifier-naming,
+  readability-operators-representation,
+  readability-else-after-return,
+  readability-make-member-function-const,
   -bugprone-easily-swappable-parameters,
   -modernize-use-trailing-return-type,
   -modernize-avoid-c-arrays,
-  -modernize-use-designated-initializers
-HeaderFilterRegex: 'src/.*'
+  -modernize-use-designated-initializers,
+  -modernize-macro-to-enum,
+  -modernize-use-nodiscard,
+  -bugprone-signed-bitwise,
+  -bugprone-throwing-static-initialization,
+  -bugprone-invalid-enum-default-initialization,
+  -performance-enum-size
+# Vulkan structs are routinely initialised with only some designated fields.
+ExtraArgs: ['-Wno-missing-designated-field-initializers']
+# Only our own headers; never touch the downloaded libraries under build/.
+HeaderFilterRegex: '.*[/\\]src[/\\].*'
+ExcludeHeaderFilterRegex: '.*[/\\](build|_deps)[/\\].*'
+CheckOptions:
+  # not / and / or instead of ! / && / ||
+  readability-operators-representation.BinaryOperators: 'and;or;not'
+  readability-operators-representation.OverloadedOperators: 'and;or;not'
+  # Naming
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.NamespaceIgnoredRegexp: '^(JPH|VMA)$'
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.MethodCase: camelBack
+  readability-identifier-naming.VariableCase: camelBack
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.PrivateMemberCase: camelBack
+  readability-identifier-naming.PrivateMemberPrefix: d_
+  readability-identifier-naming.ProtectedMemberCase: camelBack
+  readability-identifier-naming.ProtectedMemberPrefix: d_
+  readability-identifier-naming.ClassMemberCase: camelBack
+  readability-identifier-naming.ClassMemberPrefix: s_
+  readability-identifier-naming.ClassConstantCase: CamelCase
+  readability-identifier-naming.ClassConstantPrefix: k
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.ConstexprVariablePrefix: k
+  readability-identifier-naming.GlobalConstantCase: CamelCase
+  readability-identifier-naming.GlobalConstantPrefix: k

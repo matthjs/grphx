@@ -12,6 +12,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(Vulkan 1.4 REQUIRED)
 include(Slang)
 include(Dependencies)
+include(Format)
 
 add_executable(grphx
     src/main.cpp
@@ -19,7 +20,7 @@ add_executable(grphx
     src/gfx/context.cpp
     src/gfx/swapchain.cpp
     src/gfx/bindless.cpp
-    src/gfx/shaders.cpp
+    src/gfx/shader_compiler.cpp
     src/gfx/pipelines.cpp
     src/gfx/renderer.cpp
     src/gfx/vma_impl.cpp
@@ -29,9 +30,11 @@ add_executable(grphx
     src/physics/physics.cpp
     src/anim/animation.cpp
     src/world/mesh_builder.cpp
+    src/world/perlin_noise.cpp
     src/world/terrain.cpp
     src/world/world.cpp
     src/game/player.cpp
+    src/game/player_camera.cpp
 )
 
 target_include_directories(grphx PRIVATE src)
@@ -60,9 +63,9 @@ target_compile_definitions(grphx PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(grphx PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    target_compile_options(grphx PRIVATE /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /external:W0)
 else()
-    target_compile_options(grphx PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(grphx PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
 slang_copy_runtime(grphx)

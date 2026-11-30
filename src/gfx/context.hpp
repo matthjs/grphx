@@ -8,68 +8,91 @@
 
 struct SDL_Window;
 
-namespace grphx::gfx {
+namespace grphx::gfx
+{
 
-enum class MemoryUsage {
+enum class MemoryUsage
+{
     GpuOnly,  // fastest for the GPU, not CPU-accessible
     Upload,   // CPU writes, GPU reads (persistently mapped)
     Readback, // GPU writes, CPU reads (persistently mapped)
 };
 
-struct Buffer {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VmaAllocation allocation = nullptr;
-    VkDeviceAddress address = 0; // GPU pointer, used directly in shaders
-    void* mapped = nullptr;
-    VkDeviceSize size = 0;
+struct Buffer
+{
+    VkBuffer         buffer = VK_NULL_HANDLE;
+    VmaAllocation    allocation = nullptr;
+    VkDeviceAddress  address = 0; // GPU pointer, used directly in shaders
+    void            *mapped = nullptr;
+    VkDeviceSize     size = 0;
 };
 
-struct Image {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
+struct Image
+{
+    VkImage       image = VK_NULL_HANDLE;
+    VkImageView   view = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
-    VkFormat format = VK_FORMAT_UNDEFINED;
-    VkExtent2D extent{};
+    VkFormat      format = VK_FORMAT_UNDEFINED;
+    VkExtent2D    extent{};
 };
 
 // Owns the core Vulkan objects: instance, surface, GPU, device, queue and memory allocator.
-class Context {
-public:
-    Context(SDL_Window* window, bool enableValidation);
-    ~Context();
-    Context(const Context&) = delete;
-    Context& operator=(const Context&) = delete;
+class Context
+{
+    vkb::Instance       d_vkbInstance;
+    vkb::PhysicalDevice d_vkbPhysicalDevice;
+    vkb::Device         d_vkbDevice;
 
-    Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage memory);
-    void destroyBuffer(Buffer& buffer);
-    void flush(const Buffer& buffer);      // make CPU writes visible to the GPU
-    void invalidate(const Buffer& buffer); // make GPU writes visible to the CPU
+    VkInstance       d_instance = VK_NULL_HANDLE;
+    VkSurfaceKHR     d_surface = VK_NULL_HANDLE;
+    VkPhysicalDevice d_physicalDevice = VK_NULL_HANDLE;
+    VkDevice         d_device = VK_NULL_HANDLE;
+    VkQueue          d_graphicsQueue = VK_NULL_HANDLE;
+    uint32_t         d_graphicsQueueFamily = 0;
+    VmaAllocator     d_allocator = nullptr;
 
-    Image createImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect);
-    void destroyImage(Image& image);
+    VkPhysicalDeviceProperties         d_properties{};
+    VkPhysicalDeviceVulkan12Properties d_properties12{};
+    std::string                        d_gpuName;
 
-    void waitIdle() const;
+    public:
+        Context(SDL_Window *window, bool enableValidation);
+        ~Context();
+        Context(Context const &) = delete;
+        Context &operator=(Context const &) = delete;
 
-    vkb::Instance vkbInstance;
-    vkb::PhysicalDevice vkbPhysicalDevice;
-    vkb::Device vkbDevice;
+        Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage memory);
+        void destroyBuffer(Buffer &buffer);
+        void flush(Buffer const &buffer);      // make CPU writes visible to the GPU
+        void invalidate(Buffer const &buffer); // make GPU writes visible to the CPU
 
-    VkInstance instance = VK_NULL_HANDLE;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device = VK_NULL_HANDLE;
-    VkQueue graphicsQueue = VK_NULL_HANDLE;
-    uint32_t graphicsQueueFamily = 0;
-    VmaAllocator allocator = nullptr;
+        Image createImage(
+            VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect);
+        void destroyImage(Image &image);
 
-    VkPhysicalDeviceProperties properties{};
-    VkPhysicalDeviceVulkan12Properties properties12{};
-    std::string gpuName;
+        void waitIdle() const;
+
+        vkb::Device const &vkbDevice() const { return d_vkbDevice; }
+        VkInstance instance() const { return d_instance; }
+        VkPhysicalDevice physicalDevice() const { return d_physicalDevice; }
+        VkDevice device() const { return d_device; }
+        VkQueue graphicsQueue() const { return d_graphicsQueue; }
+        uint32_t graphicsQueueFamily() const { return d_graphicsQueueFamily; }
+        VkPhysicalDeviceProperties const &properties() const { return d_properties; }
+        VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
+        std::string const &gpuName() const { return d_gpuName; }
 };
 
 // Image layout transition using synchronization2.
-void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout oldLayout,
-                  VkImageLayout newLayout, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-                  VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
+void imageBarrier(
+    VkCommandBuffer cmd,
+    VkImage image,
+    VkImageAspectFlags aspect,
+    VkImageLayout oldLayout,
+    VkImageLayout newLayout,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess);
 
 } // namespace grphx::gfx

@@ -4,39 +4,42 @@
 
 #include <vector>
 
-namespace grphx::gfx {
+namespace grphx::gfx
+{
 
-class Swapchain {
-public:
-    Swapchain(Context& context, VkExtent2D extent, bool vsync);
-    ~Swapchain();
-    Swapchain(const Swapchain&) = delete;
-    Swapchain& operator=(const Swapchain&) = delete;
+class Swapchain
+{
+    Context                  &d_context;
+    vkb::Swapchain            d_swapchain;
+    std::vector<VkImage>      d_images;
+    std::vector<VkImageView>  d_views;
+    std::vector<VkSemaphore>  d_renderFinished;
+    bool                      d_vsync = true;
 
-    // Call after a resize or when presentation reports the swapchain is out of date.
-    void recreate(VkExtent2D extent, bool vsync);
+    public:
+        Swapchain(Context &context, VkExtent2D extent, bool vsync);
+        ~Swapchain();
+        Swapchain(Swapchain const &) = delete;
+        Swapchain &operator=(Swapchain const &) = delete;
 
-    VkSwapchainKHR handle() const { return swapchain_.swapchain; }
-    VkFormat format() const { return swapchain_.image_format; }
-    VkExtent2D extent() const { return swapchain_.extent; }
-    uint32_t imageCount() const { return static_cast<uint32_t>(images_.size()); }
-    bool vsync() const { return vsync_; }
+        // Call after a resize or when presentation reports the swapchain is out of date.
+        void recreate(VkExtent2D extent, bool vsync);
 
-    VkImage image(uint32_t index) const { return images_[index]; }
-    VkImageView view(uint32_t index) const { return views_[index]; }
-    // One "rendering finished" semaphore per image: presentation of an image waits on its own semaphore.
-    VkSemaphore renderFinished(uint32_t index) const { return renderFinished_[index]; }
+        VkSwapchainKHR handle() const { return d_swapchain.swapchain; }
+        VkFormat format() const { return d_swapchain.image_format; }
+        VkExtent2D extent() const { return d_swapchain.extent; }
+        uint32_t imageCount() const { return static_cast<uint32_t>(d_images.size()); }
+        bool vsync() const { return d_vsync; }
 
-private:
-    void create(VkExtent2D extent, bool vsync);
-    void destroyPerImageObjects();
+        VkImage image(uint32_t index) const { return d_images[index]; }
+        VkImageView view(uint32_t index) const { return d_views[index]; }
+        // One "rendering finished" semaphore per image: presentation of an image waits on its own
+        // semaphore.
+        VkSemaphore renderFinished(uint32_t index) const { return d_renderFinished[index]; }
 
-    Context& context_;
-    vkb::Swapchain swapchain_;
-    std::vector<VkImage> images_;
-    std::vector<VkImageView> views_;
-    std::vector<VkSemaphore> renderFinished_;
-    bool vsync_ = true;
+    private:
+        void create(VkExtent2D extent, bool vsync);
+        void destroyPerImageObjects();
 };
 
 } // namespace grphx::gfx

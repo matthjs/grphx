@@ -2,62 +2,73 @@
 
 #include "core/log.hpp"
 
-namespace grphx::gfx {
+namespace grphx::gfx
+{
 
-Swapchain::Swapchain(Context& context, VkExtent2D extent, bool vsync) : context_(context) { create(extent, vsync); }
-
-Swapchain::~Swapchain() {
-    context_.waitIdle();
-    destroyPerImageObjects();
-    vkb::destroy_swapchain(swapchain_);
+Swapchain::Swapchain(Context &context, VkExtent2D extent, bool vsync) :
+    d_context(context)
+{
+    create(extent, vsync);
 }
 
-void Swapchain::recreate(VkExtent2D extent, bool vsync) {
-    context_.waitIdle();
+Swapchain::~Swapchain()
+{
+    d_context.waitIdle();
+    destroyPerImageObjects();
+    vkb::destroy_swapchain(d_swapchain);
+}
+
+void Swapchain::recreate(VkExtent2D extent, bool vsync)
+{
+    d_context.waitIdle();
     destroyPerImageObjects();
     create(extent, vsync);
 }
 
-void Swapchain::create(VkExtent2D extent, bool vsync) {
-    vsync_ = vsync;
+void Swapchain::create(VkExtent2D extent, bool vsync)
+{
+    d_vsync = vsync;
 
-    vkb::SwapchainBuilder builder{context_.vkbDevice};
+    vkb::SwapchainBuilder builder{d_context.vkbDevice()};
     // UNORM format: the final pass encodes sRGB itself, which keeps ImGui's colors correct too.
     builder.set_desired_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .add_fallback_format({VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .set_desired_extent(extent.width, extent.height)
-        .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-        .set_old_swapchain(swapchain_);
-    if (vsync) {
+        .set_image_usage_flags(
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+        .set_old_swapchain(d_swapchain);
+    if (vsync)
         builder.set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR);
-    } else {
+    else
+    {
         builder.set_desired_present_mode(VK_PRESENT_MODE_MAILBOX_KHR)
             .add_fallback_present_mode(VK_PRESENT_MODE_IMMEDIATE_KHR)
             .add_fallback_present_mode(VK_PRESENT_MODE_FIFO_KHR);
     }
 
     auto result = builder.build();
-    if (!result)
+    if (not result)
         fatal(std::format("Failed to create swapchain: {}", result.error().message()));
 
-    vkb::destroy_swapchain(swapchain_); // the old one (no-op on first creation)
-    swapchain_ = result.value();
-    images_ = swapchain_.get_images().value();
-    views_ = swapchain_.get_image_views().value();
+    vkb::destroy_swapchain(d_swapchain); // the old one (no-op on first creation)
+    d_swapchain = result.value();
+    d_images = d_swapchain.get_images().value();
+    d_views = d_swapchain.get_image_views().value();
 
-    renderFinished_.resize(images_.size());
+    d_renderFinished.resize(d_images.size());
     VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    for (auto& semaphore : renderFinished_)
-        VK_CHECK(vkCreateSemaphore(context_.device, &semaphoreInfo, nullptr, &semaphore));
+    for (auto &semaphore : d_renderFinished)
+        VK_CHECK(vkCreateSemaphore(d_context.device(), &semaphoreInfo, nullptr, &semaphore));
 }
 
-void Swapchain::destroyPerImageObjects() {
-    for (VkSemaphore semaphore : renderFinished_)
-        vkDestroySemaphore(context_.device, semaphore, nullptr);
-    renderFinished_.clear();
-    swapchain_.destroy_image_views(views_);
-    views_.clear();
-    images_.clear();
+void Swapchain::destroyPerImageObjects()
+{
+    for (VkSemaphore semaphore : d_renderFinished)
+        vkDestroySemaphore(d_context.device(), semaphore, nullptr);
+    d_renderFinished.clear();
+    d_swapchain.destroy_image_views(d_views);
+    d_views.clear();
+    d_images.clear();
 }
 
 } // namespace grphx::gfx

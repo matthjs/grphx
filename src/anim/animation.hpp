@@ -9,58 +9,71 @@
 #include <string>
 #include <vector>
 
-namespace grphx {
+namespace grphx
+{
 
 // Local transform of one node (bone).
-struct NodePose {
+struct NodePose
+{
     glm::vec3 translation{0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec3 scale{1.0f};
 };
 using Pose = std::vector<NodePose>;
 
-struct AnimationChannel {
-    enum class Path { Translation, Rotation, Scale };
-    int node = 0;
-    Path path = Path::Translation;
-    bool step = false;
-    std::vector<float> times;
+struct AnimationChannel
+{
+    enum class Path
+    {
+        Translation,
+        Rotation,
+        Scale
+    };
+    int                    node = 0;
+    Path                   path = Path::Translation;
+    bool                   step = false;
+    std::vector<float>     times;
     std::vector<glm::vec4> values; // xyz for translation/scale, xyzw quaternion for rotation
 };
 
-struct AnimationClip {
-    std::string name;
-    float duration = 0.0f;
+struct AnimationClip
+{
+    std::string                   name;
+    float                         duration = 0.0f;
     std::vector<AnimationChannel> channels;
 };
 
 // One entry of the joint palette: the final skinning matrix is global(node) * inverseBind.
-struct PaletteEntry {
-    int node = 0;
+struct PaletteEntry
+{
+    int       node = 0;
     glm::mat4 inverseBind{1.0f};
 };
 
 // An animated character: mesh + node hierarchy + animation clips.
-// Rigid parts attached to nodes are treated as skinned with a single joint, so one shader handles both.
-struct SkinnedModel {
-    gfx::MeshData mesh;
-    std::vector<int> parents;  // per node, -1 for roots
-    std::vector<int> order;    // nodes sorted so parents come before children
-    Pose restPose;
-    std::vector<PaletteEntry> palette;
+// Rigid parts attached to nodes are treated as skinned with a single joint, so one shader handles
+// both.
+struct SkinnedModel
+{
+    gfx::MeshData              mesh;
+    std::vector<int>           parents; // per node, -1 for roots
+    std::vector<int>           order; // nodes sorted so parents come before children
+    Pose                       restPose;
+    std::vector<PaletteEntry>  palette;
     std::vector<AnimationClip> clips;
-    glm::mat4 rootFix{1.0f};   // scales/offsets the model to stand on y=0 with a sensible height
+    // scales/offsets the model to stand on y=0 with a sensible height
+    glm::mat4                  rootFix{1.0f};
 
     int findClip(std::string_view name) const;
 };
 
-SkinnedModel loadSkinnedModel(const std::filesystem::path& path, float targetHeight);
+SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
 
 // Writes the clip's values at `time` into `pose` (nodes without channels keep their value).
-void sampleClip(const AnimationClip& clip, float time, Pose& pose);
+void sampleClip(AnimationClip const &clip, float time, Pose &pose);
 // out = mix(a, b, t)
-void blendPoses(const Pose& a, const Pose& b, float t, Pose& out);
+void blendPoses(Pose const &a, Pose const &b, float t, Pose &out);
 // Computes the skinning matrices for every palette entry.
-void computePalette(const SkinnedModel& model, const Pose& pose, std::vector<glm::mat4>& out);
+void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 
 } // namespace grphx
