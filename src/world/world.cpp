@@ -51,7 +51,12 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     d_physics(physics),
     d_terrain(TerrainSettings{.seed = seed})
 {
-    d_terrainMesh = renderer.uploadMesh(d_terrain.buildMesh());
+    // The terrain in 8 x 8 chunks, so the renderer can skip those out of view.
+    constexpr uint32_t kChunkQuads = 32;
+    uint32_t const chunks = (d_terrain.samples() - 1 + kChunkQuads - 1) / kChunkQuads;
+    for (uint32_t z = 0; z != chunks; ++z)
+        for (uint32_t x = 0; x != chunks; ++x)
+            d_terrainChunks.push_back(renderer.uploadMesh(d_terrain.buildChunk(x, z, kChunkQuads)));
 
     JPH::HeightFieldShapeSettings heightfield(
         d_terrain.heights().data(),
@@ -243,7 +248,8 @@ gfx::GrassField World::grassField() const
 
 void World::collectDraws(std::vector<gfx::DrawItem> &out) const
 {
-    out.push_back({d_terrainMesh, glm::mat4(1.0f), 0});
+    for (gfx::MeshId const chunk : d_terrainChunks)
+        out.push_back({chunk, glm::mat4(1.0f), 0});
     for (auto const &s : d_statics)
         out.push_back({s.mesh, s.model, 0});
     for (auto const &d : d_dynamics)

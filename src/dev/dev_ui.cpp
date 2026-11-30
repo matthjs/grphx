@@ -137,6 +137,8 @@ void DevUI::frameStatsPanel(DevModeState &state)
         0.0f,
         33.3f,
         {-1, 50});
+    for (gfx::PassTiming const &pass : state.passTimings)
+        ImGui::Text("  %-18s %6.3f ms", pass.name, pass.milliseconds);
     ImGui::Checkbox("VSync", &state.settings.vsync);
     ImGui::SameLine();
     if (ImGui::Button("Screenshot (F12)"))

@@ -9,22 +9,31 @@ struct AoPush
     uint aoImage;
     float radius;   // metres
     float strength;
-    uint width;
+    uint width;  // of the AO image (half the screen)
     uint height;
 };
 [[vk::push_constant]] ConstantBuffer<AoPush> push;
 
 static const uint kSamples = 12;
 
+// Pixels here are full-resolution depth pixels.
+int2 depthSize()
+{
+    uint width;
+    uint height;
+    gTextures[push.depthTexture].GetDimensions(width, height);
+    return int2(width, height);
+}
+
 float loadDepth(int2 pixel)
 {
-    pixel = clamp(pixel, int2(0, 0), int2(push.width - 1, push.height - 1));
+    pixel = clamp(pixel, int2(0, 0), depthSize() - 1);
     return gTextures[push.depthTexture].Load(int3(pixel, 0)).r;
 }
 
 float3 worldPosition(SceneData scene, int2 pixel, float depth)
 {
-    float2 uv = (float2(pixel) + 0.5) / float2(push.width, push.height);
+    float2 uv = (float2(pixel) + 0.5) / float2(depthSize());
     float4 world = mul(scene.invViewProj, float4(uv * 2.0 - 1.0, depth, 1.0));
     return world.xyz / world.w;
 }
@@ -49,7 +58,7 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     if (id.x >= push.width || id.y >= push.height)
         return;
     SceneData scene = push.scene[0];
-    int2 pixel = int2(id.xy);
+    int2 pixel = int2(id.xy) * 2; // the full-resolution depth pixel this AO pixel covers
     float depth = loadDepth(pixel);
     float visibility = 1.0;
 
@@ -79,7 +88,7 @@ void computeMain(uint3 id : SV_DispatchThreadID)
             float2 uv = clip.xy / clip.w * 0.5 + 0.5;
             if (any(uv < 0.0) || any(uv > 1.0))
                 continue;
-            int2 samplePixel = int2(uv * float2(push.width, push.height));
+            int2 samplePixel = int2(uv * float2(depthSize()));
             float sceneDepth = loadDepth(samplePixel);
             if (sceneDepth <= clip.z / clip.w) // reverse-Z: the scene is behind the sample point
                 continue;
@@ -89,5 +98,5 @@ void computeMain(uint3 id : SV_DispatchThreadID)
         }
         visibility = saturate(1.0 - occlusion / float(kSamples) * push.strength);
     }
-    gStorageImages[push.aoImage][pixel] = float4(visibility, 0.0, 0.0, 1.0);
+    gStorageImages[push.aoImage][id.xy] = float4(visibility, 0.0, 0.0, 1.0);
 }

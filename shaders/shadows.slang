@@ -39,20 +39,22 @@ public float sunShadow(SceneData scene, float3 worldPos, float3 normal)
     if (any(uv < 0.0) || any(uv > 1.0))
         return 1.0;
 
-    // 3x3 taps of hardware-filtered comparisons: soft edges.
+    // 3x3 taps of hardware-filtered comparisons nearby (soft edges); far cascades cover so much
+    // per texel that one filtered tap looks the same at a ninth of the cost.
     Texture2DArray map = gTextureArrays[scene.shadowMap];
     SamplerComparisonState comparison = gComparisonSamplers[scene.shadowSampler];
     float spread = scene.shadowParams.z * scene.shadowParams.y;
+    int reach = cascade < 2 ? 1 : 0;
     float lit = 0.0;
-    for (int y = -1; y <= 1; ++y)
+    for (int y = -reach; y <= reach; ++y)
     {
-        for (int x = -1; x <= 1; ++x)
+        for (int x = -reach; x <= reach; ++x)
         {
             float3 sampleCoord = float3(uv + float2(x, y) * spread, float(cascade));
             lit += map.SampleCmpLevelZero(comparison, sampleCoord, coord.z);
         }
     }
-    lit /= 9.0;
+    lit /= float((2 * reach + 1) * (2 * reach + 1));
 
     // Fade out towards the end of the shadow range instead of a hard edge.
     return lerp(lit, 1.0, saturate((depth - range * 0.85) / (range * 0.15)));

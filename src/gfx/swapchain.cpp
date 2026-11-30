@@ -29,11 +29,13 @@ void Swapchain::create(VkExtent2D extent, bool vsync)
 {
     d_vsync = vsync;
 
+    // A spare image lets the GPU render ahead instead of waiting for the display.
     vkb::SwapchainBuilder builder{d_context.vkbDevice()};
     // UNORM format: the final pass encodes sRGB itself, which keeps ImGui's colors correct too.
     builder.set_desired_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .add_fallback_format({VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .set_desired_extent(extent.width, extent.height)
+        .set_desired_min_image_count(3)
         .set_image_usage_flags(
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
         .set_old_swapchain(d_swapchain);
@@ -41,8 +43,10 @@ void Swapchain::create(VkExtent2D extent, bool vsync)
         builder.set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR);
     else
     {
-        builder.set_desired_present_mode(VK_PRESENT_MODE_MAILBOX_KHR)
-            .add_fallback_present_mode(VK_PRESENT_MODE_IMMEDIATE_KHR)
+        // No vsync: render as fast as possible (immediate; on Windows, mailbox in a window is
+        // still paced by the compositor).
+        builder.set_desired_present_mode(VK_PRESENT_MODE_IMMEDIATE_KHR)
+            .add_fallback_present_mode(VK_PRESENT_MODE_MAILBOX_KHR)
             .add_fallback_present_mode(VK_PRESENT_MODE_FIFO_KHR);
     }
 
@@ -52,6 +56,11 @@ void Swapchain::create(VkExtent2D extent, bool vsync)
 
     vkb::destroy_swapchain(d_swapchain); // the old one (no-op on first creation)
     d_swapchain = result.value();
+    log::info(
+        "Swapchain {}x{}, present mode {}",
+        d_swapchain.extent.width,
+        d_swapchain.extent.height,
+        static_cast<int>(d_swapchain.present_mode));
     d_images = d_swapchain.get_images().value();
     d_views = d_swapchain.get_image_views().value();
 

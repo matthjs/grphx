@@ -1,14 +1,33 @@
-// Grass: every blade is built in the vertex shader from its instance index. Instances form a
-// grid of cells around the camera (one ring per draw); the cell's world coordinates seed a hash
-// for position, rotation, height and color, so blades stay put as the camera moves.
+// Grass, GPU-driven. Blades live on a grid of cells around the camera, one ring of cells per
+// draw. Each frame `cullMain` (compute) tests every cell and appends the visible blades to a list,
+// counting them in an indirect draw command; `vertexMain` then builds only those blades. A cell's
+// world coordinates seed a hash for position, rotation, height and color, so blades stay put as
+// the camera moves.
 import common;
 import lighting;
 import shadows;
 
+// One visible blade, written by cullMain.
+struct Blade
+{
+    float3 root;
+    uint packed; // bits 0-23: random seed, bits 24-31: ring fade (0..255)
+};
+
+struct DrawCommand // VkDrawIndirectCommand
+{
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+};
+
 struct GrassPush
 {
     SceneData *scene;
-    float *heights;   // terrain heightmap, samples x samples
+    float *heights;        // terrain heightmap, samples x samples
+    Blade *blades;         // this ring's visible blades
+    DrawCommand *command;  // this ring's draw; instanceCount counts the blades
     float4 terrain;   // origin x, origin z, sample spacing, samples per side
     float4 ring;      // inner radius, outer radius, cell size, cells per side
     float4 blade;     // width, height, segments, wind strength
@@ -36,10 +55,14 @@ uint hash(uint x)
     return x;
 }
 
-float random(int2 cell, uint salt)
+uint cellSeed(int2 cell)
 {
-    uint h = hash(uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ salt * 83492791u);
-    return float(h) / 4294967295.0;
+    return hash(uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u) & 0xFFFFFFu;
+}
+
+float random(uint seed, uint salt)
+{
+    return float(hash(seed ^ salt * 83492791u)) / 4294967295.0;
 }
 
 float terrainHeight(float2 xz)
@@ -86,23 +109,21 @@ void bladeCorner(uint vertexId, uint segments, out uint level, out float side)
     side = corner == 1 ? 1.0 : -1.0;
 }
 
-[shader("vertex")]
-VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+// Tests one grid cell: is there a blade, is it inside this ring and inside the camera's view?
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cullMain(uint3 id : SV_DispatchThreadID)
 {
-    SceneData scene = push.scene[0];
-    VSOut output;
-    output.position = float4(2.0, 2.0, 2.0, 1.0); // outside the view: discarded blade
-    output.worldPos = 0.0;
-    output.normal = float3(0.0, 1.0, 0.0);
-    output.color = 0.0;
-    output.height = 0.0;
-
-    // --- Which cell, and is there a blade? ---
     uint cells = uint(push.ring.w);
+    if (id.x >= cells * cells)
+        return;
+    SceneData scene = push.scene[0];
+
     float cellSize = push.ring.z;
     int2 cameraCell = int2(floor(scene.cameraPos.xz / cellSize));
-    int2 cell = cameraCell + int2(instanceId % cells, instanceId / cells) - int(cells / 2);
-    float2 rootXZ = (float2(cell) + float2(random(cell, 1), random(cell, 2))) * cellSize;
+    int2 cell = cameraCell + int2(id.x % cells, id.x / cells) - int(cells / 2);
+    uint seed = cellSeed(cell);
+    float2 rootXZ = (float2(cell) + float2(random(seed, 1), random(seed, 2))) * cellSize;
 
     float distance = length(rootXZ - scene.cameraPos.xz);
     float inner = push.ring.x;
@@ -111,29 +132,46 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float ringScale = (inner > 0.0 ? smoothstep(inner, inner + fade, distance) : 1.0)
         * (1.0 - smoothstep(outer - fade, outer, distance));
     if (ringScale < 0.02)
-        return output;
+        return;
     if (all(abs(rootXZ - push.bareArea.xy) < push.bareArea.zw))
-        return output;
+        return;
 
     float3 root = float3(rootXZ.x, terrainHeight(rootXZ), rootXZ.y);
     float4 rootClip = mul(scene.viewProj, float4(root + float3(0.0, 0.3, 0.0), 1.0));
-    float margin = rootClip.w * 1.15 + 1.0;
+    float margin = rootClip.w * 1.1 + 0.8;
     if (rootClip.w < -1.0 || abs(rootClip.x) > margin || abs(rootClip.y) > margin)
-        return output; // outside the camera's view
+        return; // outside the camera's view
+
+    uint slot;
+    InterlockedAdd(push.command[0].instanceCount, 1u, slot);
+    push.blades[slot] = Blade(root, seed | (uint(saturate(ringScale) * 255.0) << 24));
+}
+
+[shader("vertex")]
+VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    SceneData scene = push.scene[0];
+    VSOut output;
+
+    Blade blade = push.blades[instanceId];
+    float3 root = blade.root;
+    float2 rootXZ = root.xz;
+    uint seed = blade.packed & 0xFFFFFFu;
+    float ringScale = float(blade.packed >> 24) / 255.0;
 
     // --- Blade shape ---
     float patch = meadowPatch(rootXZ);
     // Little per-blade variation: the field should read as one soft surface, not as noise.
-    float height = push.blade.y * lerp(0.8, 1.2, random(cell, 3)) * lerp(0.9, 1.1, patch)
+    float height = push.blade.y * lerp(0.8, 1.2, random(seed, 3)) * lerp(0.9, 1.1, patch)
         * ringScale;
-    float yaw = random(cell, 4) * 6.2831853;
+    float yaw = random(seed, 4) * 6.2831853;
     float3 across = float3(cos(yaw), 0.0, sin(yaw));
-    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.25, random(cell, 5));
+    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.25, random(seed, 5));
 
     // Wind: slow travelling gusts plus a little per-blade flutter.
     float2 windDirection = normalize(float2(1.0, 0.35));
     float gust = sin(dot(rootXZ, windDirection) * 0.12 - scene.time * 1.6) * 0.5 + 0.5;
-    float flutter = sin(scene.time * 4.0 + random(cell, 6) * 6.2831853) * 0.12;
+    float flutter = sin(scene.time * 4.0 + random(seed, 6) * 6.2831853) * 0.12;
     float2 wind = windDirection * push.blade.w * (0.1 + gust * 0.55 + flutter);
 
     // The player pushes blades aside.
@@ -154,7 +192,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
     // Some blades flower, mostly in patches: a taller stem with a colored head on top.
     float flowerPatch = saturate(meadowPatch(rootXZ * 1.9 + 40.0) * 2.5 - 1.0);
-    bool flower = segments >= 4 && random(cell, 8) < push.flowers.x * flowerPatch * 3.0;
+    bool flower = segments >= 4 && random(seed, 8) < push.flowers.x * flowerPatch * 1.5;
     bool head = flower && level >= segments - 1;
     // Curve: the tip moves along `bend` quadratically; bent blades get shorter.
     float bendLength = saturate(length(bend));
@@ -164,7 +202,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     if (flower)
     {
         center.y += height * 0.1 * t; // flowers peek just above the grass
-        halfWidth = head ? (level == segments ? 0.0 : 0.028) : push.blade.x * 0.25;
+        halfWidth = head ? (level == segments ? 0.0 : 0.018) : push.blade.x * 0.25;
     }
     float3 position = center + across * side * halfWidth;
 
@@ -180,7 +218,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     // sending bright waves across the meadow.
     float3 lush = float3(0.10, 0.34, 0.04);
     float3 fresh = float3(0.20, 0.42, 0.06);
-    float3 tip = lerp(lush, fresh, patch) * lerp(0.94, 1.06, random(cell, 7));
+    float3 tip = lerp(lush, fresh, patch) * lerp(0.94, 1.06, random(seed, 7));
     tip *= 1.0 + 0.35 * gust * push.blade.w * t;
     output.color = lerp(tip * 0.55, tip, t);
     if (head)
@@ -191,7 +229,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
             float3(0.95, 0.62, 0.72), // soft pink
             float3(0.72, 0.62, 0.95), // lavender
         };
-        uint pick = random(cell, 9) < 0.55 ? 0 : 1 + uint(random(cell, 10) * 2.99);
+        uint pick = random(seed, 9) < 0.55 ? 0 : 1 + uint(random(seed, 10) * 2.99);
         output.color = colors[pick] * 0.8;
         normal = float3(0.0, 1.0, 0.0);
     }

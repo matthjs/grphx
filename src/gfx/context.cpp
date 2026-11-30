@@ -4,6 +4,8 @@
 
 #include <SDL3/SDL_vulkan.h>
 
+#include <cstring>
+
 namespace grphx::gfx
 {
 
@@ -131,6 +133,11 @@ Context::Context(SDL_Window *window, bool enableValidation)
 Context::~Context()
 {
     waitIdle();
+    if (d_uploadPool)
+    {
+        vkDestroyFence(d_device, d_uploadFence, nullptr);
+        vkDestroyCommandPool(d_device, d_uploadPool, nullptr);
+    }
     vmaDestroyAllocator(d_allocator);
     vkb::destroy_device(d_vkbDevice);
     vkDestroySurfaceKHR(d_instance, d_surface, nullptr);
@@ -162,6 +169,54 @@ Buffer Context::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory
     VkBufferDeviceAddressInfo addressInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = buffer.buffer};
     buffer.address = vkGetBufferDeviceAddress(d_device, &addressInfo);
+    return buffer;
+}
+
+Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage)
+{
+    Buffer buffer =
+        createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly);
+    Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+    std::memcpy(staging.mapped, data, size);
+    flush(staging);
+
+    if (not d_uploadPool)
+    {
+        VkCommandPoolCreateInfo poolInfo{
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+            .queueFamilyIndex = d_graphicsQueueFamily};
+        VK_CHECK(vkCreateCommandPool(d_device, &poolInfo, nullptr, &d_uploadPool));
+        VkFenceCreateInfo fenceInfo{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VK_CHECK(vkCreateFence(d_device, &fenceInfo, nullptr, &d_uploadFence));
+    }
+
+    VkCommandBufferAllocateInfo allocInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = d_uploadPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1};
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VK_CHECK(vkAllocateCommandBuffers(d_device, &allocInfo, &cmd));
+    VkCommandBufferBeginInfo beginInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
+    VkBufferCopy const region{0, 0, size};
+    vkCmdCopyBuffer(cmd, staging.buffer, buffer.buffer, 1, &region);
+    VK_CHECK(vkEndCommandBuffer(cmd));
+
+    VkCommandBufferSubmitInfo cmdInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd};
+    VkSubmitInfo2 submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &cmdInfo;
+    VK_CHECK(vkQueueSubmit2(d_graphicsQueue, 1, &submit, d_uploadFence));
+    VK_CHECK(vkWaitForFences(d_device, 1, &d_uploadFence, VK_TRUE, UINT64_MAX)); // load time only
+    VK_CHECK(vkResetFences(d_device, 1, &d_uploadFence));
+    vkFreeCommandBuffers(d_device, d_uploadPool, 1, &cmd);
+
+    destroyBuffer(staging);
     return buffer;
 }
 
@@ -258,6 +313,24 @@ void Context::waitIdle() const
 {
     if (d_device)
         vkDeviceWaitIdle(d_device);
+}
+
+void memoryBarrier(
+    VkCommandBuffer cmd,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess)
+{
+    VkMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
 void imageBarrier(

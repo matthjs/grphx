@@ -50,6 +50,13 @@ struct GrassField
     glm::vec2          bareHalfSize{0.0f};
 };
 
+// GPU time of one render pass, measured with timestamp queries.
+struct PassTiming
+{
+    char const *name;
+    float       milliseconds;
+};
+
 class Renderer
 {
     static constexpr uint32_t kFramesInFlight = 2;
@@ -62,13 +69,30 @@ class Renderer
     static constexpr uint32_t kBloomMips = 6;
     static constexpr uint32_t kInvalidIndex = ~0u;
 
+    // Render passes in recording order; a timestamp is written after each.
+    enum class Pass : uint32_t
+    {
+        Shadows,
+        GrassCulling,
+        Scene,
+        Grass,
+        AmbientOcclusion,
+        Bloom,
+        Present,
+        Count,
+    };
+    static constexpr uint32_t kPassCount = static_cast<uint32_t>(Pass::Count);
+    static constexpr uint32_t kTimestampsPerFrame = kPassCount + 1;
+
     struct Frame
     {
         VkCommandPool   commandPool = VK_NULL_HANDLE;
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         VkSemaphore     imageAvailable = VK_NULL_HANDLE;
-        Buffer          sceneData; // per-frame constants, read by shaders through a GPU pointer
-        Buffer          joints;    // per-frame skinning matrices
+        Buffer          sceneData;     // per-frame constants, read by shaders through a GPU pointer
+        Buffer          joints;        // per-frame skinning matrices
+        Buffer          grassBlades;   // visible blades, written by grass culling
+        Buffer          grassCommands; // one indirect draw per grass ring
     };
 
     struct Pipelines
@@ -79,6 +103,7 @@ class Renderer
         VkPipeline skinned = VK_NULL_HANDLE;
         VkPipeline skinnedWireframe = VK_NULL_HANDLE;
         VkPipeline grass = VK_NULL_HANDLE;
+        VkPipeline grassCulling = VK_NULL_HANDLE;
         VkPipeline shadowMesh = VK_NULL_HANDLE;
         VkPipeline shadowSkinned = VK_NULL_HANDLE;
         VkPipeline ambientOcclusion = VK_NULL_HANDLE;
@@ -89,10 +114,12 @@ class Renderer
 
     struct GpuMesh
     {
-        Buffer   vertices;
-        Buffer   indices;
-        uint32_t indexCount = 0;
-        bool     skinned = false;
+        Buffer    vertices;
+        Buffer    indices;
+        uint32_t  indexCount = 0;
+        bool      skinned = false;
+        glm::vec3 boundsCenter{0.0f}; // bounding sphere in mesh space
+        float     boundsRadius = 0.0f;
     };
 
     Context                    &d_context;
@@ -133,6 +160,7 @@ class Renderer
     Buffer    d_grassHeights;
     glm::vec4 d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
     glm::vec4 d_grassBareArea{0.0f};
+    uint32_t  d_grassCapacity = 0;  // blades per frame buffer
 
     Pipelines            d_pipelines;
     std::string          d_shaderError;
@@ -141,6 +169,30 @@ class Renderer
     Buffer      d_captureBuffer;
     VkQueryPool d_timestampPool = VK_NULL_HANDLE;
     float       d_gpuFrameMs = 0.0f;
+    // first query of the frame being recorded
+    uint32_t                             d_timestampBase = 0;
+    glm::mat4                            d_viewProj{1.0f};
+    std::array<glm::mat4, kCascadeCount> d_cascadeViewProj{};
+    // after frustum culling, for the dev panel
+    uint32_t d_sceneDraws = 0;
+    uint32_t d_shadowDraws = 0;
+    std::array<PassTiming, kPassCount> d_passTimings{{
+        {"Shadows", 0.0f},
+        {"Grass culling", 0.0f},
+        {"Scene", 0.0f},
+        {"Grass", 0.0f},
+        {"Ambient occlusion", 0.0f},
+        {"Bloom", 0.0f},
+        {"Present + UI", 0.0f},
+    }};
+    // CPU time inside render(), per step (milliseconds, last frame).
+    std::array<PassTiming, 5> d_cpuTimings{{
+        {"Wait for GPU", 0.0f},
+        {"Acquire image", 0.0f},
+        {"Record commands", 0.0f},
+        {"Submit", 0.0f},
+        {"Present", 0.0f},
+    }};
 
     public:
         Renderer(Context &context, VkExtent2D windowExtent, bool vsync);
@@ -161,6 +213,11 @@ class Renderer
 
         Swapchain const &swapchain() const { return *d_swapchain; }
         float gpuFrameMs() const { return d_gpuFrameMs; }
+        std::span<PassTiming const> passTimings() const { return d_passTimings; }
+        std::span<PassTiming const> cpuTimings() const { return d_cpuTimings; }
+        // Draw calls in the last frame after frustum culling: camera, and all shadow cascades.
+        uint32_t sceneDraws() const { return d_sceneDraws; }
+        uint32_t shadowDraws() const { return d_shadowDraws; }
 
     private:
         void createRenderTargets(VkExtent2D extent);
@@ -172,17 +229,21 @@ class Renderer
         void updateSceneData(Frame &frame, FrameInput const &input);
         void recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
-        void recordDraws(
+        uint32_t recordDraws(
             VkCommandBuffer cmd,
             Frame const &frame,
             FrameInput const &input,
             VkPipeline staticPipeline,
             VkPipeline skinnedPipeline,
+            glm::mat4 const &viewProj,
             uint32_t cascade);
+        void recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSettings const &settings);
         void recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);
+        void markPassEnd(VkCommandBuffer cmd, Pass pass);
+        void readPassTimings(uint32_t slot);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
         void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);
         void submitAndPresent(

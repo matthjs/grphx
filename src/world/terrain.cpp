@@ -85,21 +85,25 @@ glm::vec3 Terrain::normalAt(float x, float z) const
     return glm::normalize(glm::vec3(-dx, 2.0f * e, -dz));
 }
 
-gfx::MeshData Terrain::buildMesh() const
+gfx::MeshData Terrain::buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chunkQuads) const
 {
     PerlinNoise const colorNoise(d_settings.seed + 7);
     uint32_t const n = d_settings.samples;
+    uint32_t const x0 = chunkX * chunkQuads;
+    uint32_t const z0 = chunkZ * chunkQuads;
+    uint32_t const x1 = std::min(x0 + chunkQuads, n - 1); // last sample, inclusive
+    uint32_t const z1 = std::min(z0 + chunkQuads, n - 1);
+    uint32_t const width = x1 - x0 + 1;
     gfx::MeshData mesh;
-    mesh.vertices.reserve(static_cast<size_t>(n) * n);
 
     glm::vec3 const lushGrass(0.08f, 0.26f, 0.03f);
     glm::vec3 const brightGrass(0.14f, 0.32f, 0.05f);
     glm::vec3 const dryGrass(0.18f, 0.30f, 0.06f);
     glm::vec3 const dirt(0.22f, 0.20f, 0.11f);
 
-    for (uint32_t z = 0; z < n; ++z)
+    for (uint32_t z = z0; z <= z1; ++z)
     {
-        for (uint32_t x = 0; x < n; ++x)
+        for (uint32_t x = x0; x <= x1; ++x)
         {
             float const wx = d_origin.x + static_cast<float>(x) * d_settings.spacing;
             float const wz = d_origin.z + static_cast<float>(z) * d_settings.spacing;
@@ -121,13 +125,13 @@ gfx::MeshData Terrain::buildMesh() const
         }
     }
 
-    mesh.indices.reserve(static_cast<size_t>(n - 1) * (n - 1) * 6);
-    for (uint32_t z = 0; z + 1 < n; ++z)
+    for (uint32_t z = 0; z + 1 < z1 - z0 + 1; ++z)
     {
-        for (uint32_t x = 0; x + 1 < n; ++x)
+        for (uint32_t x = 0; x + 1 < width; ++x)
         {
-            uint32_t const i = z * n + x;
-            mesh.indices.insert(mesh.indices.end(), {i, i + n, i + 1, i + 1, i + n, i + n + 1});
+            uint32_t const i = z * width + x;
+            mesh.indices.insert(
+                mesh.indices.end(), {i, i + width, i + 1, i + 1, i + width, i + width + 1});
         }
     }
     return mesh;

@@ -18,6 +18,7 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -40,6 +41,45 @@ VkExtent2D windowPixelSize(SDL_Window *window)
     SDL_GetWindowSizeInPixels(window, &width, &height);
     return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
 }
+
+// Measures CPU time per section of the frame loop, averaged over the whole run (test log).
+class CpuProfile
+{
+    std::array<double, 6> d_totals{};
+    uint64_t              d_start = 0;
+    uint64_t              d_frames = 0;
+
+    public:
+        enum Section : size_t
+        {
+            PlayerUpdate,
+            Physics,
+            Animation,
+            DevUi,
+            Render,
+            Frame,
+        };
+
+        void start() { d_start = SDL_GetPerformanceCounter(); }
+        void stop(Section section)
+        {
+            uint64_t const now = SDL_GetPerformanceCounter();
+            d_totals[section] += static_cast<double>(now - d_start) * 1000.0 /
+                static_cast<double>(SDL_GetPerformanceFrequency());
+            d_start = now;
+        }
+        void add(Section section, double ms) { d_totals[section] += ms; }
+        void countFrame() { ++d_frames; }
+        void log() const
+        {
+            char const *names[] = {"player", "physics", "animation", "dev ui", "render", "frame"};
+            for (size_t idx = 0; idx != d_totals.size(); ++idx)
+                log::info(
+                    "  cpu {:<10} {:6.3f} ms",
+                    names[idx],
+                    d_totals[idx] / static_cast<double>(std::max<uint64_t>(d_frames, 1)));
+        }
+};
 
 std::filesystem::path screenshotPath()
 {
@@ -84,6 +124,7 @@ int run(AppOptions const &options)
             playerCamera.setDistance(*options.cameraDistance);
 
         gfx::RenderSettings settings;
+        settings.vsync = options.vsync;
         if (options.debugView)
             settings.debugView = static_cast<gfx::DebugView>(*options.debugView);
         FlyCamera flyCamera;
@@ -160,6 +201,7 @@ int run(AppOptions const &options)
 
         uint64_t const startTicks = SDL_GetTicksNS();
         uint64_t lastTicks = startTicks;
+        CpuProfile cpuProfile;
 
         while (running)
         {
@@ -282,14 +324,18 @@ int run(AppOptions const &options)
             // --- Simulation ---
             {
                 ZoneScopedN("Simulation");
+                cpuProfile.start();
                 player.update(
                     dt,
                     input,
                     playerCamera.yawDegrees(),
                     playerCamera.firstPerson() and not freeCamera);
+                cpuProfile.stop(CpuProfile::PlayerUpdate);
                 physics.step(dt);
+                cpuProfile.stop(CpuProfile::Physics);
                 player.animate(dt);
                 playerCamera.update(dt, player, physics);
+                cpuProfile.stop(CpuProfile::Animation);
                 if (player.position().y < -60.0f)
                     respawn();
             }
@@ -305,7 +351,10 @@ int run(AppOptions const &options)
 
             devState.cpuFrameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
+            devState.passTimings = renderer.passTimings();
+            cpuProfile.start();
             devUI.build(devState);
+            cpuProfile.stop(CpuProfile::DevUi);
 
             // --- Render ---
             draws.clear();
@@ -339,7 +388,11 @@ int run(AppOptions const &options)
                 frameInput.capturePath = options.capturePath;
             screenshotRequested = false;
 
+            cpuProfile.start();
             renderer.render(frameInput);
+            cpuProfile.stop(CpuProfile::Render);
+            cpuProfile.add(CpuProfile::Frame, frameSeconds * 1000.0);
+            cpuProfile.countFrame();
             FrameMark;
 
             if (lastFrame)
@@ -355,6 +408,16 @@ int run(AppOptions const &options)
                     player.horizontalSpeed(),
                     player.sliding() ? "sliding" : (player.grounded() ? "grounded" : "airborne"),
                     renderer.gpuFrameMs());
+                log::info(
+                    "  draws: {} camera, {} shadow (of {} objects)",
+                    renderer.sceneDraws(),
+                    renderer.shadowDraws(),
+                    draws.size());
+                cpuProfile.log();
+                for (gfx::PassTiming const &step : renderer.cpuTimings())
+                    log::info("    {:<16} {:6.3f} ms", step.name, step.milliseconds);
+                for (gfx::PassTiming const &pass : renderer.passTimings())
+                    log::info("  {:<18} {:6.3f} ms", pass.name, pass.milliseconds);
                 running = false;
             }
         }

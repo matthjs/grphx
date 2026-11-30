@@ -56,6 +56,9 @@ class Context
     VkPhysicalDeviceVulkan12Properties d_properties12{};
     std::string                        d_gpuName;
 
+    VkCommandPool d_uploadPool = VK_NULL_HANDLE;
+    VkFence       d_uploadFence = VK_NULL_HANDLE;
+
     public:
         Context(SDL_Window *window, bool enableValidation);
         ~Context();
@@ -64,6 +67,9 @@ class Context
 
         Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage memory);
         void destroyBuffer(Buffer &buffer);
+        // GPU-only buffer filled once through a staging copy: the fastest memory for the GPU on
+        // any hardware (also without resizable BAR).
+        Buffer createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage);
         void flush(Buffer const &buffer);      // make CPU writes visible to the GPU
         void invalidate(Buffer const &buffer); // make GPU writes visible to the CPU
 
@@ -93,6 +99,14 @@ class Context
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }
 };
+
+// Execution + memory dependency for buffers (and anything else without a layout).
+void memoryBarrier(
+    VkCommandBuffer cmd,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess);
 
 // Image layout transition using synchronization2.
 void imageBarrier(

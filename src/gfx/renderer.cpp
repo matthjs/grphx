@@ -8,9 +8,11 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace grphx::gfx
@@ -18,6 +20,15 @@ namespace grphx::gfx
 
 namespace
 {
+
+// Milliseconds since `start`, and restarts the clock.
+float lap(std::chrono::steady_clock::time_point &start)
+{
+    auto const now = std::chrono::steady_clock::now();
+    float const ms = std::chrono::duration<float, std::milli>(now - start).count();
+    start = now;
+    return ms;
+}
 
 // --- Data shared with shaders. Must match shaders/common.slang exactly. ---
 
@@ -77,6 +88,8 @@ struct GrassPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress heights;
+    VkDeviceAddress blades;   // this ring's part of the visible blade list
+    VkDeviceAddress command;  // this ring's indirect draw command
     glm::vec4       terrain;  // origin x, origin z, sample spacing, samples per side
     glm::vec4       ring;     // inner radius, outer radius, cell size, cells per side
     glm::vec4       blade;    // width, height, segments, wind strength
@@ -158,6 +171,29 @@ constexpr std::array<GrassRing, 4> kGrassRings{{
     {76.0f, 170.0f, 0.85f, 2.0f},
 }};
 
+constexpr VkDeviceSize kBladeSize = 16; // float3 root + packed seed/fade, see grass.slang
+
+// Grid layout of one grass ring at the current density.
+struct GrassRingLayout
+{
+    float    cellSize;
+    uint32_t cells; // per side
+    uint32_t segments;
+    float    width;
+};
+
+GrassRingLayout grassRingLayout(GrassRing const &ring, float density)
+{
+    float const densityScale = 1.0f / std::sqrt(std::max(density, 0.05f));
+    float const cellSize = ring.cellSize * densityScale;
+    float const width = 0.045f * cellSize / kGrassRings[0].cellSize * densityScale;
+    return {
+        cellSize,
+        static_cast<uint32_t>(std::ceil(2.0f * ring.outer / cellSize)) + 1,
+        static_cast<uint32_t>(ring.segments),
+        std::min(width, 0.25f)};
+}
+
 struct Cascades
 {
     std::array<glm::mat4, 4> viewProj;
@@ -232,6 +268,33 @@ Cascades computeCascades(
     return cascades;
 }
 
+// Frustum planes (xyz: normal pointing inwards, w: distance) of a view-projection matrix, in the
+// order left, right, bottom, top, near, far.
+std::array<glm::vec4, 6> frustumPlanes(glm::mat4 const &m)
+{
+    auto const row = [&](glm::length_t r) { return glm::vec4(m[0][r], m[1][r], m[2][r], m[3][r]); };
+    std::array<glm::vec4, 6> planes{
+        row(3) + row(0),
+        row(3) - row(0),
+        row(3) + row(1),
+        row(3) - row(1),
+        row(2),
+        row(3) - row(2)};
+    for (glm::vec4 &plane : planes)
+        plane /= glm::length(glm::vec3(plane));
+    return planes;
+}
+
+// `planeCount` 4 tests only the sides (our camera has an infinite far plane), 6 tests all.
+bool sphereVisible(
+    std::array<glm::vec4, 6> const &planes, size_t planeCount, glm::vec3 center, float radius)
+{
+    for (size_t idx = 0; idx != planeCount; ++idx)
+        if (glm::dot(glm::vec3(planes[idx]), center) + planes[idx].w < -radius)
+            return false;
+    return true;
+}
+
 VkRenderingAttachmentInfo depthAttachment(VkImageView view, VkAttachmentStoreOp store, float clear)
 {
     VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -302,7 +365,7 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     VkQueryPoolCreateInfo queryInfo{
         .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         .queryType = VK_QUERY_TYPE_TIMESTAMP,
-        .queryCount = 2 * kFramesInFlight};
+        .queryCount = kTimestampsPerFrame * kFramesInFlight};
     VK_CHECK(vkCreateQueryPool(context.device(), &queryInfo, nullptr, &d_timestampPool));
 
     VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -348,6 +411,8 @@ Renderer::~Renderer()
         vkDestroyCommandPool(d_context.device(), frame.commandPool, nullptr);
         d_context.destroyBuffer(frame.sceneData);
         d_context.destroyBuffer(frame.joints);
+        d_context.destroyBuffer(frame.grassBlades);
+        d_context.destroyBuffer(frame.grassCommands);
     }
     d_swapchain.reset();
 }
@@ -392,8 +457,9 @@ void Renderer::createRenderTargets(VkExtent2D extent)
         kDepthFormat,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT);
+    // Ambient occlusion is smooth: half resolution is plenty (the present pass filters it).
     d_aoTarget = d_context.createImage(
-        extent,
+        {std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)},
         kAoFormat,
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT);
@@ -451,24 +517,35 @@ void Renderer::destroyRenderTargets()
 
 MeshId Renderer::uploadMesh(MeshData const &data)
 {
-    // Upload memory is GPU-visible host memory (device-local on GPUs with resizable BAR); good
-    // enough for now.
     GpuMesh mesh;
     mesh.skinned = data.skinned();
+
+    // Bounding sphere around the vertex positions (centered on their bounding box).
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    auto const grow = [&](glm::vec4 const &position)
+    {
+        lo = glm::min(lo, glm::vec3(position));
+        hi = glm::max(hi, glm::vec3(position));
+    };
+    for (Vertex const &vertex : data.vertices)
+        grow(vertex.position);
+    for (SkinnedVertex const &vertex : data.skinnedVertices)
+        grow(vertex.position);
+    mesh.boundsCenter = (lo + hi) * 0.5f;
+    mesh.boundsRadius = glm::length(hi - lo) * 0.5f;
+
+    // GPU-only memory through a staging copy: the fastest to read on every GPU.
     size_t const vertexBytes = mesh.skinned ? data.skinnedVertices.size() * sizeof(SkinnedVertex)
                                             : data.vertices.size() * sizeof(Vertex);
     void const *vertexData = mesh.skinned ? static_cast<void const *>(data.skinnedVertices.data())
                                           : static_cast<void const *>(data.vertices.data());
-    mesh.vertices = d_context.createBuffer(
-        vertexBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
-    std::memcpy(mesh.vertices.mapped, vertexData, vertexBytes);
-    d_context.flush(mesh.vertices);
-
-    size_t const indexBytes = data.indices.size() * sizeof(uint32_t);
-    mesh.indices =
-        d_context.createBuffer(indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, MemoryUsage::Upload);
-    std::memcpy(mesh.indices.mapped, data.indices.data(), indexBytes);
-    d_context.flush(mesh.indices);
+    mesh.vertices =
+        d_context.createBufferWithData(vertexData, vertexBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    mesh.indices = d_context.createBufferWithData(
+        data.indices.data(),
+        data.indices.size() * sizeof(uint32_t),
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     mesh.indexCount = static_cast<uint32_t>(data.indices.size());
 
     d_meshes.push_back(mesh);
@@ -479,11 +556,10 @@ void Renderer::setGrassField(GrassField const &field)
 {
     d_context.waitIdle();
     d_context.destroyBuffer(d_grassHeights);
-    size_t const bytes = field.heights.size() * sizeof(float);
-    d_grassHeights =
-        d_context.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
-    std::memcpy(d_grassHeights.mapped, field.heights.data(), bytes);
-    d_context.flush(d_grassHeights);
+    d_grassHeights = d_context.createBufferWithData(
+        field.heights.data(),
+        field.heights.size() * sizeof(float),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     d_grassTerrain = {
         field.origin.x, field.origin.y, field.spacing, static_cast<float>(field.samples)};
@@ -502,7 +578,8 @@ bool Renderer::reloadShaders()
     auto sky = d_shaders.compile("sky", kStages);
     auto mesh = sky ? d_shaders.compile("mesh", kStagesWithShadow) : sky;
     auto skinned = mesh ? d_shaders.compile("skinned", kStagesWithShadow) : mesh;
-    auto grass = skinned ? d_shaders.compile("grass", kStages) : skinned;
+    static constexpr char const *kGrassStages[] = {"vertexMain", "fragmentMain", "cullMain"};
+    auto grass = skinned ? d_shaders.compile("grass", kGrassStages) : skinned;
     auto ao = grass ? d_shaders.compile("ambient_occlusion", kCompute) : grass;
     static constexpr char const *kBloomStages[] = {"downsampleMain", "upsampleMain"};
     auto bloom = ao ? d_shaders.compile("bloom", kBloomStages) : ao;
@@ -559,6 +636,7 @@ bool Renderer::reloadShaders()
     shadowDesc.vertex = &(*skinned)[2];
     fresh.shadowSkinned = createGraphicsPipeline(device, layout, shadowDesc);
 
+    fresh.grassCulling = createComputePipeline(device, layout, (*grass)[2], "cullMain");
     fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "computeMain");
     fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
     fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
@@ -586,6 +664,7 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.skinned,
           pipelines.skinnedWireframe,
           pipelines.grass,
+          pipelines.grassCulling,
           pipelines.shadowMesh,
           pipelines.shadowSkinned,
           pipelines.ambientOcclusion,
@@ -620,6 +699,7 @@ void Renderer::render(FrameInput const &input)
         settings.vsync != d_swapchain->vsync())
         recreateSwapchain(input.windowExtent, settings.vsync);
 
+    auto clock = std::chrono::steady_clock::now();
     ++d_frameNumber;
     uint32_t const slot = d_frameNumber % kFramesInFlight;
     Frame &frame = d_frames[slot];
@@ -636,19 +716,10 @@ void Renderer::render(FrameInput const &input)
             .pValues = &waitValue};
         VK_CHECK(vkWaitSemaphores(d_context.device(), &waitInfo, UINT64_MAX));
 
-        uint64_t timestamps[2]{};
-        if (vkGetQueryPoolResults(
-                d_context.device(),
-                d_timestampPool,
-                slot * 2,
-                2,
-                sizeof(timestamps),
-                timestamps,
-                sizeof(uint64_t),
-                VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-            d_gpuFrameMs = static_cast<float>(timestamps[1] - timestamps[0]) *
-                d_context.properties().limits.timestampPeriod / 1e6f;
+        readPassTimings(slot);
     }
+
+    d_cpuTimings[0].milliseconds = lap(clock);
 
     uint32_t imageIndex = 0;
     VkResult const acquire = vkAcquireNextImageKHR(
@@ -667,6 +738,7 @@ void Renderer::render(FrameInput const &input)
     if (acquire != VK_SUCCESS and acquire != VK_SUBOPTIMAL_KHR)
         VK_CHECK(acquire);
 
+    d_cpuTimings[1].milliseconds = lap(clock);
     updateSceneData(frame, input);
 
     VK_CHECK(vkResetCommandPool(d_context.device(), frame.commandPool, 0));
@@ -675,26 +747,34 @@ void Renderer::render(FrameInput const &input)
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
-    vkCmdResetQueryPool(cmd, d_timestampPool, slot * 2, 2);
-    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, d_timestampPool, slot * 2);
+    d_timestampBase = slot * kTimestampsPerFrame;
+    vkCmdResetQueryPool(cmd, d_timestampPool, d_timestampBase, kTimestampsPerFrame);
+    vkCmdWriteTimestamp2(
+        cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, d_timestampPool, d_timestampBase);
     d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
     d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
 
     if (settings.shadows)
         recordShadowPass(cmd, frame, input);
-    recordScenePass(cmd, frame, input);
+    markPassEnd(cmd, Pass::Shadows);
+    bool const drawGrass = settings.grass and d_grassHeights.buffer;
+    if (drawGrass)
+        recordGrassCulling(cmd, frame, settings);
+    markPassEnd(cmd, Pass::GrassCulling);
+    recordScenePass(cmd, frame, input); // marks Scene and Grass itself
     if (settings.ambientOcclusion)
         recordAmbientOcclusion(cmd, frame, settings);
+    markPassEnd(cmd, Pass::AmbientOcclusion);
     if (settings.bloom)
         recordBloom(cmd);
+    markPassEnd(cmd, Pass::Bloom);
     recordPresentPass(cmd, input, imageIndex);
     if (input.capturePath)
         recordCapture(cmd, imageIndex);
-
-    vkCmdWriteTimestamp2(
-        cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, d_timestampPool, slot * 2 + 1);
+    markPassEnd(cmd, Pass::Present);
     VK_CHECK(vkEndCommandBuffer(cmd));
 
+    d_cpuTimings[2].milliseconds = lap(clock);
     submitAndPresent(cmd, frame, imageIndex, input);
     if (acquire == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, settings.vsync);
@@ -739,6 +819,8 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         static_cast<float>(kShadowResolution));
     for (size_t idx = 0; idx != kCascadeCount; ++idx)
         scene.shadowViewProj[idx] = cascades.viewProj[idx];
+    d_viewProj = viewProj;
+    d_cascadeViewProj = cascades.viewProj;
     scene.cascadeSplits = cascades.splits;
     scene.cascadeTexels = cascades.texels;
     scene.shadowParams = {
@@ -762,6 +844,7 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
 void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
 {
     ZoneScoped;
+    d_shadowDraws = 0;
     imageBarrier(
         cmd,
         d_shadowMap.image,
@@ -784,7 +867,14 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
         rendering.pDepthAttachment = &depth;
         vkCmdBeginRendering(cmd, &rendering);
         setViewport(cmd, {kShadowResolution, kShadowResolution});
-        recordDraws(cmd, frame, input, d_pipelines.shadowMesh, d_pipelines.shadowSkinned, cascade);
+        d_shadowDraws += recordDraws(
+            cmd,
+            frame,
+            input,
+            d_pipelines.shadowMesh,
+            d_pipelines.shadowSkinned,
+            d_cascadeViewProj[cascade],
+            cascade);
         vkCmdEndRendering(cmd);
     }
 
@@ -852,15 +942,18 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
     vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
 
-    recordDraws(
+    d_sceneDraws = recordDraws(
         cmd,
         frame,
         input,
         settings.wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
         settings.wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
-        0);
-    if (settings.grass and d_grassHeights.buffer)
+        d_viewProj,
+        kCascadeCount);
+    markPassEnd(cmd, Pass::Scene);
+    if (settings.grass and frame.grassCommands.buffer)
         recordGrass(cmd, frame, settings);
+    markPassEnd(cmd, Pass::Grass);
 
     vkCmdEndRendering(cmd);
 
@@ -886,19 +979,36 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-void Renderer::recordDraws(
+uint32_t Renderer::recordDraws(
     VkCommandBuffer cmd,
     Frame const &frame,
     FrameInput const &input,
     VkPipeline staticPipeline,
     VkPipeline skinnedPipeline,
+    glm::mat4 const &viewProj,
     uint32_t cascade)
 {
+    // Skip what can't be seen. Shadow cascades test all six sides (their near plane reaches
+    // towards the sun, so casters outside the view still count); the camera has no far plane.
+    bool const shadowPass = cascade < kCascadeCount;
+    std::array<glm::vec4, 6> const planes = frustumPlanes(viewProj);
+    uint32_t drawn = 0;
+
     // Each draw: pick the pipeline, push the GPU pointers + model matrix, draw indexed.
     VkPipeline bound = VK_NULL_HANDLE;
     for (DrawItem const &draw : input.draws)
     {
         GpuMesh const &mesh = d_meshes[draw.mesh];
+        glm::vec3 const center = glm::vec3(draw.model * glm::vec4(mesh.boundsCenter, 1.0f));
+        float const scale = std::max(
+            {glm::length(glm::vec3(draw.model[0])),
+             glm::length(glm::vec3(draw.model[1])),
+             glm::length(glm::vec3(draw.model[2]))});
+        // Animated meshes move outside their bind-pose bounds: be generous.
+        float const radius = mesh.boundsRadius * scale * (mesh.skinned ? 1.5f : 1.0f);
+        if (not sphereVisible(planes, shadowPass ? 6 : 4, center, radius))
+            continue;
+        ++drawn;
         VkPipeline const pipeline = mesh.skinned ? skinnedPipeline : staticPipeline;
         if (pipeline != bound)
         {
@@ -927,6 +1037,80 @@ void Renderer::recordDraws(
         vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
     }
+    return drawn;
+}
+
+void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSettings const &settings)
+{
+    ZoneScoped;
+    std::array<GrassRingLayout, kGrassRings.size()> layouts{};
+    uint32_t capacity = 0;
+    for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
+    {
+        layouts[idx] = grassRingLayout(kGrassRings[idx], settings.grassDensity);
+        capacity += layouts[idx].cells * layouts[idx].cells;
+    }
+
+    // Room for every cell of every ring (only when density grows, e.g. from the dev panel).
+    if (capacity > d_grassCapacity)
+    {
+        d_context.waitIdle();
+        for (Frame &each : d_frames)
+        {
+            d_context.destroyBuffer(each.grassBlades);
+            d_context.destroyBuffer(each.grassCommands);
+            each.grassBlades = d_context.createBuffer(
+                capacity * kBladeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
+            each.grassCommands = d_context.createBuffer(
+                kGrassRings.size() * sizeof(VkDrawIndirectCommand),
+                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                MemoryUsage::GpuOnly);
+        }
+        d_grassCapacity = capacity;
+    }
+
+    // Reset the draws: blade shape per ring, no blades yet.
+    std::array<VkDrawIndirectCommand, kGrassRings.size()> commands{};
+    for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
+        commands[idx] = {6 * layouts[idx].segments - 3, 0, 0, 0}; // quads per segment + tip
+    vkCmdUpdateBuffer(cmd, frame.grassCommands.buffer, 0, sizeof(commands), commands.data());
+    memoryBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.grassCulling);
+    VkDeviceSize offset = 0;
+    for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
+    {
+        GrassRing const &ring = kGrassRings[idx];
+        GrassRingLayout const &layout = layouts[idx];
+        uint32_t const cellCount = layout.cells * layout.cells;
+        GrassPush const push{
+            frame.sceneData.address,
+            d_grassHeights.address,
+            frame.grassBlades.address + offset * kBladeSize,
+            frame.grassCommands.address + idx * sizeof(VkDrawIndirectCommand),
+            d_grassTerrain,
+            {ring.inner, ring.outer, layout.cellSize, static_cast<float>(layout.cells)},
+            {layout.width, settings.grassHeight, ring.segments, settings.windStrength},
+            d_grassBareArea,
+            {settings.flowerDensity, 0.0f, 0.0f, 0.0f}};
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (cellCount + 63) / 64, 1, 1);
+        offset += cellCount;
+    }
+
+    memoryBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
 void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
@@ -934,26 +1118,31 @@ void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettin
     ZoneScoped;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.grass);
 
-    // Every blade is generated in the vertex shader from its instance index: one grid cell around
-    // the camera per instance, no per-blade data in memory.
-    float const densityScale = 1.0f / std::sqrt(std::max(settings.grassDensity, 0.05f));
-    for (GrassRing const &ring : kGrassRings)
+    // Only the blades the culling pass kept: the GPU wrote how many into each draw command.
+    VkDeviceSize offset = 0;
+    for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
     {
-        float const cellSize = ring.cellSize * densityScale;
-        auto const cells = static_cast<uint32_t>(std::ceil(2.0f * ring.outer / cellSize)) + 1;
-        auto const segments = static_cast<uint32_t>(ring.segments);
-        float const width = 0.045f * cellSize / kGrassRings[0].cellSize * densityScale;
+        GrassRing const &ring = kGrassRings[idx];
+        GrassRingLayout const layout = grassRingLayout(ring, settings.grassDensity);
         GrassPush const push{
             frame.sceneData.address,
             d_grassHeights.address,
+            frame.grassBlades.address + offset * kBladeSize,
+            frame.grassCommands.address + idx * sizeof(VkDrawIndirectCommand),
             d_grassTerrain,
-            {ring.inner, ring.outer, cellSize, static_cast<float>(cells)},
-            {std::min(width, 0.25f), settings.grassHeight, ring.segments, settings.windStrength},
+            {ring.inner, ring.outer, layout.cellSize, static_cast<float>(layout.cells)},
+            {layout.width, settings.grassHeight, ring.segments, settings.windStrength},
             d_grassBareArea,
             {settings.flowerDensity, 0.0f, 0.0f, 0.0f}};
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDraw(cmd, 6 * segments - 3, cells * cells, 0, 0); // quads per segment + tip
+        vkCmdDrawIndirect(
+            cmd,
+            frame.grassCommands.buffer,
+            idx * sizeof(VkDrawIndirectCommand),
+            1,
+            sizeof(VkDrawIndirectCommand));
+        offset += VkDeviceSize{layout.cells} * layout.cells;
     }
 }
 
@@ -961,7 +1150,7 @@ void Renderer::recordAmbientOcclusion(
     VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
-    VkExtent2D const extent = d_swapchain->extent();
+    VkExtent2D const extent = d_aoTarget.extent;
     imageBarrier(
         cmd,
         d_aoTarget.image,
@@ -996,6 +1185,35 @@ void Renderer::recordAmbientOcclusion(
         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void Renderer::markPassEnd(VkCommandBuffer cmd, Pass pass)
+{
+    vkCmdWriteTimestamp2(
+        cmd,
+        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        d_timestampPool,
+        d_timestampBase + static_cast<uint32_t>(pass) + 1);
+}
+
+void Renderer::readPassTimings(uint32_t slot)
+{
+    std::array<uint64_t, kTimestampsPerFrame> timestamps{};
+    if (vkGetQueryPoolResults(
+            d_context.device(),
+            d_timestampPool,
+            slot * kTimestampsPerFrame,
+            kTimestampsPerFrame,
+            sizeof(timestamps),
+            timestamps.data(),
+            sizeof(uint64_t),
+            VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+        return;
+    float const toMs = d_context.properties().limits.timestampPeriod / 1e6f;
+    for (size_t idx = 0; idx != kPassCount; ++idx)
+        d_passTimings[idx].milliseconds =
+            static_cast<float>(timestamps[idx + 1] - timestamps[idx]) * toMs;
+    d_gpuFrameMs = static_cast<float>(timestamps[kPassCount] - timestamps[0]) * toMs;
 }
 
 void Renderer::recordBloom(VkCommandBuffer cmd)
@@ -1176,7 +1394,9 @@ void Renderer::submitAndPresent(
     submit.pCommandBufferInfos = &cmdInfo;
     submit.signalSemaphoreInfoCount = static_cast<uint32_t>(signalInfos.size());
     submit.pSignalSemaphoreInfos = signalInfos.data();
+    auto clock = std::chrono::steady_clock::now();
     VK_CHECK(vkQueueSubmit2(d_context.graphicsQueue(), 1, &submit, VK_NULL_HANDLE));
+    d_cpuTimings[3].milliseconds = lap(clock);
 
     VkSemaphore const renderFinished = d_swapchain->renderFinished(imageIndex);
     VkSwapchainKHR const swapchainHandle = d_swapchain->handle();
@@ -1187,6 +1407,7 @@ void Renderer::submitAndPresent(
     present.pSwapchains = &swapchainHandle;
     present.pImageIndices = &imageIndex;
     VkResult const result = vkQueuePresentKHR(d_context.graphicsQueue(), &present);
+    d_cpuTimings[4].milliseconds = lap(clock);
     if (result == VK_ERROR_OUT_OF_DATE_KHR or result == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, input.settings->vsync);
     else if (result != VK_SUCCESS)

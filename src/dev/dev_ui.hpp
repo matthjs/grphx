@@ -2,6 +2,7 @@
 
 #include "gfx/context.hpp"
 #include "gfx/render_settings.hpp"
+#include "gfx/renderer.hpp"
 
 #include <array>
 #include <functional>
@@ -18,13 +19,14 @@ struct FlyCamera;
 // Everything the dev panels show or control.
 struct DevModeState
 {
-    gfx::RenderSettings &settings;
-    FlyCamera           &camera;
-    std::string const   &gpuName;
-    std::string const   &shaderError;
-    float                cpuFrameMs = 0.0f;
-    float                gpuFrameMs = 0.0f;
-    bool                 autoReloadShaders = true;
+    gfx::RenderSettings              &settings;
+    FlyCamera                        &camera;
+    std::string const                &gpuName;
+    std::string const                &shaderError;
+    float                             cpuFrameMs = 0.0f;
+    float                             gpuFrameMs = 0.0f;
+    std::span<gfx::PassTiming const>  passTimings;
+    bool                              autoReloadShaders = true;
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
     std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)

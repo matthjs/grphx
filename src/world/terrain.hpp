@@ -36,7 +36,9 @@ class Terrain
 
         float heightAt(float x, float z) const; // bilinear, world space
         glm::vec3 normalAt(float x, float z) const;
-        gfx::MeshData buildMesh() const;
+        // One square chunk of the terrain mesh; chunks are `chunkQuads` quads per side, so the
+        // renderer can skip the ones out of view.
+        gfx::MeshData buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chunkQuads) const;
 
         std::vector<float> const &heights() const { return d_heights; }
         uint32_t samples() const { return d_settings.samples; }

@@ -40,7 +40,7 @@ class World
     Terrain                       d_terrain;
     glm::vec3                     d_spawn{0.0f};
     glm::vec3                     d_landmark{0.0f};
-    gfx::MeshId                   d_terrainMesh = 0;
+    std::vector<gfx::MeshId>      d_terrainChunks;
     std::vector<StaticInstance>   d_statics;
     std::vector<DynamicInstance>  d_dynamics;
 
