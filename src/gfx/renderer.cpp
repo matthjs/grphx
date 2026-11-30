@@ -387,6 +387,8 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     requestShaderReload();
 }
 
+// NOLINTNEXTLINE(bugprone-exception-escape): only Vulkan calls and logging; if those throw
+// during shutdown there is nothing left to recover.
 Renderer::~Renderer()
 {
     // A background shader compile may still be running: wait for it and drop its result.
