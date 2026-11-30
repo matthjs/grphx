@@ -213,6 +213,16 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Grass density", &s.grassDensity, 0.1f, 2.0f);
         ImGui::SliderFloat("Grass height", &s.grassHeight, 0.05f, 1.5f);
         ImGui::SliderFloat("Wind", &s.windStrength, 0.0f, 3.0f);
+        ImGui::SliderFloat("Flowers", &s.flowerDensity, 0.0f, 0.3f);
+    }
+
+    if (ImGui::CollapsingHeader("Post-processing", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        ImGui::Checkbox("Bloom", &s.bloom);
+        ImGui::SliderFloat("Bloom intensity", &s.bloomIntensity, 0.0f, 0.3f);
+        ImGui::SliderFloat("Warmth", &s.warmth, -0.5f, 0.5f);
+        ImGui::SliderFloat("Shadow lift", &s.shadowLift, 0.0f, 0.15f);
+        ImGui::SliderFloat("Vignette", &s.vignette, 0.0f, 1.0f);
     }
 
     if (ImGui::Button("Reset look to defaults"))

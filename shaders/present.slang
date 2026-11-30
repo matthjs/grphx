@@ -11,7 +11,14 @@ struct PresentPush
     float saturation;
     uint aoTexture;
     int aoMode; // 0: off, 1: applied, 2: show AO only
+    uint bloomTexture;
+    float bloomStrength; // 0: off
+    float warmth;
+    float shadowLift;
+    float vignette;
 };
+
+static const float kBloomMips = 6.0;
 [[vk::push_constant]] ConstantBuffer<PresentPush> push;
 
 struct VSOut
@@ -101,6 +108,14 @@ float4 fragmentMain(VSOut input) : SV_Target
         return float4(ambientOcclusion(input.uv).xxx, 1.0);
     if (push.aoMode == 1)
         hdr *= ambientOcclusion(input.uv);
+    if (push.bloomStrength > 0.0)
+    {
+        // Mip 0 holds the sum of all bloom mips: average it, then mix it in.
+        float3 bloom = gTextures[push.bloomTexture].Sample(gSamplers[push.sampler], input.uv).rgb;
+        hdr = lerp(hdr, bloom * push.exposure / kBloomMips, push.bloomStrength);
+    }
+    // White balance: warmer light, cooler shadows stay neutral.
+    hdr *= float3(1.0 + push.warmth * 0.4, 1.0 + push.warmth * 0.1, 1.0 - push.warmth * 0.5);
 
     float3 color;
     switch (push.tonemapper)
@@ -113,6 +128,11 @@ float4 fragmentMain(VSOut input) : SV_Target
 
     float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
     color = max(lerp(luma.xxx, color, push.saturation), 0.0);
+
+    // Painterly finish: lifted shadows and a soft vignette.
+    color = color * (1.0 - push.shadowLift) + push.shadowLift;
+    float2 centered = input.uv - 0.5;
+    color *= 1.0 - push.vignette * smoothstep(0.2, 0.75, dot(centered, centered) * 2.0);
 
     if (push.encodeSrgb != 0)
         color = linearToSrgb(saturate(color));

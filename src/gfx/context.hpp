@@ -34,6 +34,7 @@ struct Image
     VmaAllocation allocation = nullptr;
     VkFormat      format = VK_FORMAT_UNDEFINED;
     VkExtent2D    extent{};
+    uint32_t      mipLevels = 1;
 };
 
 // Owns the core Vulkan objects: instance, surface, GPU, device, queue and memory allocator.
@@ -72,9 +73,12 @@ class Context
             VkFormat format,
             VkImageUsageFlags usage,
             VkImageAspectFlags aspect,
-            uint32_t layers = 1);
+            uint32_t layers = 1,
+            uint32_t mipLevels = 1);
         // A 2D view of one layer of an array image (e.g. to render into one shadow cascade).
         VkImageView createLayerView(Image const &image, VkImageAspectFlags aspect, uint32_t layer);
+        // A 2D view of one mip level (e.g. one step of the bloom chain).
+        VkImageView createMipView(Image const &image, VkImageAspectFlags aspect, uint32_t mip);
         void destroyImage(Image &image);
 
         void waitIdle() const;

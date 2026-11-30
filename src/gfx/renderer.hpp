@@ -59,6 +59,7 @@ class Renderer
     static constexpr uint32_t kCascadeCount = 4;
     static constexpr uint32_t kShadowResolution = 2048;
     static constexpr uint32_t kMaxJoints = 4096;
+    static constexpr uint32_t kBloomMips = 6;
     static constexpr uint32_t kInvalidIndex = ~0u;
 
     struct Frame
@@ -81,6 +82,8 @@ class Renderer
         VkPipeline shadowMesh = VK_NULL_HANDLE;
         VkPipeline shadowSkinned = VK_NULL_HANDLE;
         VkPipeline ambientOcclusion = VK_NULL_HANDLE;
+        VkPipeline bloomDownsample = VK_NULL_HANDLE;
+        VkPipeline bloomUpsample = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -110,6 +113,12 @@ class Renderer
     uint32_t d_depthTextureIndex = kInvalidIndex;
     uint32_t d_aoTextureIndex = kInvalidIndex;
     uint32_t d_aoStorageIndex = kInvalidIndex;
+
+    // Bloom: a half-resolution chain of mips, each half the size of the previous one.
+    Image                               d_bloom;
+    std::array<VkImageView, kBloomMips> d_bloomViews{};
+    std::array<uint32_t, kBloomMips>    d_bloomTextures{};
+    std::array<uint32_t, kBloomMips>    d_bloomStorage{};
 
     // Cascaded shadow map: one array layer per cascade.
     Image                                  d_shadowMap;
@@ -173,6 +182,7 @@ class Renderer
         void recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordBloom(VkCommandBuffer cmd);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
         void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);
         void submitAndPresent(

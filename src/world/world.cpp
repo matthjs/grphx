@@ -60,7 +60,8 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
         d_terrain.samples());
     physics.addStatic(createShape(heightfield), glm::vec3(0.0f));
 
-    d_spawn = {0.0f, d_terrain.heightAt(0.0f, 0.0f) + 0.2f, 0.0f};
+    // Start on the tea hill, a few steps from the table, looking out over the meadow.
+    d_spawn = {0.0f, d_terrain.heightAt(0.0f, -3.5f) + 0.2f, -3.5f};
 
     buildTeaParty(renderer);
     buildRocks(renderer, seed);
@@ -78,7 +79,7 @@ bool World::findSpot(
     {
         float const x = uniform(rng, -range, range);
         float const z = uniform(rng, -range, range);
-        if (glm::length(glm::vec2(x, z)) < minDistanceFromSpawn)
+        if (glm::length(glm::vec2(x, z)) < std::max(minDistanceFromSpawn, 30.0f))
             continue;
         if (glm::length(glm::vec2(x - d_landmark.x, z - d_landmark.z)) < 12.0f)
             continue;
@@ -147,7 +148,7 @@ void World::buildRocks(gfx::Renderer &renderer, uint32_t seed)
     for (size_t idx = 0; idx < 2; ++idx)
     {
         float const angle = uniform(rng, 0.0f, glm::two_pi<float>());
-        float const distance = uniform(rng, 16.0f, 30.0f);
+        float const distance = uniform(rng, 40.0f, 60.0f);
         float const x = std::cos(angle) * distance;
         float const z = std::sin(angle) * distance;
         place({x, d_terrain.heightAt(x, z), z}, uniform(rng, 1.8f, 2.6f));
@@ -156,24 +157,8 @@ void World::buildRocks(gfx::Renderer &renderer, uint32_t seed)
 
 void World::buildTeaParty(gfx::Renderer &renderer)
 {
-    // A white tea table with two chairs on the highest point found in a ring around the spawn:
-    // a landmark to run towards.
-    // NOLINTNEXTLINE(bugprone-random-generator-seed): the world must be identical every run
-    std::mt19937 rng(42);
-    float bestHeight = -1e9f;
-    for (size_t idx = 0; idx < 400; ++idx)
-    {
-        float const angle = uniform(rng, 0.0f, glm::two_pi<float>());
-        float const distance = uniform(rng, 50.0f, 110.0f);
-        float const x = std::cos(angle) * distance;
-        float const z = std::sin(angle) * distance;
-        float const height = d_terrain.heightAt(x, z);
-        if (height > bestHeight)
-        {
-            bestHeight = height;
-            d_landmark = {x, height, z};
-        }
-    }
+    // A white tea table with two chairs on top of the hill in the middle of the meadow.
+    d_landmark = {0.0f, d_terrain.heightAt(0.0f, 0.0f), 0.0f};
 
     // Table: round top on a single pedestal, with a tea set.
     {
@@ -233,8 +218,8 @@ void World::buildDynamicObjects(gfx::Renderer &renderer)
     {
         MeshBuilder b;
         b.blob({0, 0, 0}, 0.7f, 2, ballColors[idx]);
-        float const x = -6.0f + static_cast<float>(idx) * 2.0f;
-        float const z = 8.0f;
+        float const x = 3.0f + static_cast<float>(idx) * 1.6f;
+        float const z = -1.5f;
         glm::vec3 const position = {x, d_terrain.heightAt(x, z) + 1.0f, z};
         d_dynamics.push_back(
             {renderer.uploadMesh(b.data()),

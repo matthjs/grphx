@@ -17,6 +17,9 @@ struct TerrainSettings
     float    hillHeight = 18.0f; // amplitude of the rolling hills
     float    hillScale = 260.0f; // metres per noise period: larger = broader hills
     float    rimHeight = 32.0f; // hills rising at the world edge
+    float    teaHillHeight = 16.0f; // the hill in the middle, with the tea table on top
+    float    teaHillRadius = 40.0f; // how far its slopes reach
+    float    teaHillPlateau = 7.0f; // radius of its flat top
     uint32_t seed = 1337;
 };
 

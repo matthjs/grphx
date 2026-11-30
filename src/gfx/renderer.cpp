@@ -81,6 +81,7 @@ struct GrassPush
     glm::vec4       ring;     // inner radius, outer radius, cell size, cells per side
     glm::vec4       blade;    // width, height, segments, wind strength
     glm::vec4       bareArea; // center x, center z, half size x, half size z
+    glm::vec4       flowers;  // x: share of blades that flower
 };
 
 struct AoPush
@@ -103,12 +104,43 @@ struct PresentPush
     int      encodeSrgb;
     float    saturation;
     uint32_t aoTexture;
-    int      aoMode; // 0: off, 1: applied, 2: show AO only
+    int      aoMode;        // 0: off, 1: applied, 2: show AO only
+    uint32_t bloomTexture;
+    float    bloomStrength; // 0: off
+    float    warmth;
+    float    shadowLift;
+    float    vignette;
+};
+
+struct BloomPush
+{
+    uint32_t source; // bindless texture
+    uint32_t target; // bindless storage image
+    uint32_t sampler;
+    uint32_t mode;   // 0: first downsample (from the scene), 1: downsample, 2: upsample and add
+    uint32_t width;
+    uint32_t height;
 };
 
 static_assert(offsetof(MeshPush, model) == 16 and offsetof(SkinnedPush, model) == 32);
 static_assert(sizeof(SkinnedPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(GrassPush) <= Bindless::kPushConstantSize);
+static_assert(sizeof(PresentPush) <= Bindless::kPushConstantSize);
+
+// Make compute writes to an image visible to the next compute or fragment shader reads.
+void computeBarrier(VkCommandBuffer cmd, VkImage image, VkPipelineStageFlags2 nextStage)
+{
+    imageBarrier(
+        cmd,
+        image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        nextStage,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+}
 
 // One ring of grass around the camera. Further rings use larger cells and simpler blades.
 struct GrassRing
@@ -366,19 +398,44 @@ void Renderer::createRenderTargets(VkExtent2D extent)
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT);
 
+    d_bloom = d_context.createImage(
+        {std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)},
+        kHdrFormat,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        1,
+        kBloomMips);
+    for (uint32_t mip = 0; mip != kBloomMips; ++mip)
+        d_bloomViews[mip] = d_context.createMipView(d_bloom, VK_IMAGE_ASPECT_COLOR_BIT, mip);
+
     // Register in the bindless table once; after a resize, point the same slots at the new images.
-    if (d_hdrTextureIndex == kInvalidIndex)
+    bool const firstTime = d_hdrTextureIndex == kInvalidIndex;
+    if (firstTime)
     {
         d_hdrTextureIndex = d_bindless.addTexture(d_hdrTarget.view);
         d_depthTextureIndex = d_bindless.addTexture(d_depthTarget.view);
         d_aoTextureIndex = d_bindless.addTexture(d_aoTarget.view);
         d_aoStorageIndex = d_bindless.addStorageImage(d_aoTarget.view);
-        return;
     }
-    d_bindless.updateTexture(d_hdrTextureIndex, d_hdrTarget.view);
-    d_bindless.updateTexture(d_depthTextureIndex, d_depthTarget.view);
-    d_bindless.updateTexture(d_aoTextureIndex, d_aoTarget.view);
-    d_bindless.updateStorageImage(d_aoStorageIndex, d_aoTarget.view);
+    else
+    {
+        d_bindless.updateTexture(d_hdrTextureIndex, d_hdrTarget.view);
+        d_bindless.updateTexture(d_depthTextureIndex, d_depthTarget.view);
+        d_bindless.updateTexture(d_aoTextureIndex, d_aoTarget.view);
+        d_bindless.updateStorageImage(d_aoStorageIndex, d_aoTarget.view);
+    }
+    for (uint32_t mip = 0; mip != kBloomMips; ++mip)
+    {
+        if (firstTime)
+        {
+            d_bloomTextures[mip] =
+                d_bindless.addTexture(d_bloomViews[mip], VK_IMAGE_LAYOUT_GENERAL);
+            d_bloomStorage[mip] = d_bindless.addStorageImage(d_bloomViews[mip]);
+            continue;
+        }
+        d_bindless.updateTexture(d_bloomTextures[mip], d_bloomViews[mip], VK_IMAGE_LAYOUT_GENERAL);
+        d_bindless.updateStorageImage(d_bloomStorage[mip], d_bloomViews[mip]);
+    }
 }
 
 void Renderer::destroyRenderTargets()
@@ -386,6 +443,10 @@ void Renderer::destroyRenderTargets()
     d_context.destroyImage(d_hdrTarget);
     d_context.destroyImage(d_depthTarget);
     d_context.destroyImage(d_aoTarget);
+    for (VkImageView view : d_bloomViews)
+        vkDestroyImageView(d_context.device(), view, nullptr);
+    d_bloomViews = {};
+    d_context.destroyImage(d_bloom);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -443,7 +504,9 @@ bool Renderer::reloadShaders()
     auto skinned = mesh ? d_shaders.compile("skinned", kStagesWithShadow) : mesh;
     auto grass = skinned ? d_shaders.compile("grass", kStages) : skinned;
     auto ao = grass ? d_shaders.compile("ambient_occlusion", kCompute) : grass;
-    auto present = ao ? d_shaders.compile("present", kStages) : ao;
+    static constexpr char const *kBloomStages[] = {"downsampleMain", "upsampleMain"};
+    auto bloom = ao ? d_shaders.compile("bloom", kBloomStages) : ao;
+    auto present = bloom ? d_shaders.compile("present", kStages) : bloom;
     if (not present)
     {
         d_shaderError = present.error();
@@ -497,6 +560,8 @@ bool Renderer::reloadShaders()
     fresh.shadowSkinned = createGraphicsPipeline(device, layout, shadowDesc);
 
     fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "computeMain");
+    fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
+    fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
 
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
@@ -524,6 +589,8 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.shadowMesh,
           pipelines.shadowSkinned,
           pipelines.ambientOcclusion,
+          pipelines.bloomDownsample,
+          pipelines.bloomUpsample,
           pipelines.present})
         if (pipeline)
             vkDestroyPipeline(d_context.device(), pipeline, nullptr);
@@ -618,6 +685,8 @@ void Renderer::render(FrameInput const &input)
     recordScenePass(cmd, frame, input);
     if (settings.ambientOcclusion)
         recordAmbientOcclusion(cmd, frame, settings);
+    if (settings.bloom)
+        recordBloom(cmd);
     recordPresentPass(cmd, input, imageIndex);
     if (input.capturePath)
         recordCapture(cmd, imageIndex);
@@ -803,7 +872,7 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     imageBarrier(
         cmd,
@@ -880,7 +949,8 @@ void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettin
             d_grassTerrain,
             {ring.inner, ring.outer, cellSize, static_cast<float>(cells)},
             {std::min(width, 0.25f), settings.grassHeight, ring.segments, settings.windStrength},
-            d_grassBareArea};
+            d_grassBareArea,
+            {settings.flowerDensity, 0.0f, 0.0f, 0.0f}};
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDraw(cmd, 6 * segments - 3, cells * cells, 0, 0); // quads per segment + tip
@@ -928,6 +998,47 @@ void Renderer::recordAmbientOcclusion(
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
+void Renderer::recordBloom(VkCommandBuffer cmd)
+{
+    ZoneScoped;
+    imageBarrier(
+        cmd,
+        d_bloom.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // previous frame's present pass
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+
+    auto dispatch = [&](VkPipeline pipeline, uint32_t source, uint32_t mip, uint32_t mode)
+    {
+        uint32_t const width = std::max(1u, d_bloom.extent.width >> mip);
+        uint32_t const height = std::max(1u, d_bloom.extent.height >> mip);
+        BloomPush const push{
+            source, d_bloomStorage[mip], d_linearSamplerIndex, mode, width, height};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
+        computeBarrier(cmd, d_bloom.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    };
+
+    // Down: each mip is a filtered, half-size copy of the one above (the first from the scene).
+    for (uint32_t mip = 0; mip != kBloomMips; ++mip)
+        dispatch(
+            d_pipelines.bloomDownsample,
+            mip == 0 ? d_hdrTextureIndex : d_bloomTextures[mip - 1],
+            mip,
+            mip == 0 ? 0 : 1);
+    // Up: add each smaller, blurrier mip onto the next larger one; mip 0 ends up with all of them.
+    for (uint32_t mip = kBloomMips - 1; mip-- != 0;)
+        dispatch(d_pipelines.bloomUpsample, d_bloomTextures[mip + 1], mip, 2);
+
+    computeBarrier(cmd, d_bloom.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+}
+
 void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex)
 {
     ZoneScoped;
@@ -972,7 +1083,12 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
         unormSwapchain ? 1 : 0,
         settings.saturation,
         d_aoTextureIndex,
-        aoMode};
+        aoMode,
+        d_bloomTextures[0],
+        settings.bloom ? settings.bloomIntensity : 0.0f,
+        settings.warmth,
+        settings.shadowLift,
+        settings.vignette};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.present);
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);

@@ -70,6 +70,16 @@ struct RenderSettings
     float grassHeight = 0.38f; // metres, average blade height // metres, average blade height
     float windStrength = 1.0f;
 
+    // Flowers among the grass: share of blades that flower (more inside flower patches)
+    float flowerDensity = 0.04f;
+
+    // Post-processing
+    bool  bloom = true;
+    float bloomIntensity = 0.05f; // how much of the blurred image is mixed in
+    float warmth = 0.12f;         // white balance towards warm
+    float shadowLift = 0.02f;     // raises the darkest tones: softer, more painterly
+    float vignette = 0.2f;
+
     // Shading and output
     ShadingStyle shadingStyle = ShadingStyle::Soft;
     DebugView    debugView = DebugView::Lit;

@@ -13,6 +13,7 @@ struct GrassPush
     float4 ring;      // inner radius, outer radius, cell size, cells per side
     float4 blade;     // width, height, segments, wind strength
     float4 bareArea;  // center x, center z, half size x, half size z
+    float4 flowers;   // x: share of blades that flower
 };
 [[vk::push_constant]] ConstantBuffer<GrassPush> push;
 
@@ -151,11 +152,20 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     bladeCorner(vertexId, segments, level, side);
     float t = float(level) / float(segments);
 
+    // Some blades flower, mostly in patches: a taller stem with a colored head on top.
+    float flowerPatch = saturate(meadowPatch(rootXZ * 1.9 + 40.0) * 2.5 - 1.0);
+    bool flower = segments >= 4 && random(cell, 8) < push.flowers.x * flowerPatch * 3.0;
+    bool head = flower && level >= segments - 1;
     // Curve: the tip moves along `bend` quadratically; bent blades get shorter.
     float bendLength = saturate(length(bend));
     float3 offset = float3(bend.x, 0.0, bend.y) * height * t * t;
     float3 center = root + float3(0.0, height * t * (1.0 - 0.4 * bendLength * t), 0.0) + offset;
     float halfWidth = push.blade.x * 0.5 * (1.0 - t * 0.9);
+    if (flower)
+    {
+        center.y += height * 0.1 * t; // flowers peek just above the grass
+        halfWidth = head ? (level == segments ? 0.0 : 0.028) : push.blade.x * 0.25;
+    }
     float3 position = center + across * side * halfWidth;
 
     // Normal: across x along the blade, facing the camera, tilted up for a soft look.
@@ -173,6 +183,18 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float3 tip = lerp(lush, fresh, patch) * lerp(0.94, 1.06, random(cell, 7));
     tip *= 1.0 + 0.35 * gust * push.blade.w * t;
     output.color = lerp(tip * 0.55, tip, t);
+    if (head)
+    {
+        float3 colors[4] = {
+            float3(0.95, 0.95, 0.90), // white
+            float3(0.95, 0.82, 0.35), // buttercup yellow
+            float3(0.95, 0.62, 0.72), // soft pink
+            float3(0.72, 0.62, 0.95), // lavender
+        };
+        uint pick = random(cell, 9) < 0.55 ? 0 : 1 + uint(random(cell, 10) * 2.99);
+        output.color = colors[pick] * 0.8;
+        normal = float3(0.0, 1.0, 0.0);
+    }
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
     output.worldPos = position;
