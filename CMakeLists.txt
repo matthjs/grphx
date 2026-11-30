@@ -66,7 +66,8 @@ target_compile_definitions(grphx PRIVATE
 if(MSVC)
     target_compile_options(grphx PRIVATE /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /external:W0)
 else()
-    target_compile_options(grphx PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    # Vulkan structs are routinely initialised with only some designated fields.
+    target_compile_options(grphx PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers)
 endif()
 
 slang_copy_runtime(grphx)
