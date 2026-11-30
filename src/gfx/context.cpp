@@ -1,0 +1,223 @@
+#include "gfx/context.hpp"
+
+#include "core/log.hpp"
+
+#include <SDL3/SDL_vulkan.h>
+
+namespace grphx::gfx {
+
+namespace {
+
+VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                             VkDebugUtilsMessageTypeFlagsEXT,
+                                             const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+        log::error("[vulkan] {}", data->pMessage);
+    else
+        log::warn("[vulkan] {}", data->pMessage);
+    return VK_FALSE;
+}
+
+} // namespace
+
+Context::Context(SDL_Window* window, bool enableValidation) {
+    // --- Instance ---
+    Uint32 sdlExtensionCount = 0;
+    const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
+
+    vkb::InstanceBuilder instanceBuilder;
+    instanceBuilder.set_app_name("grphx").set_engine_name("grphx").require_api_version(1, 4, 0);
+    for (Uint32 i = 0; i < sdlExtensionCount; ++i)
+        instanceBuilder.enable_extension(sdlExtensions[i]);
+    if (enableValidation)
+        instanceBuilder.request_validation_layers(true).set_debug_callback(debugCallback);
+
+    auto instanceResult = instanceBuilder.build();
+    if (!instanceResult)
+        fatal(std::format("Failed to create Vulkan instance: {}", instanceResult.error().message()));
+    vkbInstance = instanceResult.value();
+    instance = vkbInstance.instance;
+
+    // --- Surface ---
+    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
+        fatal(std::format("Failed to create window surface: {}", SDL_GetError()));
+
+    // --- GPU selection: required features ---
+    VkPhysicalDeviceVulkan13Features features13{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    features13.dynamicRendering = VK_TRUE; // render without VkRenderPass/VkFramebuffer
+    features13.synchronization2 = VK_TRUE; // modern barriers and submits
+
+    VkPhysicalDeviceVulkan12Features features12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    features12.bufferDeviceAddress = VK_TRUE; // GPU pointers in shaders
+    features12.timelineSemaphore = VK_TRUE;   // CPU/GPU frame sync
+    features12.scalarBlockLayout = VK_TRUE;
+    // Bindless: one big descriptor array per resource type, indexed from shaders.
+    features12.descriptorIndexing = VK_TRUE;
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
+    features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    features12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
+
+    VkPhysicalDeviceVulkan11Features features11{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    features11.shaderDrawParameters = VK_TRUE; // SV_VertexID in Slang uses the draw's base vertex
+
+    VkPhysicalDeviceFeatures features{};
+    features.shaderInt64 = VK_TRUE;       // needed for GPU pointers
+    features.fillModeNonSolid = VK_TRUE;  // wireframe debug view
+    features.samplerAnisotropy = VK_TRUE;
+
+    vkb::PhysicalDeviceSelector selector{vkbInstance};
+    auto physicalResult = selector.set_surface(surface)
+                              .set_minimum_version(1, 4)
+                              .set_required_features(features)
+                              .set_required_features_11(features11)
+                              .set_required_features_12(features12)
+                              .set_required_features_13(features13)
+                              .prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)
+                              .select();
+    if (!physicalResult)
+        fatal(std::format("No suitable GPU found: {}", physicalResult.error().message()));
+    vkbPhysicalDevice = physicalResult.value();
+    physicalDevice = vkbPhysicalDevice.physical_device;
+
+    properties12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties2{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                            .pNext = &properties12};
+    vkGetPhysicalDeviceProperties2(physicalDevice, &properties2);
+    properties = properties2.properties;
+    properties12.pNext = nullptr;
+    gpuName = properties.deviceName;
+
+    // --- Logical device + queue ---
+    auto deviceResult = vkb::DeviceBuilder{vkbPhysicalDevice}.build();
+    if (!deviceResult)
+        fatal(std::format("Failed to create Vulkan device: {}", deviceResult.error().message()));
+    vkbDevice = deviceResult.value();
+    device = vkbDevice.device;
+    graphicsQueue = vkbDevice.get_queue(vkb::QueueType::graphics).value();
+    graphicsQueueFamily = vkbDevice.get_queue_index(vkb::QueueType::graphics).value();
+
+    // --- Memory allocator ---
+    VmaAllocatorCreateInfo allocatorInfo{};
+    allocatorInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    allocatorInfo.physicalDevice = physicalDevice;
+    allocatorInfo.device = device;
+    allocatorInfo.instance = instance;
+    allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_4;
+    VK_CHECK(vmaCreateAllocator(&allocatorInfo, &allocator));
+
+    log::info("GPU: {} (Vulkan {}.{}.{})", gpuName, VK_API_VERSION_MAJOR(properties.apiVersion),
+              VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion));
+}
+
+Context::~Context() {
+    waitIdle();
+    vmaDestroyAllocator(allocator);
+    vkb::destroy_device(vkbDevice);
+    vkDestroySurfaceKHR(instance, surface, nullptr);
+    vkb::destroy_instance(vkbInstance);
+}
+
+Buffer Context::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage memory) {
+    VkBufferCreateInfo bufferInfo{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bufferInfo.size = size;
+    bufferInfo.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+    if (memory == MemoryUsage::Upload)
+        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    else if (memory == MemoryUsage::Readback)
+        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+    Buffer buffer;
+    VmaAllocationInfo info{};
+    VK_CHECK(vmaCreateBuffer(allocator, &bufferInfo, &allocInfo, &buffer.buffer, &buffer.allocation, &info));
+    buffer.mapped = info.pMappedData;
+    buffer.size = size;
+
+    VkBufferDeviceAddressInfo addressInfo{.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+                                          .buffer = buffer.buffer};
+    buffer.address = vkGetBufferDeviceAddress(device, &addressInfo);
+    return buffer;
+}
+
+void Context::destroyBuffer(Buffer& buffer) {
+    if (buffer.buffer)
+        vmaDestroyBuffer(allocator, buffer.buffer, buffer.allocation);
+    buffer = {};
+}
+
+void Context::flush(const Buffer& buffer) { VK_CHECK(vmaFlushAllocation(allocator, buffer.allocation, 0, VK_WHOLE_SIZE)); }
+
+void Context::invalidate(const Buffer& buffer) {
+    VK_CHECK(vmaInvalidateAllocation(allocator, buffer.allocation, 0, VK_WHOLE_SIZE));
+}
+
+Image Context::createImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage,
+                           VkImageAspectFlags aspect) {
+    VkImageCreateInfo imageInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {extent.width, extent.height, 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = usage;
+
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+    allocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; // render targets get their own memory
+
+    Image image;
+    image.format = format;
+    image.extent = extent;
+    VK_CHECK(vmaCreateImage(allocator, &imageInfo, &allocInfo, &image.image, &image.allocation, nullptr));
+
+    VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.image = image.image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.subresourceRange = {aspect, 0, 1, 0, 1};
+    VK_CHECK(vkCreateImageView(device, &viewInfo, nullptr, &image.view));
+    return image;
+}
+
+void Context::destroyImage(Image& image) {
+    if (image.view)
+        vkDestroyImageView(device, image.view, nullptr);
+    if (image.image)
+        vmaDestroyImage(allocator, image.image, image.allocation);
+    image = {};
+}
+
+void Context::waitIdle() const {
+    if (device)
+        vkDeviceWaitIdle(device);
+}
+
+void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout oldLayout,
+                  VkImageLayout newLayout, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                  VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+    VkImageMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    barrier.oldLayout = oldLayout;
+    barrier.newLayout = newLayout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+
+    VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.imageMemoryBarrierCount = 1;
+    dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dependency);
+}
+
+} // namespace grphx::gfx

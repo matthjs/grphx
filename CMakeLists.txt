@@ -1,0 +1,59 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(grphx LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+find_package(Vulkan 1.4 REQUIRED)
+include(Slang)
+include(Dependencies)
+
+add_executable(grphx
+    src/main.cpp
+    src/app.cpp
+    src/gfx/context.cpp
+    src/gfx/swapchain.cpp
+    src/gfx/bindless.cpp
+    src/gfx/shaders.cpp
+    src/gfx/pipelines.cpp
+    src/gfx/renderer.cpp
+    src/gfx/vma_impl.cpp
+    src/gfx/stb_impl.cpp
+    src/scene/camera.cpp
+    src/dev/dev_ui.cpp
+)
+
+target_include_directories(grphx PRIVATE src)
+
+target_link_libraries(grphx PRIVATE
+    Vulkan::Vulkan
+    Slang::Slang
+    SDL3::SDL3-static
+    glm::glm
+    GPUOpen::VulkanMemoryAllocator
+    vk-bootstrap::vk-bootstrap
+    imgui
+    stb
+    Tracy::TracyClient
+)
+
+target_compile_definitions(grphx PRIVATE
+    # Shaders are loaded from the source tree so they can be hot-reloaded while the game runs.
+    GRPHX_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+    GLM_FORCE_DEPTH_ZERO_TO_ONE
+    GLM_ENABLE_EXPERIMENTAL
+    $<$<PLATFORM_ID:Windows>:NOMINMAX WIN32_LEAN_AND_MEAN>
+)
+
+if(MSVC)
+    target_compile_options(grphx PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+else()
+    target_compile_options(grphx PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+slang_copy_runtime(grphx)
