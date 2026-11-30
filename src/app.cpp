@@ -1,6 +1,7 @@
 #include "app.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/mannequin.hpp"
 #include "core/log.hpp"
 #include "dev/dev_ui.hpp"
 #include "game/player.hpp"
@@ -29,8 +30,8 @@ namespace
 {
 
 constexpr char const *kControlsHint =
-    "WASD move  |  Shift sprint  |  Space jump  |  Mouse look  |  V first person  |  R respawn\n"
-    "F1 / Esc dev mode  |  Tab free camera  |  F12 screenshot";
+    "WASD move  |  Shift sprint  |  Space jump  |  Mouse look  |  Wheel zoom\n"
+    "V first person  |  R respawn  |  F1 / Esc dev mode  |  Tab free camera  |  F12 screenshot";
 
 VkExtent2D windowPixelSize(SDL_Window *window)
 {
@@ -72,11 +73,12 @@ int run(AppOptions const &options)
         // --- Game world ---
         Physics physics;
         World world(renderer, physics, 1337);
-        SkinnedModel const characterModel = loadSkinnedModel(
-            std::filesystem::path(GRPHX_ASSET_DIR) / "characters/RobotExpressive.glb", 1.8f);
+        SkinnedModel const characterModel = buildMannequin(1.8f);
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
         PlayerCamera playerCamera;
+        if (options.cameraDistance)
+            playerCamera.setDistance(*options.cameraDistance);
 
         gfx::RenderSettings settings;
         FlyCamera flyCamera;
@@ -128,8 +130,9 @@ int run(AppOptions const &options)
                 }
                 if (ImGui::CollapsingHeader("Player camera"))
                 {
-                    ImGui::Checkbox("First person (V)", &playerCamera.settings().firstPerson);
-                    ImGui::SliderFloat("Distance", &playerCamera.settings().distance, 1.5f, 15.0f);
+                    float distance = playerCamera.distance();
+                    if (ImGui::SliderFloat("Distance (wheel)", &distance, 0.0f, 12.0f))
+                        playerCamera.setDistance(distance);
                     ImGui::SliderFloat(
                         "Field of view", &playerCamera.settings().fovDegrees, 40.0f, 110.0f);
                     ImGui::SliderFloat(
@@ -173,8 +176,7 @@ int run(AppOptions const &options)
                         else if (event.key.key == SDLK_TAB)
                             freeCamera = not freeCamera;
                         else if (event.key.key == SDLK_V)
-                            playerCamera.settings().firstPerson =
-                                not playerCamera.settings().firstPerson;
+                            playerCamera.toggleFirstPerson();
                         else if (event.key.key == SDLK_R)
                             respawn();
                         else if (event.key.key == SDLK_SPACE)
@@ -188,6 +190,10 @@ int run(AppOptions const &options)
                     case SDL_EVENT_MOUSE_BUTTON_UP:
                         if (event.button.button == SDL_BUTTON_RIGHT)
                             mouseLook = false;
+                        break;
+                    case SDL_EVENT_MOUSE_WHEEL:
+                        if (not devUI.wantsMouse() and not freeCamera)
+                            playerCamera.zoom(event.wheel.y);
                         break;
                     case SDL_EVENT_MOUSE_MOTION:
                         if (mouseCaptured)
@@ -262,7 +268,7 @@ int run(AppOptions const &options)
                     dt,
                     input,
                     playerCamera.yawDegrees(),
-                    playerCamera.settings().firstPerson and not freeCamera);
+                    playerCamera.firstPerson() and not freeCamera);
                 physics.step(dt);
                 player.animate(dt);
                 playerCamera.update(dt, player, physics);
@@ -286,7 +292,7 @@ int run(AppOptions const &options)
             // --- Render ---
             draws.clear();
             world.collectDraws(draws);
-            bool const showPlayer = freeCamera or not playerCamera.settings().firstPerson;
+            bool const showPlayer = freeCamera or not playerCamera.firstPerson();
             if (showPlayer)
                 draws.push_back({characterMesh, player.modelMatrix(), 0});
 

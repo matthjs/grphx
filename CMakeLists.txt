@@ -29,6 +29,7 @@ add_executable(grphx
     src/dev/dev_ui.cpp
     src/physics/physics.cpp
     src/anim/animation.cpp
+    src/anim/mannequin.cpp
     src/world/mesh_builder.cpp
     src/world/perlin_noise.cpp
     src/world/terrain.cpp

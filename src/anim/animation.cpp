@@ -231,37 +231,8 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
         model.clips.push_back(std::move(clip));
     }
 
-    // --- Normalize size: measure the model in its first idle frame ---
-    Pose pose = model.restPose;
-    if (int idle = model.findClip("Idle"); idle >= 0)
-        sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, pose);
-    std::vector<glm::mat4> palette;
-    computePalette(model, pose, palette);
-    glm::vec3 lo(std::numeric_limits<float>::max());
-    glm::vec3 hi(std::numeric_limits<float>::lowest());
-    for (auto const &v : model.mesh.skinnedVertices)
-    {
-        glm::mat4 skin(0.0f);
-        for (glm::length_t k = 0; k < 4; ++k) // glm indexes vectors with length_t
-            skin += palette[v.joints[k]] * v.weights[k];
-        glm::vec3 const p = skin * v.position;
-        lo = glm::min(lo, p);
-        hi = glm::max(hi, p);
-    }
-    float const scale = targetHeight / std::max(hi.y - lo.y, 1e-4f);
-    glm::vec3 const center = (lo + hi) * 0.5f;
-    model.rootFix = glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
-        glm::translate(glm::mat4(1.0f), glm::vec3(-center.x, -lo.y, -center.z));
+    fitToHeight(model, targetHeight);
 
-    log::info(
-        "  bounds ({:.3f}, {:.3f}, {:.3f}) - ({:.3f}, {:.3f}, {:.3f}), scale {:.4f}",
-        lo.x,
-        lo.y,
-        lo.z,
-        hi.x,
-        hi.y,
-        hi.z,
-        scale);
     log::info(
         "Loaded {}: {} vertices, {} joints, {} clips",
         path.filename().string(),
@@ -269,6 +240,33 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
         model.palette.size(),
         model.clips.size());
     return model;
+}
+
+void fitToHeight(SkinnedModel &model, float targetHeight)
+{
+    // Measure the model in its first idle frame (the rest pose may be a T-pose).
+    Pose pose = model.restPose;
+    if (int const idle = model.findClip("Idle"); idle >= 0)
+        sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, pose);
+    std::vector<glm::mat4> palette;
+    computePalette(model, pose, palette);
+
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
+    {
+        glm::mat4 skin(0.0f);
+        for (glm::length_t k = 0; k < 4; ++k) // glm indexes vectors with length_t
+            skin += palette[vertex.joints[k]] * vertex.weights[k];
+        glm::vec3 const position = skin * vertex.position;
+        lo = glm::min(lo, position);
+        hi = glm::max(hi, position);
+    }
+
+    float const scale = targetHeight / std::max(hi.y - lo.y, 1e-4f);
+    glm::vec3 const center = (lo + hi) * 0.5f;
+    model.rootFix = glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
+        glm::translate(glm::mat4(1.0f), glm::vec3(-center.x, -lo.y, -center.z));
 }
 
 void sampleClip(AnimationClip const &clip, float time, Pose &pose)

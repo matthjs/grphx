@@ -5,6 +5,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <charconv>
+#include <string>
 #include <string_view>
 
 namespace
@@ -19,7 +20,8 @@ void printUsage()
         "  --frames <n>          quit after n frames\n"
         "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
         "  --dev                 start with dev mode open\n"
-        "  --autopilot           the player runs and jumps on its own (testing)");
+        "  --autopilot           the player runs and jumps on its own (testing)\n"
+        "  --camera-distance <m> initial camera distance, 0 = first person");
 }
 
 } // namespace
@@ -51,6 +53,8 @@ int main(int argc, char **argv)
             options.devModeVisible = true;
         else if (arg == "--autopilot")
             options.autopilot = true;
+        else if (arg == "--camera-distance" and hasValue)
+            options.cameraDistance = std::stof(std::string(argv[++idx]));
         else if (arg == "--capture" and hasValue)
             options.capturePath = argv[++idx];
         else

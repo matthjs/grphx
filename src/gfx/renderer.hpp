@@ -32,7 +32,7 @@ struct FrameInput
     std::span<DrawItem const>   draws;
     std::span<glm::mat4 const>  joints; // skinning matrices referenced by DrawItem::jointOffset
     // xyz = position casting a soft round shadow, w = radius
-    glm::vec4                   blobShadow{0.0f};
+    glm::vec4 blobShadow{0.0f};
     // Draws on top of the final image (used by the dev mode UI).
     std::function<void(VkCommandBuffer)> overlay;
     // If set, the final image of this frame is saved as a PNG.
@@ -81,8 +81,8 @@ class Renderer
 
     std::array<Frame, kFramesInFlight> d_frames{};
     // value N = frame N finished on the GPU
-    VkSemaphore                        d_frameTimeline = VK_NULL_HANDLE;
-    uint64_t                           d_frameNumber = 0;
+    VkSemaphore d_frameTimeline = VK_NULL_HANDLE;
+    uint64_t    d_frameNumber = 0;
 
     Image     d_hdrTarget;
     Image     d_depthTarget;

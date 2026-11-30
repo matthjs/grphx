@@ -57,17 +57,19 @@ struct SkinnedModel
 {
     gfx::MeshData              mesh;
     std::vector<int>           parents; // per node, -1 for roots
-    std::vector<int>           order; // nodes sorted so parents come before children
+    std::vector<int>           order;   // nodes sorted so parents come before children
     Pose                       restPose;
     std::vector<PaletteEntry>  palette;
     std::vector<AnimationClip> clips;
     // scales/offsets the model to stand on y=0 with a sensible height
-    glm::mat4                  rootFix{1.0f};
+    glm::mat4 rootFix{1.0f};
 
     int findClip(std::string_view name) const;
 };
 
 SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
+// Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).
+void fitToHeight(SkinnedModel &model, float targetHeight);
 
 // Writes the clip's values at `time` into `pose` (nodes without channels keep their value).
 void sampleClip(AnimationClip const &clip, float time, Pose &pose);
