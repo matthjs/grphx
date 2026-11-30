@@ -46,6 +46,7 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 class CpuProfile
 {
     std::array<double, 6> d_totals{};
+    double                d_worstFrame = 0.0;
     uint64_t              d_start = 0;
     uint64_t              d_frames = 0;
 
@@ -68,7 +69,11 @@ class CpuProfile
                 static_cast<double>(SDL_GetPerformanceFrequency());
             d_start = now;
         }
-        void add(Section section, double ms) { d_totals[section] += ms; }
+        void addFrame(double ms)
+        {
+            d_totals[Frame] += ms;
+            d_worstFrame = std::max(d_worstFrame, ms);
+        }
         void countFrame() { ++d_frames; }
         void log() const
         {
@@ -78,6 +83,7 @@ class CpuProfile
                     "  cpu {:<10} {:6.3f} ms",
                     names[idx],
                     d_totals[idx] / static_cast<double>(std::max<uint64_t>(d_frames, 1)));
+            log::info("  cpu {:<10} {:6.3f} ms", "worst frame", d_worstFrame);
         }
 };
 
@@ -104,8 +110,21 @@ int run(AppOptions const &options)
         fatal(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
 
     {
+        auto startup = std::chrono::steady_clock::now();
+        auto const startupStep = [&](char const *step)
+        {
+            auto const now = std::chrono::steady_clock::now();
+            log::info(
+                "Startup: {:<18} {:7.1f} ms",
+                step,
+                std::chrono::duration<double, std::milli>(now - startup).count());
+            startup = now;
+        };
+
         gfx::Context context(window, options.validation);
+        startupStep("Vulkan context");
         gfx::Renderer renderer(context, windowPixelSize(window), true);
+        startupStep("Renderer + shaders");
         DevUI devUI(
             window, context, renderer.swapchain().format(), renderer.swapchain().imageCount());
         devUI.show(options.devModeVisible);
@@ -113,11 +132,13 @@ int run(AppOptions const &options)
         // --- Game world ---
         Physics physics;
         World world(renderer, physics, 1337);
+        startupStep("World");
         renderer.setGrassField(world.grassField());
         SkinnedModel const characterModel = buildMannequin(1.8f);
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
         PlayerCamera playerCamera;
+        startupStep("Character");
         if (options.startAtLandmark)
             player.teleport(world.landmark() + glm::vec3(0.0f, 0.5f, -4.0f));
         if (options.cameraDistance)
@@ -148,7 +169,7 @@ int run(AppOptions const &options)
             .camera = flyCamera,
             .gpuName = context.gpuName(),
             .shaderError = renderer.shaderError(),
-            .reloadShaders = [&] { renderer.reloadShaders(); },
+            .reloadShaders = [&] { renderer.requestShaderReload(); },
             .takeScreenshot = [&] { screenshotRequested = true; },
             .gamePanels =
                 [&]
@@ -346,12 +367,13 @@ int run(AppOptions const &options)
             {
                 shaderPollTimer = 0.0f;
                 if (renderer.shaderCompiler().shadersChanged())
-                    renderer.reloadShaders();
+                    renderer.requestShaderReload();
             }
 
             devState.cpuFrameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devState.passTimings = renderer.passTimings();
+            devState.shadersCompiling = renderer.shadersCompiling();
             cpuProfile.start();
             devUI.build(devState);
             cpuProfile.stop(CpuProfile::DevUi);
@@ -391,7 +413,8 @@ int run(AppOptions const &options)
             cpuProfile.start();
             renderer.render(frameInput);
             cpuProfile.stop(CpuProfile::Render);
-            cpuProfile.add(CpuProfile::Frame, frameSeconds * 1000.0);
+            if (frame > 2) // the first frames include waiting for the initial shader compile
+                cpuProfile.addFrame(frameSeconds * 1000.0);
             cpuProfile.countFrame();
             FrameMark;
 

@@ -10,8 +10,11 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <chrono>
+#include <expected>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -162,9 +165,12 @@ class Renderer
     glm::vec4 d_grassBareArea{0.0f};
     uint32_t  d_grassCapacity = 0;  // blades per frame buffer
 
-    Pipelines            d_pipelines;
-    std::string          d_shaderError;
-    std::vector<GpuMesh> d_meshes;
+    Pipelines                                          d_pipelines;
+    std::future<std::expected<Pipelines, std::string>> d_pendingPipelines;
+    bool                                               d_reloadQueued = false;
+    std::chrono::steady_clock::time_point              d_reloadStarted;
+    std::string                                        d_shaderError;
+    std::vector<GpuMesh>                               d_meshes;
 
     Buffer      d_captureBuffer;
     VkQueryPool d_timestampPool = VK_NULL_HANDLE;
@@ -206,8 +212,10 @@ class Renderer
         MeshId uploadMesh(MeshData const &mesh);
         void setGrassField(GrassField const &field);
 
-        // Recompiles all shaders and rebuilds pipelines. On failure the old pipelines stay active.
-        bool reloadShaders();
+        // Recompiles all shaders and rebuilds the pipelines on a background thread; they are
+        // swapped in when ready. On failure the old pipelines stay active.
+        void requestShaderReload();
+        bool shadersCompiling() const { return d_pendingPipelines.valid(); }
         ShaderCompiler &shaderCompiler() { return d_shaders; }
         std::string const &shaderError() const { return d_shaderError; }
 
@@ -224,6 +232,8 @@ class Renderer
         void destroyRenderTargets();
         void createShadowMap();
         void destroyPipelines(Pipelines &pipelines);
+        std::expected<Pipelines, std::string> buildPipelines(VkFormat swapchainFormat);
+        void collectShaderReload(bool wait);
         void recreateSwapchain(VkExtent2D extent, bool vsync);
 
         void updateSceneData(Frame &frame, FrameInput const &input);

@@ -155,7 +155,9 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SameLine();
         if (ImGui::Button("Reload now"))
             state.reloadShaders();
-        if (state.shaderError.empty())
+        if (state.shadersCompiling)
+            ImGui::TextColored({0.9f, 0.8f, 0.4f, 1.0f}, "Compiling in the background...");
+        else if (state.shaderError.empty())
             ImGui::TextColored({0.5f, 0.9f, 0.5f, 1.0f}, "Shaders OK");
         else
         {

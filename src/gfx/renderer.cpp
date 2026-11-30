@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <vector>
 
@@ -382,12 +383,26 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     createShadowMap();
     createRenderTargets(d_swapchain->extent());
 
-    if (not reloadShaders())
-        fatal(std::format("Initial shader compilation failed:\n{}", d_shaderError));
+    // Compiles in the background; the first frame waits for it (see render()).
+    requestShaderReload();
 }
 
 Renderer::~Renderer()
 {
+    // A background shader compile may still be running: wait for it and drop its result.
+    if (d_pendingPipelines.valid())
+    {
+        try
+        {
+            std::expected<Pipelines, std::string> unused = d_pendingPipelines.get();
+            if (unused)
+                destroyPipelines(*unused);
+        }
+        catch (...) // a destructor must not throw; the compile failed, nothing to clean up
+        {
+            log::warn("Background shader compile failed during shutdown");
+        }
+    }
     d_context.waitIdle();
     destroyPipelines(d_pipelines);
     destroyRenderTargets();
@@ -567,7 +582,7 @@ void Renderer::setGrassField(GrassField const &field)
         field.bareCenter.x, field.bareCenter.y, field.bareHalfSize.x, field.bareHalfSize.y};
 }
 
-bool Renderer::reloadShaders()
+std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkFormat swapchainFormat)
 {
     ZoneScoped;
     static constexpr char const *kStages[] = {"vertexMain", "fragmentMain"};
@@ -575,21 +590,30 @@ bool Renderer::reloadShaders()
         "vertexMain", "fragmentMain", "shadowVertexMain"};
     static constexpr char const *kCompute[] = {"computeMain"};
 
-    auto sky = d_shaders.compile("sky", kStages);
-    auto mesh = sky ? d_shaders.compile("mesh", kStagesWithShadow) : sky;
-    auto skinned = mesh ? d_shaders.compile("skinned", kStagesWithShadow) : mesh;
     static constexpr char const *kGrassStages[] = {"vertexMain", "fragmentMain", "cullMain"};
-    auto grass = skinned ? d_shaders.compile("grass", kGrassStages) : skinned;
-    auto ao = grass ? d_shaders.compile("ambient_occlusion", kCompute) : grass;
     static constexpr char const *kBloomStages[] = {"downsampleMain", "upsampleMain"};
-    auto bloom = ao ? d_shaders.compile("bloom", kBloomStages) : ao;
-    auto present = bloom ? d_shaders.compile("present", kStages) : bloom;
-    if (not present)
-    {
-        d_shaderError = present.error();
-        log::error("Shader compilation failed:\n{}", d_shaderError);
-        return false;
-    }
+
+    // All modules compile in parallel.
+    std::array<ShaderRequest, 7> const requests{{
+        {"sky", kStages},
+        {"mesh", kStagesWithShadow},
+        {"skinned", kStagesWithShadow},
+        {"grass", kGrassStages},
+        {"ambient_occlusion", kCompute},
+        {"bloom", kBloomStages},
+        {"present", kStages},
+    }};
+    std::vector<ShaderResult> const compiled = d_shaders.compileAll(requests);
+    for (ShaderResult const &result : compiled)
+        if (not result)
+            return std::unexpected(result.error());
+    auto const &sky = compiled[0];
+    auto const &mesh = compiled[1];
+    auto const &skinned = compiled[2];
+    auto const &grass = compiled[3];
+    auto const &ao = compiled[4];
+    auto const &bloom = compiled[5];
+    auto const &present = compiled[6];
 
     Pipelines fresh;
     VkDevice const device = d_context.device();
@@ -644,15 +668,54 @@ bool Renderer::reloadShaders()
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
     presentDesc.fragment = &(*present)[1];
-    presentDesc.colorFormat = d_swapchain->format();
+    presentDesc.colorFormat = swapchainFormat;
     fresh.present = createGraphicsPipeline(device, layout, presentDesc);
 
-    d_context.waitIdle(); // old pipelines may still be in use by frames in flight
-    destroyPipelines(d_pipelines);
-    d_pipelines = fresh;
-    d_shaderError.clear();
-    log::info("Shaders compiled");
-    return true;
+    return fresh;
+}
+
+void Renderer::requestShaderReload()
+{
+    if (d_pendingPipelines.valid())
+    {
+        d_reloadQueued = true; // shaders changed again while compiling: go once more afterwards
+        return;
+    }
+    VkFormat const format = d_swapchain->format();
+    d_reloadStarted = std::chrono::steady_clock::now();
+    d_pendingPipelines =
+        std::async(std::launch::async, [this, format] { return buildPipelines(format); });
+}
+
+void Renderer::collectShaderReload(bool wait)
+{
+    if (not d_pendingPipelines.valid())
+        return;
+    if (not wait and
+        d_pendingPipelines.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+
+    std::expected<Pipelines, std::string> result = d_pendingPipelines.get();
+    if (not result)
+    {
+        d_shaderError = result.error();
+        log::error("Shader compilation failed:\n{}", d_shaderError);
+        if (d_pipelines.present == VK_NULL_HANDLE)
+            fatal(std::format("Initial shader compilation failed:\n{}", d_shaderError));
+    }
+    else
+    {
+        d_context.waitIdle(); // old pipelines may still be in use by frames in flight
+        destroyPipelines(d_pipelines);
+        d_pipelines = *result;
+        d_shaderError.clear();
+        log::info("Shaders compiled in {:.0f} ms", lap(d_reloadStarted));
+    }
+    if (d_reloadQueued)
+    {
+        d_reloadQueued = false;
+        requestShaderReload();
+    }
 }
 
 void Renderer::destroyPipelines(Pipelines &pipelines)
@@ -683,13 +746,19 @@ void Renderer::recreateSwapchain(VkExtent2D extent, bool vsync)
     destroyRenderTargets();
     createRenderTargets(d_swapchain->extent());
     if (d_swapchain->format() != oldFormat)
-        reloadShaders(); // the present pipeline depends on the swapchain format
+    {
+        requestShaderReload(); // the present pipeline depends on the swapchain format
+        collectShaderReload(true);
+    }
 }
 
 void Renderer::render(FrameInput const &input)
 {
     ZoneScoped;
     RenderSettings const &settings = *input.settings;
+
+    // Swap in freshly compiled shaders; the very first frame has to wait for them.
+    collectShaderReload(d_pipelines.present == VK_NULL_HANDLE);
 
     if (input.windowExtent.width == 0 or input.windowExtent.height == 0)
         return; // minimized

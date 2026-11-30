@@ -7,6 +7,9 @@
 
 #include <array>
 #include <cstring>
+#include <functional>
+#include <future>
+#include <memory>
 
 namespace grphx::gfx
 {
@@ -26,24 +29,70 @@ std::string blobText(slang::IBlob *blob)
 ShaderCompiler::ShaderCompiler(std::filesystem::path shaderDir) :
     d_directory(std::move(shaderDir))
 {
-    if (SLANG_FAILED(slang::createGlobalSession(&d_globalSession)))
-        fatal("Failed to create Slang global session");
     d_lastSeen = newestShaderTime();
     log::info("Shaders: {}", d_directory.string());
 }
 
 ShaderCompiler::~ShaderCompiler()
 {
-    if (d_globalSession)
-        d_globalSession->release();
+    for (slang::IGlobalSession *session : d_allSessions)
+        session->release();
 }
 
-std::expected<std::vector<Spirv>, std::string>
+slang::IGlobalSession *ShaderCompiler::acquireSession()
+{
+    {
+        std::scoped_lock const lock(d_sessionsMutex);
+        if (not d_freeSessions.empty())
+        {
+            slang::IGlobalSession *session = d_freeSessions.back();
+            d_freeSessions.pop_back();
+            return session;
+        }
+    }
+    // Creating a session takes ~100 ms: done outside the lock, so threads create theirs in
+    // parallel.
+    slang::IGlobalSession *session = nullptr;
+    if (SLANG_FAILED(slang::createGlobalSession(&session)))
+        fatal("Failed to create Slang global session");
+    std::scoped_lock const lock(d_sessionsMutex);
+    d_allSessions.push_back(session);
+    return session;
+}
+
+void ShaderCompiler::releaseSession(slang::IGlobalSession *session)
+{
+    std::scoped_lock const lock(d_sessionsMutex);
+    d_freeSessions.push_back(session);
+}
+
+std::vector<ShaderResult> ShaderCompiler::compileAll(std::span<ShaderRequest const> requests)
+{
+    std::vector<std::future<ShaderResult>> pending;
+    pending.reserve(requests.size());
+    for (ShaderRequest const &request : requests)
+        pending.push_back(
+            std::async(
+                std::launch::async,
+                [this, request] { return compile(request.module, request.entryPoints); }));
+    std::vector<ShaderResult> results;
+    results.reserve(requests.size());
+    for (std::future<ShaderResult> &result : pending)
+        results.push_back(result.get());
+    return results;
+}
+
+ShaderResult
 ShaderCompiler::compile(std::string_view moduleName, std::span<char const *const> entryPoints)
 {
     slang::TargetDesc target{};
     target.format = SLANG_SPIRV;
-    target.profile = d_globalSession->findProfile("spirv_1_6");
+    slang::IGlobalSession *globalSession = acquireSession();
+    // Return the session however this function exits.
+    std::unique_ptr<slang::IGlobalSession, std::function<void(slang::IGlobalSession *)>> const
+        borrowed(
+            globalSession, [this](slang::IGlobalSession *session) { releaseSession(session); });
+    target.profile = globalSession->findProfile("spirv_1_6");
 
     std::string const searchPath = d_directory.string();
     char const *searchPaths[] = {searchPath.c_str()};
@@ -66,7 +115,7 @@ ShaderCompiler::compile(std::string_view moduleName, std::span<char const *const
 
     // A fresh session per compile, so edited files (including imported modules) are always re-read.
     Slang::ComPtr<slang::ISession> session;
-    if (SLANG_FAILED(d_globalSession->createSession(sessionDesc, session.writeRef())))
+    if (SLANG_FAILED(globalSession->createSession(sessionDesc, session.writeRef())))
         return std::unexpected("Failed to create Slang session");
 
     Slang::ComPtr<slang::IBlob> diagnostics;

@@ -1,5 +1,6 @@
 #include "world/terrain.hpp"
 
+#include "core/parallel.hpp"
 #include "world/perlin_noise.hpp"
 
 #include <algorithm>
@@ -17,36 +18,45 @@ Terrain::Terrain(TerrainSettings const &settings) :
     d_origin = {-half, 0.0f, -half};
     d_heights.resize(static_cast<size_t>(n) * n);
 
-    for (uint32_t z = 0; z < n; ++z)
-    {
-        for (uint32_t x = 0; x < n; ++x)
+    // Every height is independent: rows are spread over the CPU cores.
+    parallelFor(
+        n,
+        [&](size_t firstRow, size_t endRow)
         {
-            float const wx = d_origin.x + static_cast<float>(x) * settings.spacing;
-            float const wz = d_origin.z + static_cast<float>(z) * settings.spacing;
+            for (auto z = static_cast<uint32_t>(firstRow); z != endRow; ++z)
+            {
+                for (uint32_t x = 0; x < n; ++x)
+                {
+                    float const wx = d_origin.x + static_cast<float>(x) * settings.spacing;
+                    float const wz = d_origin.z + static_cast<float>(z) * settings.spacing;
 
-            // Broad rolling hills plus a little small-scale variation.
-            float const hills = noise.fbm(wx / settings.hillScale, wz / settings.hillScale, 4) *
-                settings.hillHeight;
-            float const detail = noise.fbm(wx / 23.0f + 100.0f, wz / 23.0f, 2) * 0.4f;
+                    // Broad rolling hills plus a little small-scale variation.
+                    float const hills =
+                        noise.fbm(wx / settings.hillScale, wz / settings.hillScale, 4) *
+                        settings.hillHeight;
+                    float const detail = noise.fbm(wx / 23.0f + 100.0f, wz / 23.0f, 2) * 0.4f;
 
-            // The tea hill in the middle: a flat top (for the table), smooth slopes all around.
-            // The surrounding hills stay lower near it so it stands out.
-            float const fromCenter = std::sqrt(wx * wx + wz * wz);
-            float const fromPlateau = std::max(fromCenter - settings.teaHillPlateau, 0.0f);
-            float const teaHill = settings.teaHillHeight *
-                std::exp(-std::pow(fromPlateau / settings.teaHillRadius, 2.0f));
-            float const surroundings =
-                0.35f + 0.65f * std::clamp((fromCenter - 30.0f) / 90.0f, 0.0f, 1.0f);
+                    // The tea hill in the middle: a flat top (for the table), smooth slopes all
+                    // around. The surrounding hills stay lower near it so it stands out.
+                    float const fromCenter = std::sqrt(wx * wx + wz * wz);
+                    float const fromPlateau = std::max(fromCenter - settings.teaHillPlateau, 0.0f);
+                    float const teaHill = settings.teaHillHeight *
+                        std::exp(-std::pow(fromPlateau / settings.teaHillRadius, 2.0f));
+                    float const surroundings =
+                        0.35f + 0.65f * std::clamp((fromCenter - 30.0f) / 90.0f, 0.0f, 1.0f);
 
-            // Hills rise towards the edge of the world, enclosing the meadow in a round bowl.
-            float const edge = std::sqrt(wx * wx + wz * wz) / half;
-            float const rim =
-                std::pow(std::clamp((edge - 0.75f) / 0.3f, 0.0f, 1.0f), 2.0f) * settings.rimHeight;
+                    // Hills rise towards the edge of the world, enclosing the meadow in a round
+                    // bowl.
+                    float const edge = std::sqrt(wx * wx + wz * wz) / half;
+                    float const rim =
+                        std::pow(std::clamp((edge - 0.75f) / 0.3f, 0.0f, 1.0f), 2.0f) *
+                        settings.rimHeight;
 
-            d_heights[static_cast<size_t>(z) * n + x] =
-                teaHill + (hills + detail) * surroundings + rim;
-        }
-    }
+                    d_heights[static_cast<size_t>(z) * n + x] =
+                        teaHill + (hills + detail) * surroundings + rim;
+                }
+            }
+        });
 }
 
 float Terrain::halfSize() const

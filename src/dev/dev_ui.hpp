@@ -27,6 +27,7 @@ struct DevModeState
     float                             gpuFrameMs = 0.0f;
     std::span<gfx::PassTiming const>  passTimings;
     bool                              autoReloadShaders = true;
+    bool                              shadersCompiling = false;
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
     std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)

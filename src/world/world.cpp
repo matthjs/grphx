@@ -1,6 +1,7 @@
 #include "world/world.hpp"
 
 #include "core/log.hpp"
+#include "core/parallel.hpp"
 #include "gfx/renderer.hpp"
 #include "world/mesh_builder.hpp"
 #include "world/perlin_noise.hpp"
@@ -54,9 +55,20 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     // The terrain in 8 x 8 chunks, so the renderer can skip those out of view.
     constexpr uint32_t kChunkQuads = 32;
     uint32_t const chunks = (d_terrain.samples() - 1 + kChunkQuads - 1) / kChunkQuads;
-    for (uint32_t z = 0; z != chunks; ++z)
-        for (uint32_t x = 0; x != chunks; ++x)
-            d_terrainChunks.push_back(renderer.uploadMesh(d_terrain.buildChunk(x, z, kChunkQuads)));
+    // Build the chunk meshes on all cores, then upload them (GPU uploads stay on this thread).
+    std::vector<gfx::MeshData> chunkMeshes(static_cast<size_t>(chunks) * chunks);
+    parallelFor(
+        chunkMeshes.size(),
+        [&](size_t begin, size_t end)
+        {
+            for (size_t idx = begin; idx != end; ++idx)
+                chunkMeshes[idx] = d_terrain.buildChunk(
+                    static_cast<uint32_t>(idx % chunks),
+                    static_cast<uint32_t>(idx / chunks),
+                    kChunkQuads);
+        });
+    for (gfx::MeshData const &mesh : chunkMeshes)
+        d_terrainChunks.push_back(renderer.uploadMesh(mesh));
 
     JPH::HeightFieldShapeSettings heightfield(
         d_terrain.heights().data(),
