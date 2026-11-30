@@ -25,6 +25,8 @@ struct DevModeState {
     bool autoReloadShaders = true;
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
+    std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)
+    const char* controlsHint = "";    // shown in a corner when dev mode is hidden
 };
 
 // Dev mode: toggled with F1. ImGui panels to tweak rendering live.
@@ -39,7 +41,7 @@ public:
     bool wantsMouse() const;
     bool wantsKeyboard() const;
 
-    bool visible = true;
+    bool visible = false;
 
     // Builds this frame's UI. Call once per frame before rendering.
     void build(DevModeState& state);

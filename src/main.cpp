@@ -14,7 +14,9 @@ void printUsage() {
                  "  --no-validation       disable Vulkan validation layers\n"
                  "  --validation          enable Vulkan validation layers\n"
                  "  --frames <n>          quit after n frames\n"
-                 "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)");
+                 "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
+                 "  --dev                 start with dev mode open\n"
+                 "  --autopilot           the player runs and jumps on its own (testing)");
 }
 
 } // namespace
@@ -37,6 +39,10 @@ int main(int argc, char** argv) {
             uint64_t frames = 0;
             std::from_chars(value.data(), value.data() + value.size(), frames);
             options.frameLimit = frames;
+        } else if (arg == "--dev") {
+            options.devModeVisible = true;
+        } else if (arg == "--autopilot") {
+            options.autopilot = true;
         } else if (arg == "--capture" && hasValue) {
             options.capturePath = argv[++i];
         } else {

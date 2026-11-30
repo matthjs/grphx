@@ -1,0 +1,42 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace grphx::gfx {
+
+// Vertex layouts shared with shaders/common.slang. Everything is vec4-sized to keep the GPU layout trivial.
+struct Vertex {
+    glm::vec4 position;
+    glm::vec4 normal;
+    glm::vec4 color;
+};
+
+struct SkinnedVertex {
+    glm::vec4 position;
+    glm::vec4 normal;
+    glm::vec4 color;
+    glm::uvec4 joints; // indices into the model's joint palette
+    glm::vec4 weights;
+};
+
+// CPU-side mesh, uploaded once with Renderer::uploadMesh. Either `vertices` or `skinnedVertices` is used.
+struct MeshData {
+    std::vector<Vertex> vertices;
+    std::vector<SkinnedVertex> skinnedVertices;
+    std::vector<uint32_t> indices;
+
+    bool skinned() const { return !skinnedVertices.empty(); }
+};
+
+using MeshId = uint32_t;
+
+struct DrawItem {
+    MeshId mesh = 0;
+    glm::mat4 model{1.0f};
+    uint32_t jointOffset = 0; // skinned meshes: first matrix of this draw in the frame's joint palette
+};
+
+} // namespace grphx::gfx

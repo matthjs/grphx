@@ -26,6 +26,12 @@ add_executable(grphx
     src/gfx/stb_impl.cpp
     src/scene/camera.cpp
     src/dev/dev_ui.cpp
+    src/physics/physics.cpp
+    src/anim/animation.cpp
+    src/world/mesh_builder.cpp
+    src/world/terrain.cpp
+    src/world/world.cpp
+    src/game/player.cpp
 )
 
 target_include_directories(grphx PRIVATE src)
@@ -40,11 +46,14 @@ target_link_libraries(grphx PRIVATE
     imgui
     stb
     Tracy::TracyClient
+    Jolt
+    fastgltf::fastgltf
 )
 
 target_compile_definitions(grphx PRIVATE
     # Shaders are loaded from the source tree so they can be hot-reloaded while the game runs.
     GRPHX_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+    GRPHX_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     GLM_FORCE_DEPTH_ZERO_TO_ONE
     GLM_ENABLE_EXPERIMENTAL
     $<$<PLATFORM_ID:Windows>:NOMINMAX WIN32_LEAN_AND_MEAN>

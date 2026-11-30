@@ -7,6 +7,7 @@
 #include <stb_image_write.h>
 #include <tracy/Tracy.hpp>
 
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -25,16 +26,11 @@ struct alignas(16) SceneData {
     glm::vec4 skyZenith;
     glm::vec4 skyHorizon;
     glm::vec4 groundColor;
+    glm::vec4 blobShadow; // xyz position, w radius
     float time;
     float fogDensity;
     int shadingStyle;
     int debugView;
-};
-
-struct Vertex {
-    glm::vec4 position;
-    glm::vec4 normal;
-    glm::vec4 color;
 };
 
 // Push constants per shader (max 128 bytes).
@@ -46,6 +42,13 @@ struct MeshPush {
     VkDeviceAddress vertices;
     glm::mat4 model;
 };
+struct SkinnedPush {
+    VkDeviceAddress scene;
+    VkDeviceAddress vertices;
+    VkDeviceAddress joints;
+    alignas(16) glm::mat4 model; // shader-side matrices are 16-byte aligned: offset 32, not 24
+};
+static_assert(offsetof(MeshPush, model) == 16 && offsetof(SkinnedPush, model) == 32);
 struct PresentPush {
     uint32_t hdrTexture;
     uint32_t sampler;
@@ -53,23 +56,7 @@ struct PresentPush {
     int tonemapper;
     int encodeSrgb;
 };
-static_assert(sizeof(MeshPush) <= Bindless::kPushConstantSize);
-
-void appendQuad(std::vector<Vertex>& out, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 normal,
-                glm::vec3 color) {
-    for (glm::vec3 p : {a, b, c, a, c, d})
-        out.push_back({glm::vec4(p, 1.0f), glm::vec4(normal, 0.0f), glm::vec4(color, 1.0f)});
-}
-
-void appendCube(std::vector<Vertex>& out, glm::vec3 color) {
-    const float s = 0.5f;
-    appendQuad(out, {-s, -s, s}, {s, -s, s}, {s, s, s}, {-s, s, s}, {0, 0, 1}, color);      // front
-    appendQuad(out, {s, -s, -s}, {-s, -s, -s}, {-s, s, -s}, {s, s, -s}, {0, 0, -1}, color); // back
-    appendQuad(out, {s, -s, s}, {s, -s, -s}, {s, s, -s}, {s, s, s}, {1, 0, 0}, color);      // right
-    appendQuad(out, {-s, -s, -s}, {-s, -s, s}, {-s, s, s}, {-s, s, -s}, {-1, 0, 0}, color); // left
-    appendQuad(out, {-s, s, s}, {s, s, s}, {s, s, -s}, {-s, s, -s}, {0, 1, 0}, color);      // top
-    appendQuad(out, {-s, -s, -s}, {s, -s, -s}, {s, -s, s}, {-s, -s, s}, {0, -1, 0}, color); // bottom
-}
+static_assert(sizeof(SkinnedPush) <= Bindless::kPushConstantSize);
 
 } // namespace
 
@@ -94,6 +81,7 @@ Renderer::Renderer(Context& context, VkExtent2D windowExtent, bool vsync)
         VK_CHECK(vkCreateSemaphore(context.device, &semaphoreInfo, nullptr, &frame.imageAvailable));
 
         frame.sceneData = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
+        frame.joints = context.createBuffer(kMaxJoints * sizeof(glm::mat4), 0, MemoryUsage::Upload);
     }
 
     // One timeline semaphore tracks frame completion: frame N signals value N.
@@ -119,7 +107,6 @@ Renderer::Renderer(Context& context, VkExtent2D windowExtent, bool vsync)
     linearSamplerIndex_ = bindless_.addSampler(linearSampler_);
 
     createRenderTargets(swapchain_->extent());
-    createTestScene();
 
     if (!reloadShaders())
         fatal(std::format("Initial shader compilation failed:\n{}", shaderError_));
@@ -129,7 +116,10 @@ Renderer::~Renderer() {
     context_.waitIdle();
     destroyPipelines(pipelines_);
     destroyRenderTargets();
-    context_.destroyBuffer(vertexBuffer_);
+    for (GpuMesh& mesh : meshes_) {
+        context_.destroyBuffer(mesh.vertices);
+        context_.destroyBuffer(mesh.indices);
+    }
     context_.destroyBuffer(captureBuffer_);
     vkDestroySampler(context_.device, linearSampler_, nullptr);
     vkDestroyQueryPool(context_.device, timestampPool_, nullptr);
@@ -138,6 +128,7 @@ Renderer::~Renderer() {
         vkDestroySemaphore(context_.device, frame.imageAvailable, nullptr);
         vkDestroyCommandPool(context_.device, frame.commandPool, nullptr);
         context_.destroyBuffer(frame.sceneData);
+        context_.destroyBuffer(frame.joints);
     }
     swapchain_.reset();
 }
@@ -162,21 +153,26 @@ void Renderer::destroyRenderTargets() {
     context_.destroyImage(depthTarget_);
 }
 
-void Renderer::createTestScene() {
-    // Temporary scene: a large ground plane and a white cube as a size reference.
-    std::vector<Vertex> vertices;
-    const float g = 500.0f;
-    appendQuad(vertices, {-g, 0, g}, {g, 0, g}, {g, 0, -g}, {-g, 0, -g}, {0, 1, 0}, {0.30f, 0.62f, 0.22f});
-    groundMesh_ = {0, static_cast<uint32_t>(vertices.size())};
+MeshId Renderer::uploadMesh(const MeshData& data) {
+    // Upload memory is GPU-visible host memory (device-local on GPUs with resizable BAR); good enough for now.
+    GpuMesh mesh;
+    mesh.skinned = data.skinned();
+    const size_t vertexBytes =
+        mesh.skinned ? data.skinnedVertices.size() * sizeof(SkinnedVertex) : data.vertices.size() * sizeof(Vertex);
+    const void* vertexData = mesh.skinned ? static_cast<const void*>(data.skinnedVertices.data())
+                                          : static_cast<const void*>(data.vertices.data());
+    mesh.vertices = context_.createBuffer(vertexBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::Upload);
+    std::memcpy(mesh.vertices.mapped, vertexData, vertexBytes);
+    context_.flush(mesh.vertices);
 
-    const auto cubeStart = static_cast<uint32_t>(vertices.size());
-    appendCube(vertices, {0.92f, 0.90f, 0.86f});
-    cubeMesh_ = {cubeStart, static_cast<uint32_t>(vertices.size()) - cubeStart};
+    const size_t indexBytes = data.indices.size() * sizeof(uint32_t);
+    mesh.indices = context_.createBuffer(indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, MemoryUsage::Upload);
+    std::memcpy(mesh.indices.mapped, data.indices.data(), indexBytes);
+    context_.flush(mesh.indices);
+    mesh.indexCount = static_cast<uint32_t>(data.indices.size());
 
-    vertexBuffer_ = context_.createBuffer(vertices.size() * sizeof(Vertex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                          MemoryUsage::Upload);
-    std::memcpy(vertexBuffer_.mapped, vertices.data(), vertices.size() * sizeof(Vertex));
-    context_.flush(vertexBuffer_);
+    meshes_.push_back(mesh);
+    return static_cast<MeshId>(meshes_.size() - 1);
 }
 
 bool Renderer::reloadShaders() {
@@ -185,7 +181,8 @@ bool Renderer::reloadShaders() {
 
     auto sky = shaders_.compile("sky", kStages);
     auto mesh = sky ? shaders_.compile("mesh", kStages) : sky;
-    auto present = mesh ? shaders_.compile("present", kStages) : mesh;
+    auto skinned = mesh ? shaders_.compile("skinned", kStages) : mesh;
+    auto present = skinned ? shaders_.compile("present", kStages) : skinned;
     if (!present) {
         shaderError_ = present.error();
         log::error("Shader compilation failed:\n{}", shaderError_);
@@ -210,6 +207,13 @@ bool Renderer::reloadShaders() {
     desc.polygonMode = VK_POLYGON_MODE_LINE;
     fresh.meshWireframe = createGraphicsPipeline(context_.device, layout, desc);
 
+    desc.vertex = &(*skinned)[0];
+    desc.fragment = &(*skinned)[1];
+    desc.polygonMode = VK_POLYGON_MODE_FILL;
+    fresh.skinned = createGraphicsPipeline(context_.device, layout, desc);
+    desc.polygonMode = VK_POLYGON_MODE_LINE;
+    fresh.skinnedWireframe = createGraphicsPipeline(context_.device, layout, desc);
+
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
     presentDesc.fragment = &(*present)[1];
@@ -225,7 +229,8 @@ bool Renderer::reloadShaders() {
 }
 
 void Renderer::destroyPipelines(Pipelines& pipelines) {
-    for (VkPipeline pipeline : {pipelines.sky, pipelines.mesh, pipelines.meshWireframe, pipelines.present})
+    for (VkPipeline pipeline : {pipelines.sky, pipelines.mesh, pipelines.meshWireframe, pipelines.skinned,
+                                pipelines.skinnedWireframe, pipelines.present})
         if (pipeline)
             vkDestroyPipeline(context_.device, pipeline, nullptr);
     pipelines = {};
@@ -296,12 +301,19 @@ void Renderer::render(const FrameInput& input) {
     scene.skyZenith = glm::vec4(settings.skyZenith, 1.0f);
     scene.skyHorizon = glm::vec4(settings.skyHorizon, 1.0f);
     scene.groundColor = glm::vec4(settings.groundColor, 1.0f);
+    scene.blobShadow = input.blobShadow;
     scene.time = input.time;
     scene.fogDensity = settings.fogDensity;
     scene.shadingStyle = static_cast<int>(settings.shadingStyle);
     scene.debugView = static_cast<int>(settings.debugView);
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     context_.flush(frame.sceneData);
+
+    const size_t jointCount = std::min<size_t>(input.joints.size(), kMaxJoints);
+    if (jointCount > 0) {
+        std::memcpy(frame.joints.mapped, input.joints.data(), jointCount * sizeof(glm::mat4));
+        context_.flush(frame.joints);
+    }
 
     // --- Record ---
     VK_CHECK(vkResetCommandPool(context_.device, frame.commandPool, 0));
@@ -357,17 +369,28 @@ void Renderer::render(const FrameInput& input) {
         vkCmdPushConstants(cmd, bindless_.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
         vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
 
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          settings.wireframe ? pipelines_.meshWireframe : pipelines_.mesh);
-        auto drawMesh = [&](const MeshRange& mesh, const glm::mat4& model) {
-            const MeshPush push{frame.sceneData.address, vertexBuffer_.address, model};
-            vkCmdPushConstants(cmd, bindless_.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDraw(cmd, mesh.vertexCount, 1, mesh.firstVertex, 0);
-        };
-        drawMesh(groundMesh_, glm::mat4(1.0f));
-        glm::mat4 cube = glm::translate(glm::mat4(1.0f), {0.0f, 1.0f, 0.0f});
-        cube = glm::rotate(cube, input.time * 0.4f, {0.0f, 1.0f, 0.0f});
-        drawMesh(cubeMesh_, glm::scale(cube, glm::vec3(2.0f)));
+        // Opaque geometry. Each draw: pick the pipeline, push the GPU pointers + model matrix, draw indexed.
+        VkPipeline bound = VK_NULL_HANDLE;
+        for (const DrawItem& draw : input.draws) {
+            const GpuMesh& mesh = meshes_[draw.mesh];
+            const VkPipeline pipeline = mesh.skinned
+                                            ? (settings.wireframe ? pipelines_.skinnedWireframe : pipelines_.skinned)
+                                            : (settings.wireframe ? pipelines_.meshWireframe : pipelines_.mesh);
+            if (pipeline != bound) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                bound = pipeline;
+            }
+            if (mesh.skinned) {
+                const SkinnedPush push{frame.sceneData.address, mesh.vertices.address,
+                                       frame.joints.address + draw.jointOffset * sizeof(glm::mat4), draw.model};
+                vkCmdPushConstants(cmd, bindless_.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+            } else {
+                const MeshPush push{frame.sceneData.address, mesh.vertices.address, draw.model};
+                vkCmdPushConstants(cmd, bindless_.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+            }
+            vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
+        }
 
         vkCmdEndRendering(cmd);
     }

@@ -17,6 +17,7 @@ public struct SceneData
     public float4 skyZenith;
     public float4 skyHorizon;
     public float4 groundColor;
+    public float4 blobShadow; // xyz: position casting a soft round shadow (the player), w: radius
     public float time;
     public float fogDensity;
     public int shadingStyle;
@@ -28,6 +29,15 @@ public struct Vertex
     public float4 position;
     public float4 normal;
     public float4 color;
+};
+
+public struct SkinnedVertex
+{
+    public float4 position;
+    public float4 normal;
+    public float4 color;
+    public uint4 joints;
+    public float4 weights;
 };
 
 // Fullscreen triangle from the vertex index alone: covers the screen with 3 vertices and no buffers.

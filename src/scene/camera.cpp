@@ -8,19 +8,7 @@
 
 namespace grphx {
 
-glm::vec3 FlyCamera::forward() const {
-    const float yaw = glm::radians(yawDegrees);
-    const float pitch = glm::radians(pitchDegrees);
-    return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
-}
-
-glm::vec3 FlyCamera::right() const { return glm::normalize(glm::cross(forward(), glm::vec3(0, 1, 0))); }
-
-glm::mat4 FlyCamera::view() const { return glm::lookAt(position, position + forward(), glm::vec3(0, 1, 0)); }
-
-glm::mat4 FlyCamera::projection(float aspect) const {
-    // Infinite reverse-Z perspective: depth 1 at the near plane, approaching 0 at infinity.
-    // Floating point has far more precision near 0, which keeps distant hills free of z-fighting.
+glm::mat4 infiniteReverseZ(float fovDegrees, float aspect, float nearPlane) {
     // The Y axis is flipped because Vulkan's clip space points down.
     const float f = 1.0f / std::tan(glm::radians(fovDegrees) * 0.5f);
     glm::mat4 m(0.0f);
@@ -29,6 +17,18 @@ glm::mat4 FlyCamera::projection(float aspect) const {
     m[2][3] = -1.0f;
     m[3][2] = nearPlane;
     return m;
+}
+
+glm::vec3 directionFromAngles(float yawDegrees, float pitchDegrees) {
+    const float yaw = glm::radians(yawDegrees);
+    const float pitch = glm::radians(pitchDegrees);
+    return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+}
+
+glm::vec3 FlyCamera::right() const { return glm::normalize(glm::cross(forward(), glm::vec3(0, 1, 0))); }
+
+CameraView FlyCamera::cameraView() const {
+    return {position, glm::lookAt(position, position + forward(), glm::vec3(0, 1, 0)), fovDegrees, 0.05f};
 }
 
 void FlyCamera::look(float mouseDeltaX, float mouseDeltaY) {

@@ -1,22 +1,33 @@
 #include "app.hpp"
 
+#include "anim/animation.hpp"
 #include "core/log.hpp"
 #include "dev/dev_ui.hpp"
+#include "game/player.hpp"
 #include "gfx/context.hpp"
 #include "gfx/renderer.hpp"
+#include "physics/physics.hpp"
 #include "scene/camera.hpp"
+#include "world/world.hpp"
 
 #include <SDL3/SDL.h>
+#include <glm/gtc/type_ptr.hpp>
+#include <imgui.h>
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <memory>
 
 namespace grphx {
 
 namespace {
+
+constexpr const char* kControlsHint =
+    "WASD move  |  Shift sprint  |  Space jump  |  Mouse look  |  V first person  |  R respawn\n"
+    "F1 / Esc dev mode  |  Tab free camera  |  F12 screenshot";
 
 VkExtent2D windowPixelSize(SDL_Window* window) {
     int width = 0, height = 0;
@@ -44,23 +55,69 @@ int run(const AppOptions& options) {
         gfx::Context context(window, options.validation);
         gfx::Renderer renderer(context, windowPixelSize(window), true);
         DevUI devUI(window, context, renderer.swapchain().format(), renderer.swapchain().imageCount());
+        devUI.visible = options.devModeVisible;
+
+        // --- Game world ---
+        Physics physics;
+        World world(renderer, physics, 1337);
+        const SkinnedModel characterModel =
+            loadSkinnedModel(std::filesystem::path(GRPHX_ASSET_DIR) / "characters/RobotExpressive.glb", 1.8f);
+        const gfx::MeshId characterMesh = renderer.uploadMesh(characterModel.mesh);
+        Player player(physics, characterModel, world.spawnPoint());
+        PlayerCamera playerCamera;
 
         gfx::RenderSettings settings;
-        FlyCamera camera;
-        bool looking = false;
+        FlyCamera flyCamera;
+        bool freeCamera = false;
+        bool mouseLook = false;     // right mouse held while dev mode is open
+        bool mouseCaptured = false; // relative mouse mode active
         bool running = true;
         bool screenshotRequested = false;
         uint64_t frame = 0;
         float shaderPollTimer = 0.0f;
-        float cpuFrameMs = 0.0f;
+        std::vector<gfx::DrawItem> draws;
+
+        auto respawn = [&] {
+            player.teleport(world.spawnPoint());
+            world.resetDynamicObjects();
+        };
 
         DevModeState devState{
             .settings = settings,
-            .camera = camera,
+            .camera = flyCamera,
             .gpuName = context.gpuName,
             .shaderError = renderer.shaderError(),
             .reloadShaders = [&] { renderer.reloadShaders(); },
             .takeScreenshot = [&] { screenshotRequested = true; },
+            .gamePanels =
+                [&] {
+                    if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        const glm::vec3 p = player.position();
+                        ImGui::Text("Speed %.1f m/s  %s", player.horizontalSpeed(),
+                                    player.grounded() ? "grounded" : "in the air");
+                        ImGui::Text("Position %.1f, %.1f, %.1f", p.x, p.y, p.z);
+                        PlayerTuning& t = player.tuning;
+                        ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
+                        ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
+                        ImGui::SliderFloat("Acceleration", &t.groundAcceleration, 1.0f, 40.0f);
+                        ImGui::SliderFloat("Air control", &t.airAcceleration, 0.0f, 20.0f);
+                        ImGui::SliderFloat("Jump speed", &t.jumpSpeed, 2.0f, 20.0f);
+                        ImGui::SliderFloat("Gravity scale", &t.gravityScale, 0.3f, 4.0f);
+                        if (ImGui::Button("Respawn (R)"))
+                            respawn();
+                        ImGui::SameLine();
+                        if (ImGui::Button("Teleport to ruins"))
+                            player.teleport(world.ruinsCenter() + glm::vec3(0, 2, 0));
+                    }
+                    if (ImGui::CollapsingHeader("Player camera")) {
+                        ImGui::Checkbox("First person (V)", &playerCamera.firstPerson);
+                        ImGui::SliderFloat("Distance", &playerCamera.distance, 1.5f, 15.0f);
+                        ImGui::SliderFloat("Field of view", &playerCamera.fovDegrees, 40.0f, 110.0f);
+                        ImGui::SliderFloat("Speed FOV boost", &playerCamera.speedFovBoost, 0.0f, 30.0f);
+                        ImGui::SliderFloat("Mouse sensitivity", &playerCamera.lookSensitivity, 0.02f, 0.5f);
+                    }
+                },
+            .controlsHint = kControlsHint,
         };
 
         const uint64_t startTicks = SDL_GetTicksNS();
@@ -71,6 +128,7 @@ int run(const AppOptions& options) {
 
             // --- Events ---
             float mouseDx = 0.0f, mouseDy = 0.0f;
+            bool jumpPressed = false;
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 devUI.processEvent(event);
@@ -81,27 +139,31 @@ int run(const AppOptions& options) {
                 case SDL_EVENT_KEY_DOWN:
                     if (event.key.repeat)
                         break;
-                    if (event.key.key == SDLK_F1)
+                    if (event.key.key == SDLK_F1 || event.key.key == SDLK_ESCAPE)
                         devUI.visible = !devUI.visible;
                     else if (event.key.key == SDLK_F12)
                         screenshotRequested = true;
-                    else if (event.key.key == SDLK_ESCAPE && !devUI.wantsKeyboard())
-                        running = false;
+                    else if (devUI.wantsKeyboard())
+                        break;
+                    else if (event.key.key == SDLK_TAB)
+                        freeCamera = !freeCamera;
+                    else if (event.key.key == SDLK_V)
+                        playerCamera.firstPerson = !playerCamera.firstPerson;
+                    else if (event.key.key == SDLK_R)
+                        respawn();
+                    else if (event.key.key == SDLK_SPACE)
+                        jumpPressed = true;
                     break;
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                    if (event.button.button == SDL_BUTTON_RIGHT && !devUI.wantsMouse()) {
-                        looking = true;
-                        SDL_SetWindowRelativeMouseMode(window, true);
-                    }
+                    if (event.button.button == SDL_BUTTON_RIGHT && devUI.visible && !devUI.wantsMouse())
+                        mouseLook = true;
                     break;
                 case SDL_EVENT_MOUSE_BUTTON_UP:
-                    if (event.button.button == SDL_BUTTON_RIGHT && looking) {
-                        looking = false;
-                        SDL_SetWindowRelativeMouseMode(window, false);
-                    }
+                    if (event.button.button == SDL_BUTTON_RIGHT)
+                        mouseLook = false;
                     break;
                 case SDL_EVENT_MOUSE_MOTION:
-                    if (looking) {
+                    if (mouseCaptured) {
                         mouseDx += event.motion.xrel;
                         mouseDy += event.motion.yrel;
                     }
@@ -111,22 +173,60 @@ int run(const AppOptions& options) {
                 }
             }
 
+            // Playing: the mouse controls the camera. Dev mode: the mouse is free unless right mouse is held.
+            const bool wantCapture = (!devUI.visible || mouseLook) && !options.autopilot;
+            if (wantCapture != mouseCaptured) {
+                SDL_SetWindowRelativeMouseMode(window, wantCapture);
+                mouseCaptured = wantCapture;
+            }
+
             if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
                 SDL_WaitEventTimeout(nullptr, 100);
                 lastTicks = SDL_GetTicksNS();
                 continue;
             }
 
-            // --- Update ---
+            // --- Time ---
             const uint64_t nowTicks = SDL_GetTicksNS();
-            const float dt = static_cast<float>(nowTicks - lastTicks) * 1e-9f;
+            const float frameSeconds = static_cast<float>(nowTicks - lastTicks) * 1e-9f;
+            const float dt = std::min(frameSeconds, 1.0f / 20.0f); // avoid huge steps after a hitch
             lastTicks = nowTicks;
-            cpuFrameMs = dt * 1000.0f;
             const float time = static_cast<float>(nowTicks - startTicks) * 1e-9f;
 
-            camera.look(mouseDx, mouseDy);
-            if (!devUI.wantsKeyboard())
-                camera.move(SDL_GetKeyboardState(nullptr), dt);
+            // --- Input ---
+            const bool* keys = SDL_GetKeyboardState(nullptr);
+            PlayerInput input;
+            if (freeCamera) {
+                flyCamera.look(mouseDx, mouseDy);
+                if (!devUI.wantsKeyboard())
+                    flyCamera.move(keys, dt);
+            } else {
+                playerCamera.look(mouseDx, mouseDy);
+                if (!devUI.wantsKeyboard()) {
+                    input.move.y = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
+                    input.move.x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+                    input.sprint = keys[SDL_SCANCODE_LSHIFT];
+                    input.jumpPressed = jumpPressed;
+                }
+            }
+            if (options.autopilot) {
+                // Run in a wide circle, sprint now and then, jump every few seconds.
+                input.move = {0.0f, 1.0f};
+                input.sprint = std::fmod(time, 6.0f) > 3.0f;
+                input.jumpPressed = std::fmod(time, 2.5f) < dt;
+                playerCamera.yawDegrees += 12.0f * dt;
+            }
+
+            // --- Simulation ---
+            {
+                ZoneScopedN("Simulation");
+                player.update(dt, input, playerCamera.yawDegrees, playerCamera.firstPerson && !freeCamera);
+                physics.step(dt);
+                player.animate(dt);
+                playerCamera.update(dt, player, physics);
+                if (player.position().y < -60.0f)
+                    respawn();
+            }
 
             // Shader hot reload: poll the shader folder a few times per second.
             shaderPollTimer += dt;
@@ -136,35 +236,50 @@ int run(const AppOptions& options) {
                     renderer.reloadShaders();
             }
 
-            devState.cpuFrameMs = cpuFrameMs;
+            devState.cpuFrameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devUI.build(devState);
 
             // --- Render ---
+            draws.clear();
+            world.collectDraws(draws);
+            const bool showPlayer = freeCamera || !playerCamera.firstPerson;
+            if (showPlayer)
+                draws.push_back({characterMesh, player.modelMatrix(), 0});
+
+            const CameraView view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
+            const VkExtent2D extent = windowPixelSize(window);
+            const float aspect = static_cast<float>(extent.width) / static_cast<float>(std::max(1u, extent.height));
+
             ++frame;
             const bool lastFrame = options.frameLimit && frame >= *options.frameLimit;
-            const VkExtent2D extent = windowPixelSize(window);
 
-            gfx::FrameInput input;
-            input.view = camera.view();
-            input.projection = camera.projection(static_cast<float>(extent.width) /
-                                                 static_cast<float>(std::max(1u, extent.height)));
-            input.cameraPosition = camera.position;
-            input.time = time;
-            input.windowExtent = extent;
-            input.settings = &settings;
-            input.overlay = [&](VkCommandBuffer cmd) { devUI.record(cmd); };
+            gfx::FrameInput frameInput;
+            frameInput.view = view.view;
+            frameInput.projection = infiniteReverseZ(view.fovDegrees, aspect, view.nearPlane);
+            frameInput.cameraPosition = view.position;
+            frameInput.time = time;
+            frameInput.windowExtent = extent;
+            frameInput.settings = &settings;
+            frameInput.draws = draws;
+            frameInput.joints = player.jointMatrices();
+            frameInput.blobShadow = showPlayer ? glm::vec4(player.position(), 0.6f) : glm::vec4(0.0f);
+            frameInput.overlay = [&](VkCommandBuffer cmd) { devUI.record(cmd); };
             if (screenshotRequested)
-                input.capturePath = screenshotPath();
+                frameInput.capturePath = screenshotPath();
             else if (lastFrame && options.capturePath)
-                input.capturePath = options.capturePath;
+                frameInput.capturePath = options.capturePath;
             screenshotRequested = false;
 
-            renderer.render(input);
+            renderer.render(frameInput);
             FrameMark;
 
-            if (lastFrame)
+            if (lastFrame) {
+                const glm::vec3 p = player.position();
+                log::info("Player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}", p.x, p.y, p.z,
+                          player.horizontalSpeed(), player.grounded() ? "grounded" : "airborne");
                 running = false;
+            }
         }
 
         context.waitIdle();

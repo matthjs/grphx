@@ -21,7 +21,7 @@ struct RenderSettings {
     float sunAzimuthDegrees = 35.0f;
     float sunElevationDegrees = 40.0f;
     glm::vec3 sunColor{1.0f, 0.96f, 0.88f};
-    float sunIntensity = 2.5f;
+    float sunIntensity = 1.7f;
 
     // Atmosphere
     float fogDensity = 0.004f;

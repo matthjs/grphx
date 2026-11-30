@@ -1,6 +1,6 @@
-// Opaque geometry. Vertices are fetched through a GPU pointer ("vertex pulling"), no vertex buffers bound.
+// Static geometry. Vertices are fetched through a GPU pointer ("vertex pulling"), no vertex buffers bound.
 import common;
-import shading;
+import lighting;
 
 struct MeshPush
 {
@@ -37,22 +37,5 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     SceneData scene = push.scene[0];
-    float3 n = normalize(input.normal);
-    float3 toCamera = input.worldPos - scene.cameraPos.xyz;
-    float distance = length(toCamera);
-
-    if (scene.debugView == 1) // normals
-        return float4(n * 0.5 + 0.5, 1.0);
-    if (scene.debugView == 2) // distance from camera
-        return float4((1.0 - exp(-distance * 0.02)).xxx, 1.0);
-
-    float3 l = normalize(scene.sunDir.xyz);
-    // Ambient: sky light from above, bounced ground light from below.
-    float3 ambient = lerp(scene.groundColor.rgb * 0.25, scene.skyZenith.rgb * 0.6, n.y * 0.5 + 0.5);
-    float3 color = shadeStyled(scene.shadingStyle, input.color, n, l, scene.sunColor.rgb, ambient);
-
-    // Distance fog blends into the sky color behind the object.
-    float fog = 1.0 - exp(-distance * scene.fogDensity);
-    color = lerp(color, skyColor(scene, toCamera / distance), fog);
-    return float4(color, 1.0);
+    return float4(shadeSurface(scene, input.color, input.normal, input.worldPos, true), 1.0);
 }

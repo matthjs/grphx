@@ -29,15 +29,19 @@ build/windows-debug/grphx.exe
 
 | Key | Action |
 |---|---|
-| F1 | Toggle dev mode |
+| WASD | Move (relative to the camera) |
+| Shift | Sprint |
+| Space | Jump |
+| Mouse | Look around |
+| V | Toggle first person |
+| R | Respawn (also resets crates and balls) |
+| F1 / Esc | Toggle dev mode (frees the mouse; hold right mouse to look) |
+| Tab | Free fly camera (WASD + Q/E, Shift = faster) |
 | F12 | Screenshot (saved to `screenshots/`) |
-| Right mouse + move | Look around |
-| WASD, Q/E | Fly (Shift = faster) |
-| Esc | Quit |
 
 Shaders in `shaders/` hot-reload when you save them while the game is running.
 
-Command line options: `--validation`, `--no-validation`, `--frames <n>`, `--capture <file.png>`.
+Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`.
 
 ## License
 

@@ -58,18 +58,30 @@ void DevUI::build(DevModeState& state) {
     frameTimes_[frameTimeCursor_] = state.cpuFrameMs;
     frameTimeCursor_ = (frameTimeCursor_ + 1) % frameTimes_.size();
 
-    hasFrame_ = visible;
-    if (!visible)
-        return;
-
+    hasFrame_ = true;
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+
+    if (!visible) {
+        // Just a small hint in the corner.
+        ImGui::SetNextWindowPos({12, ImGui::GetIO().DisplaySize.y - 12}, ImGuiCond_Always, {0, 1});
+        ImGui::SetNextWindowBgAlpha(0.35f);
+        ImGui::Begin("##hint", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+        ImGui::TextUnformatted(state.controlsHint);
+        ImGui::End();
+        ImGui::Render();
+        return;
+    }
 
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({360, 0}, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Dev mode (F1)")) {
         frameStatsPanel(state);
+        if (state.gamePanels)
+            state.gamePanels();
         renderingPanel(state);
         cameraPanel(state);
     }
@@ -150,10 +162,10 @@ void DevUI::renderingPanel(DevModeState& state) {
 }
 
 void DevUI::cameraPanel(DevModeState& state) {
-    if (!ImGui::CollapsingHeader("Camera"))
+    if (!ImGui::CollapsingHeader("Free camera (Tab)"))
         return;
     FlyCamera& c = state.camera;
-    ImGui::TextDisabled("Hold right mouse to look, WASD + Q/E to fly, Shift = fast");
+    ImGui::TextDisabled("Right mouse to look, WASD + Q/E to fly, Shift = fast");
     ImGui::DragFloat3("Position", glm::value_ptr(c.position), 0.1f);
     ImGui::SliderFloat("FOV", &c.fovDegrees, 30.0f, 120.0f);
     ImGui::SliderFloat("Speed", &c.moveSpeed, 1.0f, 100.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
