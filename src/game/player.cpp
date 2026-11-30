@@ -60,6 +60,7 @@ Player::Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosit
     d_walkClip = model.findClip("Walking");
     d_runClip = model.findClip("Running");
     d_jumpClip = model.findClip("Jump");
+    d_slideClip = model.findClip("Slide");
     animate(0.0f);
 }
 
@@ -76,21 +77,48 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     glm::vec3 wish = camForward * input.move.y + camRight * input.move.x;
     if (glm::length(wish) > 1.0f)
         wish = glm::normalize(wish);
-    d_desiredVelocity = wish * (input.sprint ? d_tuning.sprintSpeed : d_tuning.runSpeed);
+    glm::vec3 const desired = wish * (input.sprint ? d_tuning.sprintSpeed : d_tuning.runSpeed);
 
     d_character->UpdateGroundVelocity();
     JPH::Vec3 const current = d_character->GetLinearVelocity();
     JPH::Vec3 const groundVelocity = d_character->GetGroundVelocity();
     bool const onGround =
         d_character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
-
-    // Horizontal: ease towards the desired velocity (less control in the air).
-    glm::vec3 horizontal(current.GetX(), 0.0f, current.GetZ());
-    float const acceleration = onGround ? d_tuning.groundAcceleration : d_tuning.airAcceleration;
-    horizontal = glm::mix(horizontal, d_desiredVelocity, smoothingFactor(acceleration, dt));
-
-    // Vertical: stick to the ground, jump, or keep falling.
     JPH::Vec3 const gravity = d_physics.system().GetGravity() * d_tuning.gravityScale;
+
+    glm::vec3 horizontal(current.GetX(), 0.0f, current.GetZ());
+    float const speed = glm::length(horizontal);
+
+    // Start a slide when running fast enough; a fresh slide gets a small boost.
+    d_slideCooldown = std::max(0.0f, d_slideCooldown - dt);
+    if (not d_sliding and onGround and input.slide and speed >= d_tuning.slideMinSpeed)
+    {
+        d_sliding = true;
+        if (d_slideCooldown == 0.0f)
+        {
+            horizontal += horizontal / speed * d_tuning.slideBoost;
+            d_slideCooldown = 1.0f;
+        }
+    }
+    if (d_sliding and (not input.slide or (onGround and speed < d_tuning.slideStopSpeed)))
+        d_sliding = false;
+
+    if (not onGround)
+        horizontal = airVelocity(horizontal, desired, dt);
+    else if (d_sliding)
+    {
+        // Gravity along the slope: downhill speeds the slide up, uphill slows it down.
+        glm::vec3 const normal = toGlm(d_character->GetGroundNormal());
+        glm::vec3 const g = toGlm(gravity);
+        glm::vec3 const alongSlope = g - normal * glm::dot(g, normal);
+        horizontal = slideVelocity(horizontal, wish, {alongSlope.x, 0.0f, alongSlope.z}, dt);
+    }
+    else
+        horizontal = walkVelocity(horizontal, desired, dt);
+    if (glm::length(horizontal) > d_tuning.maxSpeed)
+        horizontal = glm::normalize(horizontal) * d_tuning.maxSpeed;
+
+    // Vertical: stick to the ground, jump (keeping all horizontal speed), or keep falling.
     JPH::Vec3 velocity;
     if (onGround and current.GetY() - groundVelocity.GetY() < 0.1f)
     {
@@ -99,6 +127,7 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         {
             velocity += JPH::Vec3(0, d_tuning.jumpSpeed, 0);
             d_jumpTime = 0.0f;
+            d_sliding = false;
         }
     }
     else
@@ -128,6 +157,44 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         d_facingYaw + wrapAngle(targetYaw - d_facingYaw) * smoothingFactor(d_tuning.turnSpeed, dt));
 
     d_jumpTime += dt;
+}
+
+glm::vec3 Player::walkVelocity(glm::vec3 horizontal, glm::vec3 desired, float dt) const
+{
+    // Faster than the target while still pushing in that direction (just after a slide or a
+    // landing): bleed the extra speed off slowly so momentum carries over.
+    float const speed = glm::length(horizontal);
+    float const desiredSpeed = glm::length(desired);
+    bool const keepMomentum = desiredSpeed > 0.1f and speed > desiredSpeed and
+        glm::dot(horizontal, desired) > 0.7f * speed * desiredSpeed;
+    float const rate = keepMomentum ? d_tuning.groundDeceleration : d_tuning.groundAcceleration;
+    return glm::mix(horizontal, desired, smoothingFactor(rate, dt));
+}
+
+glm::vec3 Player::slideVelocity(
+    glm::vec3 horizontal, glm::vec3 wish, glm::vec3 slopeAcceleration, float dt) const
+{
+    horizontal += slopeAcceleration * d_tuning.slideGravity * dt;
+    horizontal *= 1.0f - smoothingFactor(d_tuning.slideFriction, dt);
+
+    // Steering turns the slide without adding speed.
+    float const speed = glm::length(horizontal);
+    if (glm::length(wish) < 0.1f or speed < 0.1f)
+        return horizontal;
+    glm::vec3 const turned = glm::mix(
+        horizontal, glm::normalize(wish) * speed, smoothingFactor(d_tuning.slideSteering, dt));
+    return glm::length(turned) > 1e-3f ? glm::normalize(turned) * speed : horizontal;
+}
+
+glm::vec3 Player::airVelocity(glm::vec3 horizontal, glm::vec3 desired, float dt) const
+{
+    // Steer towards the input, but never slow down below the current speed: jumps keep momentum.
+    float const speed = glm::length(horizontal);
+    if (glm::length(desired) < 0.1f)
+        return horizontal;
+    glm::vec3 const steered = horizontal + glm::normalize(desired) * d_tuning.airControl * dt;
+    float const limit = std::max(speed, glm::length(desired));
+    return glm::length(steered) > limit ? glm::normalize(steered) * limit : steered;
 }
 
 void Player::animate(float dt)
@@ -174,6 +241,17 @@ void Player::animate(float dt)
         sample(d_jumpClip, jumpClipTime, d_poseD);
         d_poseA = d_blended;
         blendPoses(d_poseA, d_poseD, d_air, d_blended);
+    }
+
+    d_slide = glm::mix(
+        d_slide,
+        d_sliding and grounded() ? 1.0f : 0.0f,
+        smoothingFactor(d_sliding ? 14.0f : 8.0f, dt));
+    if (d_slide > 0.01f and d_slideClip >= 0)
+    {
+        sample(d_slideClip, 0.0f, d_poseD);
+        d_poseA = d_blended;
+        blendPoses(d_poseA, d_poseD, d_slide, d_blended);
     }
 
     computePalette(d_model, d_blended, d_palette);

@@ -30,7 +30,7 @@ namespace
 {
 
 constexpr char const *kControlsHint =
-    "WASD move  |  Shift sprint  |  Space jump  |  Mouse look  |  Wheel zoom\n"
+    "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump  |  Mouse look  |  Wheel zoom\n"
     "V first person  |  R respawn  |  F1 / Esc dev mode  |  Tab free camera  |  F12 screenshot";
 
 VkExtent2D windowPixelSize(SDL_Window *window)
@@ -116,13 +116,22 @@ int run(AppOptions const &options)
                     ImGui::Text(
                         "Speed %.1f m/s  %s",
                         player.horizontalSpeed(),
-                        player.grounded() ? "grounded" : "in the air");
+                        player.sliding() ? "sliding"
+                                         : (player.grounded() ? "grounded" : "in the air"));
                     ImGui::Text("Position %.1f, %.1f, %.1f", p.x, p.y, p.z);
                     PlayerTuning &t = player.tuning();
                     ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
                     ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
                     ImGui::SliderFloat("Acceleration", &t.groundAcceleration, 1.0f, 40.0f);
-                    ImGui::SliderFloat("Air control", &t.airAcceleration, 0.0f, 20.0f);
+                    ImGui::SliderFloat("Air control", &t.airControl, 0.0f, 30.0f);
+                    ImGui::SliderFloat("Momentum bleed", &t.groundDeceleration, 0.1f, 15.0f);
+                    ImGui::SeparatorText("Slide");
+                    ImGui::SliderFloat("Min speed", &t.slideMinSpeed, 0.0f, 10.0f);
+                    ImGui::SliderFloat("Boost", &t.slideBoost, 0.0f, 10.0f);
+                    ImGui::SliderFloat("Friction", &t.slideFriction, 0.0f, 3.0f);
+                    ImGui::SliderFloat("Slope gravity", &t.slideGravity, 0.0f, 4.0f);
+                    ImGui::SliderFloat("Steering", &t.slideSteering, 0.0f, 8.0f);
+                    ImGui::SliderFloat("Max speed", &t.maxSpeed, 10.0f, 60.0f);
                     ImGui::SliderFloat("Jump speed", &t.jumpSpeed, 2.0f, 20.0f);
                     ImGui::SliderFloat("Gravity scale", &t.gravityScale, 0.3f, 4.0f);
                     if (ImGui::Button("Respawn (R)"))
@@ -252,15 +261,19 @@ int run(AppOptions const &options)
                     input.move.x =
                         (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
                     input.sprint = keys[SDL_SCANCODE_LSHIFT];
+                    input.slide = keys[SDL_SCANCODE_LCTRL] or keys[SDL_SCANCODE_C];
                     input.jumpPressed = jumpPressed;
                 }
             }
             if (options.autopilot)
             {
-                // Run in a wide circle, sprint now and then, jump every few seconds.
+                // A 6 second cycle: run, jump, sprint, slide, jump out of the slide.
+                float const cycle = std::fmod(time, 6.0f);
                 input.move = {0.0f, 1.0f};
-                input.sprint = std::fmod(time, 6.0f) > 3.0f;
-                input.jumpPressed = std::fmod(time, 2.5f) < dt;
+                input.sprint = cycle > 2.5f;
+                input.slide = cycle > 4.0f and cycle < 5.3f;
+                input.jumpPressed =
+                    std::abs(cycle - 1.5f) < dt * 0.5f or std::abs(cycle - 5.1f) < dt * 0.5f;
                 playerCamera.turn(12.0f * dt);
             }
 
@@ -331,12 +344,14 @@ int run(AppOptions const &options)
             {
                 glm::vec3 const p = player.position();
                 log::info(
-                    "Player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}, GPU {:.2f} ms",
+                    "t={:.2f}s player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}, GPU "
+                    "{:.2f} ms",
+                    time,
                     p.x,
                     p.y,
                     p.z,
                     player.horizontalSpeed(),
-                    player.grounded() ? "grounded" : "airborne",
+                    player.sliding() ? "sliding" : (player.grounded() ? "grounded" : "airborne"),
                     renderer.gpuFrameMs());
                 running = false;
             }

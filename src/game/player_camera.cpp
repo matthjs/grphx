@@ -65,7 +65,8 @@ void PlayerCamera::update(float dt, Player const &player, Physics const &physics
 
     // The pivot slides from the third-person look-at point to eye height as the camera closes in.
     float const closeness = 1.0f - std::clamp(d_distance / 1.5f, 0.0f, 1.0f);
-    float const pivotHeight = glm::mix(d_settings.targetHeight, d_settings.eyeHeight, closeness);
+    float const pivotHeight = glm::mix(d_settings.targetHeight, d_settings.eyeHeight, closeness) *
+        (1.0f - 0.4f * player.slideAmount());
     glm::vec3 const feet = player.position();
     glm::vec3 const target = feet + glm::vec3(0, pivotHeight, 0);
     if (not d_initialized)

@@ -244,6 +244,22 @@ void jumpPose(float, Pose &pose)
     setRotation(pose, Bone::Chest, rotX(0.1f));
 }
 
+// Low and leaning back: the leading leg stretched forward, the other folded under.
+void slidePose(float, Pose &pose)
+{
+    pose[index(Bone::Pelvis)].translation.y -= 0.5f;
+    setRotation(pose, Bone::ThighL, rotX(-1.35f));
+    setRotation(pose, Bone::ShinL, rotX(0.2f));
+    setRotation(pose, Bone::ThighR, rotX(-0.5f));
+    setRotation(pose, Bone::ShinR, rotX(1.9f));
+    setRotation(pose, Bone::Chest, rotX(-0.45f));
+    setRotation(pose, Bone::Head, rotX(0.35f));
+    setRotation(pose, Bone::UpperArmL, rotZ(0.5f) * rotX(0.5f));
+    setRotation(pose, Bone::LowerArmL, rotX(-0.4f));
+    setRotation(pose, Bone::UpperArmR, rotX(-0.7f) * rotZ(-0.3f));
+    setRotation(pose, Bone::LowerArmR, rotX(-0.4f));
+}
+
 // Samples `poseAt` over one cycle into keyframes: a rotation channel per bone plus the pelvis
 // translation. The last key equals the first, so cycles loop seamlessly.
 AnimationClip makeClip(
@@ -308,6 +324,7 @@ SkinnedModel buildMannequin(float height)
         model.restPose,
         [&](float phase, Pose &pose) { gaitPose(run, phase, pose); }));
     model.clips.push_back(makeClip("Jump", 1.0f, model.restPose, jumpPose));
+    model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
 
     fitToHeight(model, height);
     return model;
