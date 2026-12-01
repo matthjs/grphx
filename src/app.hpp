@@ -23,6 +23,8 @@ struct AppOptions
     // last one.
     std::optional<uint64_t>              frameLimit;
     std::optional<std::filesystem::path> capturePath;
+    // Profiling: one CSV line per frame with the frame time and where it went.
+    std::optional<std::filesystem::path> frameLog;
     // Simulated input: the player runs, sprints and jumps on its own (for automated testing).
     bool autopilot = false;
     // Start next to the landmark (tea table) instead of the spawn point.

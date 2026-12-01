@@ -19,6 +19,7 @@ void printUsage()
         "  --validation          enable Vulkan validation layers\n"
         "  --frames <n>          quit after n frames\n"
         "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
+        "  --frame-log <file.csv> write every frame's timings (CPU steps and GPU)\n"
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
@@ -81,6 +82,8 @@ int main(int argc, char **argv)
             options.character = argv[++idx];
         else if (arg == "--capture" and hasValue)
             options.capturePath = argv[++idx];
+        else if (arg == "--frame-log" and hasValue)
+            options.frameLog = argv[++idx];
         else
         {
             printUsage();

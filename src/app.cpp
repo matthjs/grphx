@@ -24,6 +24,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <future>
 #include <memory>
 
@@ -510,6 +511,15 @@ int run(AppOptions const &options)
         };
 
         uint64_t const startTicks = SDL_GetTicksNS();
+        std::ofstream frameLog;
+        if (options.frameLog)
+        {
+            frameLog.open(*options.frameLog);
+            frameLog << "frame,frame_ms,update_ms";
+            for (gfx::PassTiming const &step : renderer.cpuTimings())
+                frameLog << ',' << step.name;
+            frameLog << ",gpu_ms\n";
+        }
         uint64_t lastTicks = startTicks;
         CpuProfile cpuProfile;
 
@@ -740,9 +750,17 @@ int run(AppOptions const &options)
                 frameInput.capturePath = options.capturePath;
             screenshotRequested = false;
 
+            double const updateMs = static_cast<double>(SDL_GetTicksNS() - nowTicks) * 1e-6;
             cpuProfile.start();
             renderer.render(frameInput);
             cpuProfile.stop(CpuProfile::Render);
+            if (frameLog)
+            {
+                frameLog << frame << ',' << frameSeconds * 1000.0f << ',' << updateMs;
+                for (gfx::PassTiming const &step : renderer.cpuTimings())
+                    frameLog << ',' << step.milliseconds;
+                frameLog << ',' << renderer.gpuFrameMs() << '\n';
+            }
             if (frame > 2) // the first frames include waiting for the initial shader compile
                 cpuProfile.addFrame(frameSeconds * 1000.0);
             cpuProfile.countFrame();
