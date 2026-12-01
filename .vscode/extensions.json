@@ -2,6 +2,7 @@
   "recommendations": [
     "llvm-vs-code-extensions.vscode-clangd",
     "ms-vscode.cmake-tools",
-    "shader-slang.slang-language-extension"
+    "shader-slang.slang-language-extension",
+    "llvm-vs-code-extensions.lldb-dap"
   ]
 }

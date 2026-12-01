@@ -5,14 +5,22 @@
       "label": "Format (clang-format + layout fix-up)",
       "type": "cmake",
       "command": "build",
-      "targets": ["format"],
+      "targets": [
+        "format"
+      ],
       "problemMatcher": []
     },
     {
       "label": "Lint (clang-tidy)",
       "type": "shell",
       "command": "tools\\tidy.bat",
-      "problemMatcher": []
+      "problemMatcher": [],
+      "osx": {
+        "command": "tools/tidy.sh"
+      },
+      "linux": {
+        "command": "tools/tidy.sh"
+      }
     }
   ]
 }

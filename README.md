@@ -17,7 +17,13 @@ cmake --build --preset windows-debug
 ```
 
 On Windows you can also run `tools\build.bat`, which sets up the MSVC environment for you.
-In VS Code, the CMake Tools extension picks up the presets automatically.
+
+On macOS: `brew install cmake ninja llvm` (LLVM provides clang-format and clang-tidy), install
+the LunarG Vulkan SDK and source its `setup-env.sh` in your shell profile so `VULKAN_SDK` is set.
+Format with `tools/format.sh` and lint with `tools/tidy.sh`.
+In VS Code, the CMake Tools extension picks up the presets automatically and copies the active
+preset's `compile_commands.json` to `build/` for clangd. clangd must be on the `PATH` (on Windows,
+let the LLVM installer add it; on macOS, link Homebrew's `clangd` into a directory on the `PATH`).
 
 ## Running
 

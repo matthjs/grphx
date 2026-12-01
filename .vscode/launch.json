@@ -8,6 +8,14 @@
       "program": "${command:cmake.launchTargetPath}",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
+    },
+    {
+      "name": "Run grphx (macOS/Linux, lldb-dap)",
+      "type": "lldb-dap",
+      "request": "launch",
+      "program": "${command:cmake.launchTargetPath}",
+      "cwd": "${workspaceFolder}",
+      "runInTerminal": true
     }
   ]
 }

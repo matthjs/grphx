@@ -1,8 +1,13 @@
 {
   "cmake.useCMakePresets": "always",
-  "clangd.path": "C:\\Program Files\\LLVM\\bin\\clangd.exe",
-  "clangd.arguments": ["--clang-tidy", "--header-insertion=never"],
+  "cmake.copyCompileCommands": "${workspaceFolder}/build/compile_commands.json",
+  "clangd.arguments": [
+    "--clang-tidy",
+    "--header-insertion=never"
+  ],
   "C_Cpp.intelliSenseEngine": "disabled",
   "editor.formatOnSave": false,
-  "[cpp]": { "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd" }
+  "[cpp]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+  }
 }
