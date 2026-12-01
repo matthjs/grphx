@@ -6,7 +6,9 @@ import atmosphere;
 import shading;
 import shadows;
 import environment_map;
+import sampling;
 
+static const float kPi = 3.14159265;
 static const float kEnvironmentMaxLod = 5.0; // Renderer::kEnvironmentMips - 1
 static const int kSkyIrradianceBit = 1;      // SceneData::skyLighting
 static const int kSkyReflectionsBit = 2;
@@ -105,19 +107,79 @@ public struct Surface
     public float3 worldPos;
     public float roughness; // PBR only, see shading.slang
     public float metallic;
+    public float4 layers;   // PBR only: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
 };
 
-// The sky mirrored in a surface, blurred by its roughness (split-sum approximation): the
-// prefiltered environment times the BRDF's integral, F0 * A + B, plus the energy that multiple
-// scattering adds back.
-float3 skyReflection(SceneData scene, ShadingInput s, float2 scaleBias)
+static const int kFurnaceView = 6; // DebugView::Furnace
+
+// The prefiltered sky in direction r, blurred for the given roughness (one mip per roughness step).
+float3 prefilteredSky(SceneData scene, float3 r, float roughness)
+{
+    return gTextures[scene.environmentMap]
+        .SampleLevel(gSamplers[scene.linearSampler], octahedralEncode(r), roughness * kEnvironmentMaxLod)
+        .rgb;
+}
+
+// The BRDF table (environment.slang) for n.v and a roughness: x, y the specular scale and bias,
+// z the sheen's directional albedo.
+float3 brdfTable(SceneData scene, float nv, float roughness)
+{
+    return gTextures[scene.brdfLut].SampleLevel(gSamplers[scene.linearSampler], float2(nv, roughness), 0.0).rgb;
+}
+
+// The sky mirrored in a surface, each layer blurred by its own roughness (split-sum approximation).
+float3 skyReflection(SceneData scene, ShadingInput s)
 {
     float3 r = reflect(-s.v, s.n);
-    float3 prefiltered = gTextures[scene.environmentMap]
-        .SampleLevel(gSamplers[scene.linearSampler], octahedralEncode(r), s.roughness * kEnvironmentMaxLod)
-        .rgb;
-    float3 singleScattering = baseReflectance(s) * scaleBias.x + scaleBias.y;
-    return prefiltered * singleScattering * s.energyCompensation * scene.lighting.x;
+    float3 base = prefilteredSky(scene, r, s.roughness);
+    float3 sheen = any(s.sheenColor > 0.0) ? prefilteredSky(scene, r, s.sheenRoughness) : float3(0.0);
+    float3 coat = s.clearcoat > 0.0 ? prefilteredSky(scene, r, s.clearcoatRoughness) : float3(0.0);
+    return skySpecular(s, base, sheen, coat) * scene.lighting.x;
+}
+
+// White furnace test: the surface's total reflectance for light from every direction, integrated
+// numerically through the same code as sunlight:
+//   E(v) = integral f(l, v) n.l dl,   with reflectedSun = pi f n.l
+// A white, energy-conserving surface gives exactly 1 and vanishes against the white sky; darker
+// means it loses energy, brighter that it creates some. Multiple importance sampling (balance
+// heuristic) over three strategies keeps it noise-free for narrow lobes too: uniform over the
+// hemisphere (diffuse, sheen), the GGX lobe and the clearcoat lobe (visible normals, Heitz 2018).
+float3 furnaceReflectance(ShadingInput input, int style)
+{
+    const uint kSamples = 64; // per strategy
+    float3x3 frame = tangentFrame(input.n);
+    float3 vLocal = float3(dot(input.v, frame[0]), dot(input.v, frame[1]), max(dot(input.v, input.n), 1e-4));
+    float alphaBase = max(input.roughness * input.roughness, 2e-3);
+    float alphaCoat = max(input.clearcoatRoughness * input.clearcoatRoughness, 2e-3);
+    uint strategies = input.clearcoat > 0.0 ? 3 : 2;
+    float3 total = float3(0.0);
+    for (uint strategy = 0; strategy < strategies; ++strategy)
+    {
+        for (uint i = 0; i < kSamples; ++i)
+        {
+            float2 u = hammersley(i, kSamples);
+            float3 lLocal;
+            if (strategy == 0)
+            {
+                float sinTheta = sqrt(1.0 - u.y * u.y);
+                lLocal = float3(sinTheta * cos(2.0 * kPi * u.x), sinTheta * sin(2.0 * kPi * u.x), u.y);
+            }
+            else
+            {
+                float3 h = sampleGgxVndf(u, vLocal, strategy == 1 ? alphaBase : alphaCoat);
+                lLocal = reflect(-vLocal, h);
+            }
+            if (lLocal.z <= 0.0)
+                continue;
+            float3 h = normalize(lLocal + vLocal);
+            float pdf = 1.0 / (2.0 * kPi) + ggxVndfPdf(alphaBase, h.z, vLocal.z);
+            if (strategies == 3)
+                pdf += ggxVndfPdf(alphaCoat, h.z, vLocal.z);
+            input.l = toWorld(frame, lLocal);
+            total += reflectedSun(style, input) / (kPi * pdf);
+        }
+    }
+    return total / float(kSamples);
 }
 
 // Specular anti-aliasing (Tokuyoshi and Kaplanyan): where the normal changes within a pixel, the
@@ -152,8 +214,9 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     if (scene.debugView == 5) // cloud shadows
         return unlitOutput(cloudShadow(scene, worldPos).xxx);
 
+    bool furnace = scene.debugView == kFurnaceView; // white surfaces, see furnaceReflectance
     ShadingInput input;
-    input.albedo = surface.albedo;
+    input.albedo = furnace ? float3(1.0) : surface.albedo;
     input.n = n;
     input.l = l;
     input.v = normalize(scene.cameraPos.xyz - worldPos);
@@ -161,18 +224,29 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     input.metallic = surface.metallic;
     input.eonDiffuse = (scene.skyLighting & kEonDiffuseBit) != 0;
     float nv = saturate(dot(n, input.v));
-    float2 scaleBias = gTextures[scene.brdfLut]
-        .SampleLevel(gSamplers[scene.linearSampler], float2(nv, roughness), 0.0)
-        .rg;
-    input.energyCompensation = multipleScattering(input, scaleBias);
+    float3 table = brdfTable(scene, nv, roughness);
+    input.energyCompensation = multipleScattering(input, table.xy);
+    input.specularAlbedo = (baseReflectance(input) * table.x + table.y) * input.energyCompensation;
+
+    input.clearcoat = surface.layers.x;
+    input.clearcoatRoughness = antiAliasedRoughness(n, surface.layers.y);
+    float3 coatTable = brdfTable(scene, nv, input.clearcoatRoughness);
+    input.clearcoatAlbedo = (0.04 * coatTable.x + coatTable.y) * input.clearcoat;
+    // Sheen takes the base colour, lightened: fibres scatter their own colour, but brighter.
+    input.sheenColor = surface.layers.z * sqrt(input.albedo);
+    input.sheenRoughness = max(surface.layers.w, 0.05);
+    input.sheenAlbedo = brdfTable(scene, nv, input.sheenRoughness).z;
+
+    if (furnace)
+        return unlitOutput(furnaceReflectance(input, style));
 
     float fog = fogAmount(scene, worldPos);
     LitSurface lit;
-    lit.direct = lerp(sunLight(scene) * reflectedSun(style, input) * shadow, fogColor(scene, worldPos), fog);
+    lit.direct = lerp(sunLight(scene) * shadow * reflectedSun(style, input), fogColor(scene, worldPos), fog);
     lit.diffuse = ambientLight(scene, n) * reflectedSky(style, input) * (1.0 - fog);
     lit.specular = float3(0.0);
     if (style == 3 && (scene.skyLighting & kSkyReflectionsBit) != 0)
-        lit.specular = skyReflection(scene, input, scaleBias) * (1.0 - fog);
+        lit.specular = skyReflection(scene, input) * (1.0 - fog);
     lit.nv = nv;
     lit.roughness = roughness;
     return sceneOutput(scene, lit);

@@ -268,6 +268,8 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
+    if (scene.debugView == 6) // white furnace: grass has no BRDF to test; blend into the sky
+        return unlitOutput(float3(1.0));
     float3 n = normalize(input.normal);
     float3 l = normalize(scene.sunDir.xyz);
     float shadow = sunShadow(scene, input.worldPos, float3(0.0, 1.0, 0.0));

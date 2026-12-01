@@ -44,6 +44,8 @@ class DevUI
     bool                   d_hasFrame = false;
     bool                   d_visible = false;
     bool                   d_fpsVisible = false;
+    std::string            d_notice; // shown briefly at the top of the screen
+    float                  d_noticeSeconds = 0.0f;
 
     public:
         DevUI(
@@ -63,6 +65,8 @@ class DevUI
         void show(bool visible) { d_visible = visible; }
         void toggle() { d_visible = not d_visible; }
         void toggleFps() { d_fpsVisible = not d_fpsVisible; }
+        // Shows a short message at the top of the screen for a moment, with or without dev mode.
+        void notify(std::string text);
 
         // Builds this frame's UI. Call once per frame before rendering.
         void build(DevModeState &state);
@@ -72,6 +76,7 @@ class DevUI
     private:
         void frameStatsPanel(DevModeState &state);
         void fpsOverlay(DevModeState const &state) const;
+        void noticeOverlay();
         void frameTimings(DevModeState const &state) const;
         void renderingPanel(DevModeState &state);
         void cameraPanel(DevModeState &state);

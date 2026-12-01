@@ -17,6 +17,14 @@ public struct ShadingInput
     public float metallic;  // PBR only: 0 = dielectric, 1 = metal
     public float3 energyCompensation; // PBR only: see multipleScattering
     public bool eonDiffuse;           // PBR only: EON instead of Lambert diffuse
+    // PBR only, filled in by lighting.slang from the BRDF table (all for the view direction):
+    public float3 specularAlbedo;     // share of sky light the specular lobe reflects
+    public float clearcoat;           // varnish layer strength (0 = none)
+    public float clearcoatRoughness;
+    public float clearcoatAlbedo;     // share of sky light the varnish reflects
+    public float3 sheenColor;         // fibre sheen (0 = none)
+    public float sheenRoughness;
+    public float sheenAlbedo;         // share of sky light the sheen reflects, per unit colour
 };
 
 public interface IShadingModel
@@ -129,10 +137,56 @@ float3 eonAlbedo(float3 rho, float r, float nv)
     return rho * fon + eonMultipleAlbedo(rho, a * (1.0 + kFonConstant2 * r)) * (1.0 - fon);
 }
 
-// Physically based: EON (or Lambert) diffuse plus a Cook-Torrance specular lobe
+// GGX normal distribution (Trowbridge-Reitz); alpha = perceptual roughness squared.
+public float ggxDistribution(float alpha, float nh)
+{
+    float alpha2 = alpha * alpha;
+    float lobe = nh * nh * (alpha2 - 1.0) + 1.0;
+    return alpha2 / (kPi * lobe * lobe);
+}
+
+// Height-correlated Smith visibility V = G / (4 n.l n.v) for GGX (Heitz 2014).
+public float smithVisibility(float alpha, float nv, float nl)
+{
+    float alpha2 = alpha * alpha;
+    return 0.5 / (nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
+}
+
+// --- Layers on top of the base: sheen (fibres, velvet) and clearcoat (varnish, glaze) ---
+
+float maxComponent(float3 v)
+{
+    return max(v.x, max(v.y, v.z));
+}
+
+// "Charlie" sheen distribution (Estevez and Kulla 2017): fibres standing up from the surface
+// reflect most at grazing angles. alpha = sheen roughness squared.
+public float sheenDistribution(float alpha, float nh)
+{
+    float inverse = 1.0 / max(alpha, 1e-3);
+    float sin2 = max(1.0 - nh * nh, 0.0078125);
+    return (2.0 + inverse) * pow(sin2, inverse * 0.5) / (2.0 * kPi);
+}
+
+// Neubelt and Pettineo's visibility term for sheen: cheap and smooth.
+public float sheenVisibility(float nv, float nl)
+{
+    return saturate(1.0 / (4.0 * (nl + nv - nl * nv)));
+}
+
+// Light the top layers take, which the base layer below never receives: the clearcoat reflects
+// part of it, and the sheen scatters part (energy conservation between layers, as in Filament).
+float3 baseLayerShare(ShadingInput s)
+{
+    return (1.0 - s.clearcoatAlbedo) * (1.0 - maxComponent(s.sheenColor) * s.sheenAlbedo);
+}
+
+// Physically based: a base of EON (or Lambert) diffuse plus a Cook-Torrance specular lobe
 //   f = (1 - F)(1 - metallic) f_diffuse + D F V
 // with GGX distribution D, Schlick Fresnel F and the height-correlated Smith visibility
-// V = G / (4 (n.l)(n.v)) (Heitz 2014), scaled up for multiple scattering.
+// V = G / (4 (n.l)(n.v)) (Heitz 2014), scaled up for multiple scattering; then optional sheen and
+// clearcoat layers on top. Every specular term is times pi: the diffuse term's 1/pi lives in the
+// light's irradiance, so the others must be scaled by the same factor to stay in proportion.
 public struct PbrShading : IShadingModel
 {
     public float3 direct(ShadingInput s)
@@ -144,34 +198,45 @@ public struct PbrShading : IShadingModel
         float3 h = normalize(s.l + s.v);
         float nh = saturate(dot(s.n, h));
         float vh = saturate(dot(s.v, h));
+        float fresnelWeight = pow(1.0 - vh, 5.0);
 
         float alpha = max(s.roughness * s.roughness, 2e-3); // perceptual roughness squared
-        float alpha2 = alpha * alpha;
-        float lobe = nh * nh * (alpha2 - 1.0) + 1.0;
-        float d = alpha2 / (kPi * lobe * lobe);
-        float visibility = 0.5
-            / (nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
         float3 f0 = baseReflectance(s);
-        float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-
-        // Times pi: the diffuse term's 1/pi lives in the sun's irradiance, so the specular term
-        // must be scaled by the same factor to keep the two in proportion.
-        float3 specular = kPi * d * visibility * f * s.energyCompensation;
+        float3 f = f0 + (1.0 - f0) * fresnelWeight;
+        float3 specular = kPi * ggxDistribution(alpha, nh) * smithVisibility(alpha, nv, nl) * f
+            * s.energyCompensation;
         float3 diffuseBrdf = s.eonDiffuse ? eonBrdf(s.albedo, s.roughness, s.n, s.l, s.v) : s.albedo;
-        float3 diffuse = (1.0 - f) * (1.0 - s.metallic) * diffuseBrdf;
-        return (diffuse + specular) * nl;
+        float3 color = (1.0 - f) * (1.0 - s.metallic) * diffuseBrdf + specular;
+
+        float sheenAlpha = s.sheenRoughness * s.sheenRoughness;
+        color = color * (1.0 - maxComponent(s.sheenColor) * s.sheenAlbedo)
+            + kPi * s.sheenColor * sheenDistribution(sheenAlpha, nh) * sheenVisibility(nv, nl);
+
+        // Clearcoat: a smooth dielectric film (F0 = 0.04) over everything; Kelemen's visibility.
+        float coatFresnel = (0.04 + 0.96 * fresnelWeight) * s.clearcoat;
+        float coatAlpha = max(s.clearcoatRoughness * s.clearcoatRoughness, 2e-3);
+        float coat = kPi * ggxDistribution(coatAlpha, nh) * 0.25 / max(vh * vh, 1e-4) * coatFresnel;
+        color = color * (1.0 - coatFresnel) + coat;
+        return color * nl;
     }
 
-    // Sky light reflected by the surface layer can't also scatter diffusely below it. Fresnel at
-    // the view angle, damped on rough surfaces (Lagarde), estimates that share.
+    // Diffuse sky light: what the specular lobe doesn't reflect enters the surface, so the two add
+    // up to exactly 1 for a white surface (Fdez-Aguera), under whatever the top layers let through.
     public float3 ambient(ShadingInput s)
     {
-        float3 f0 = baseReflectance(s);
         float nv = saturate(dot(s.n, s.v));
-        float3 f = f0 + (max(float3(1.0 - s.roughness), f0) - f0) * pow(1.0 - nv, 5.0);
         float3 albedo = s.eonDiffuse ? eonAlbedo(s.albedo, s.roughness, max(nv, 1e-4)) : s.albedo;
-        return (1.0 - f) * (1.0 - s.metallic) * albedo;
+        return (1.0 - s.specularAlbedo) * (1.0 - s.metallic) * albedo * baseLayerShare(s);
     }
+}
+
+// The sky light reflected specularly, given the prefiltered sky in the reflection direction at
+// each layer's roughness: base lobe, sheen and clearcoat (split-sum approximation).
+public float3 skySpecular(ShadingInput s, float3 base, float3 sheen, float3 coat)
+{
+    float3 color = base * s.specularAlbedo * baseLayerShare(s)
+        + sheen * s.sheenColor * s.sheenAlbedo * (1.0 - s.clearcoatAlbedo);
+    return color + coat * s.clearcoatAlbedo;
 }
 
 // Runtime selection (values match ShadingStyle in src/gfx/render_settings.hpp).

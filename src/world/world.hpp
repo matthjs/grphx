@@ -3,6 +3,7 @@
 #include "gfx/mesh.hpp"
 #include "gfx/renderer.hpp"
 #include "physics/physics.hpp"
+#include "world/mesh_builder.hpp"
 #include "world/terrain.hpp"
 
 #include <glm/glm.hpp>
@@ -40,6 +41,7 @@ class World
     Terrain                       d_terrain;
     glm::vec3                     d_spawn{0.0f};
     glm::vec3                     d_landmark{0.0f};
+    glm::vec3                     d_testBed{0.0f};
     std::vector<gfx::MeshId>      d_terrainChunks;
     std::vector<StaticInstance>   d_statics;
     std::vector<DynamicInstance>  d_dynamics;
@@ -53,6 +55,8 @@ class World
         Terrain const &terrain() const { return d_terrain; }
         glm::vec3 spawnPoint() const { return d_spawn; }
         glm::vec3 landmark() const { return d_landmark; }
+        // Where the material test bed stands (spheres for judging the shading).
+        glm::vec3 testBed() const { return d_testBed; }
         // Where grass grows.
         gfx::GrassField grassField() const;
 
@@ -61,6 +65,14 @@ class World
         void buildMirror(gfx::Renderer &renderer);
         void buildTeaParty(gfx::Renderer &renderer);
         void buildDynamicObjects(gfx::Renderer &renderer);
+        void buildTestBed(gfx::Renderer &renderer);
+        void addTestSphere(
+            gfx::Renderer &renderer,
+            glm::vec2 position,
+            size_t row,
+            glm::vec3 color,
+            Material material);
+        void addColorChecker(gfx::Renderer &renderer, glm::vec2 position);
         bool findSpot(
             std::mt19937 &rng, float minDistanceFromSpawn, float maxSlope, glm::vec3 &out) const;
 };

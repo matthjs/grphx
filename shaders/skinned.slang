@@ -70,7 +70,7 @@ SceneOutput fragmentMain(VSOut input)
     if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
         normal = -normal;
     // Character models don't carry PBR parameters yet: a matte, non-metallic default.
-    Surface surface = {albedo.rgb, normal, input.worldPos, 0.6, 0.0};
+    Surface surface = {albedo.rgb, normal, input.worldPos, 0.6, 0.0, float4(0.0)};
     return shadeSurface(scene, surface, scene.characterShadingStyle);
 }
 

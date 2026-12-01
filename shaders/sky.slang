@@ -29,6 +29,8 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
+    if (scene.debugView == 6) // white furnace: a uniform white sky
+        return unlitOutput(float3(1.0));
     // Un-project the pixel to a world-space point, then build a ray from the camera.
     float4 world = mul(scene.invViewProj, float4(input.ndc, 0.5, 1.0));
     float3 direction = normalize(world.xyz / world.w - scene.cameraPos.xyz);

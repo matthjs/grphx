@@ -14,7 +14,9 @@ struct Vertex
 {
     glm::vec4 position; // w: metallic (PBR shading)
     glm::vec4 normal;   // w: roughness (PBR shading)
-    glm::vec4 color;
+    glm::vec4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
+    glm::vec4
+        surface; // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
 };
 
 struct SkinnedVertex

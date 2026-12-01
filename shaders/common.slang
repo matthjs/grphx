@@ -43,13 +43,18 @@ public struct SceneData
     public uint skyIrradiance;        // bindless: 9 x 1 spherical-harmonic coefficients
     public uint brdfLut;              // bindless: split-sum scale and bias per (n.v, roughness)
     public int skyLighting; // bits: 0 SH sky irradiance, 1 sky reflections, 2 split sky light, 3 EON
+    public int padding0;    // mirrorUv starts on 16 bytes
+    public int padding1;
+    public int padding2;
+    public float4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
 };
 
 public struct Vertex
 {
     public float4 position; // w: metallic
     public float4 normal;   // w: roughness
-    public float4 color;
+    public float4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
+    public float4 surface;  // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
 };
 
 public struct SkinnedVertex

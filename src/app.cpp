@@ -27,6 +27,7 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <optional>
 
 namespace grphx
 {
@@ -37,7 +38,8 @@ namespace
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
-    "F1 / Esc dev mode  |  F2 FPS  |  F11 fullscreen  |  F12 screenshot";
+    "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F11 fullscreen  |  "
+    "F12 screenshot";
 
 // Platform switch: macOS trackpads scroll with two fingers, which we use to turn the camera.
 #ifdef __APPLE__
@@ -327,6 +329,11 @@ double refreshSeconds(SDL_Window *window, bool vsync)
     return 1.0 / static_cast<double>(mode->refresh_rate);
 }
 
+char const *styleName(gfx::RenderSettings const &settings)
+{
+    return gfx::kShadingStyleNames[static_cast<size_t>(settings.shadingStyle)];
+}
+
 std::filesystem::path screenshotPath()
 {
     auto const now = std::chrono::system_clock::now();
@@ -409,12 +416,16 @@ int run(AppOptions const &options)
             player.teleport(world.landmark() + glm::vec3(0.0f, 0.5f, -4.0f));
         if (options.startAtMirror)
             player.teleport(world.landmark() + glm::vec3(-3.0f, 0.5f, -1.5f));
+        if (options.startAtTestBed)
+            player.teleport(world.testBed() + glm::vec3(0.0f, 0.5f, -3.5f));
         if (options.cameraDistance)
             playerCamera.setDistance(*options.cameraDistance);
         if (options.cameraYaw)
             playerCamera.turn(*options.cameraYaw - playerCamera.yawDegrees());
 
         gfx::RenderSettings settings;
+        // F4 compares the shading style against Lambert: the style to return to, while comparing.
+        std::optional<gfx::ShadingStyle> styleBeforeLambert;
         settings.vsync = options.vsync;
         if (options.debugView)
             settings.debugView = static_cast<gfx::DebugView>(*options.debugView);
@@ -586,6 +597,34 @@ int run(AppOptions const &options)
                             devUI.toggle();
                         else if (event.key.key == SDLK_F2)
                             devUI.toggleFps();
+                        else if (event.key.key == SDLK_F3)
+                        {
+                            settings.shadingStyle = gfx::nextShadingStyle(settings.shadingStyle);
+                            styleBeforeLambert.reset();
+                            devUI.notify(std::format("Shading: {}", styleName(settings)));
+                        }
+                        else if (event.key.key == SDLK_F4)
+                        {
+                            // A/B comparison: the chosen style against plain Lambert and back.
+                            if (styleBeforeLambert)
+                            {
+                                settings.shadingStyle = *styleBeforeLambert;
+                                styleBeforeLambert.reset();
+                                devUI.notify(std::format("Shading: {}", styleName(settings)));
+                            }
+                            else if (settings.shadingStyle != gfx::ShadingStyle::Lambert)
+                            {
+                                styleBeforeLambert = settings.shadingStyle;
+                                settings.shadingStyle = gfx::ShadingStyle::Lambert;
+                                devUI.notify(
+                                    std::format(
+                                        "Shading: Lambert (F4: back to {})",
+                                        gfx::kShadingStyleNames[static_cast<size_t>(
+                                            *styleBeforeLambert)]));
+                            }
+                            else
+                                devUI.notify("Shading: Lambert (pick another style with F3)");
+                        }
                         else if (event.key.key == SDLK_F12)
                             screenshotRequested = true;
                         else if (event.key.key == SDLK_F11)

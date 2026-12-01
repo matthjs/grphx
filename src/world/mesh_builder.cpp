@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <numbers>
 
@@ -24,10 +25,7 @@ void MeshBuilder::triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 colo
     }
     auto const base = static_cast<uint32_t>(d_data.vertices.size());
     for (glm::vec3 p : {a, b, c})
-        d_data.vertices.push_back(
-            {glm::vec4(p, d_material.metallic),
-             glm::vec4(normal, d_material.roughness),
-             glm::vec4(color, 1.0f)});
+        d_data.vertices.push_back(vertex(p, normal, color));
     d_data.indices.insert(d_data.indices.end(), {base, base + 1, base + 2});
 }
 
@@ -159,6 +157,47 @@ void MeshBuilder::blob(
     }
     for (auto const &tri : tris)
         triangle(verts[tri.x], verts[tri.y], verts[tri.z], color, center);
+}
+
+void MeshBuilder::smoothSphere(glm::vec3 center, float radius, size_t segments, glm::vec3 color)
+{
+    size_t const rings = std::max<size_t>(segments / 2, 2);
+    auto const base = static_cast<uint32_t>(d_data.vertices.size());
+    for (size_t ring = 0; ring <= rings; ++ring)
+    {
+        float const theta = glm::pi<float>() * static_cast<float>(ring) / static_cast<float>(rings);
+        for (size_t segment = 0; segment <= segments; ++segment)
+        {
+            float const phi =
+                glm::two_pi<float>() * static_cast<float>(segment) / static_cast<float>(segments);
+            glm::vec3 const normal{
+                std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
+            d_data.vertices.push_back(vertex(center + normal * radius, normal, color));
+        }
+    }
+    auto const stride = static_cast<uint32_t>(segments + 1);
+    for (uint32_t ring = 0; ring != rings; ++ring)
+    {
+        for (uint32_t segment = 0; segment != segments; ++segment)
+        {
+            uint32_t const a = base + ring * stride + segment;
+            uint32_t const b = a + stride;
+            d_data.indices.insert(d_data.indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+        }
+    }
+}
+
+gfx::Vertex MeshBuilder::vertex(glm::vec3 position, glm::vec3 normal, glm::vec3 color) const
+{
+    return {
+        glm::vec4(position, d_material.metallic),
+        glm::vec4(normal, d_material.roughness),
+        glm::vec4(color, 1.0f),
+        glm::vec4(
+            d_material.clearcoat,
+            d_material.clearcoatRoughness,
+            d_material.sheen,
+            d_material.sheenRoughness)};
 }
 
 std::vector<glm::vec3> MeshBuilder::positions() const

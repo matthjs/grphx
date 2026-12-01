@@ -19,6 +19,7 @@ struct VSOut
     float3 normal : NORMAL0;
     float4 color : COLOR0;
     float2 material : TEXCOORD0; // x: roughness, y: metallic
+    float4 layers : TEXCOORD1;   // clearcoat and sheen, see Vertex::surface
 };
 
 [shader("vertex")]
@@ -34,7 +35,15 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.normal = mul(push.model, float4(v.normal.xyz, 0.0)).xyz;
     output.color = v.color;
     output.material = float2(v.normal.w, v.position.w);
+    output.layers = v.surface;
     return output;
+}
+
+// Only part of the mirror texture is rendered (Renderer::mirrorRenderSize); stay half a texel
+// inside it so filtering never reaches the unused rest.
+float2 mirrorUv(SceneData scene, float2 uv)
+{
+    return clamp(uv * scene.mirrorUv.xy, scene.mirrorUv.zw, scene.mirrorUv.xy - scene.mirrorUv.zw);
 }
 
 [shader("fragment")]
@@ -47,7 +56,9 @@ SceneOutput fragmentMain(VSOut input)
         if (scene.mirrorTexture == 0xffffffffu)
             return unlitOutput(float3(0.10, 0.14, 0.16));
         return unlitOutput(
-            gTextures[scene.mirrorTexture].Sample(gSamplers[scene.linearSampler], input.color.rg).rgb);
+            gTextures[scene.mirrorTexture]
+                .Sample(gSamplers[scene.linearSampler], mirrorUv(scene, input.color.rg))
+                .rgb);
     }
     float3 albedo = input.color.rgb;
     // Alpha 0 marks meadow ground (the terrain): coloured by the shared meadow field, darker where
@@ -58,7 +69,8 @@ SceneOutput fragmentMain(VSOut input)
         float3 ground = meadowColor(input.worldPos.xz) * lerp(0.62, 0.82, smoothstep(60.0, 170.0, distance));
         albedo = lerp(ground, float3(0.22, 0.20, 0.11), input.color.r);
     }
-    Surface surface = {albedo, input.normal, input.worldPos, input.material.x, input.material.y};
+    Surface surface = {
+        albedo, input.normal, input.worldPos, input.material.x, input.material.y, input.layers};
     return shadeSurface(scene, surface, scene.shadingStyle);
 }
 

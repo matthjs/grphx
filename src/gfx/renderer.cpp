@@ -69,6 +69,8 @@ struct alignas(16) SceneData
     uint32_t  skyIrradiance;
     uint32_t  brdfLut;
     int       skyLighting;      // bits: see shaders/lighting.slang
+    int padding[3];     // mirrorUv starts on 16 bytes
+    glm::vec4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
 };
 
 // Push constants per shader (max 128 bytes). Matrices are 16-byte aligned on the GPU.
@@ -324,6 +326,36 @@ Cascades computeCascades(
     return cascades;
 }
 
+// How many pixels to render the mirror's reflection with: about one texel per screen pixel the
+// glass covers, in steps of 64 rows so the size doesn't change every frame, within the texture.
+VkExtent2D
+mirrorRenderSize(glm::mat4 const &viewProj, VkExtent2D screen, glm::vec3 center, glm::vec2 halfSize)
+{
+    constexpr uint32_t kMaxWidth = 1024; // Renderer::kMirrorMaxSize
+    constexpr uint32_t kMaxHeight = 1536;
+    glm::vec2 lowest{1e9f};
+    glm::vec2 highest{-1e9f};
+    for (float const x : {-1.0f, 1.0f})
+    {
+        for (float const y : {-1.0f, 1.0f})
+        {
+            glm::vec4 const clip = viewProj *
+                glm::vec4(center + glm::vec3(x * halfSize.x, y * halfSize.y, 0.0f), 1.0f);
+            if (clip.w <= 1e-3f) // a corner behind the camera: we are right in front of it
+                return {kMaxWidth, kMaxHeight};
+            glm::vec2 const pixel =
+                (glm::vec2(clip) / clip.w * 0.5f + 0.5f) * glm::vec2(screen.width, screen.height);
+            lowest = glm::min(lowest, pixel);
+            highest = glm::max(highest, pixel);
+        }
+    }
+    glm::vec2 const covered = highest - lowest;
+    float const rows = std::max(covered.y, covered.x * static_cast<float>(kMaxHeight) / kMaxWidth);
+    uint32_t const height =
+        std::clamp<uint32_t>((static_cast<uint32_t>(rows) + 63u) / 64u * 64u, 256u, kMaxHeight);
+    return {height * kMaxWidth / kMaxHeight, height};
+}
+
 // Frustum planes (xyz: normal pointing inwards, w: distance) of a view-projection matrix, in the
 // order left, right, bottom, top, near, far.
 std::array<glm::vec4, 6> frustumPlanes(glm::mat4 const &m)
@@ -483,6 +515,7 @@ Renderer::~Renderer()
     d_context.destroyImage(d_transmittanceLut);
     d_context.destroyImage(d_skyViewLut);
     d_context.destroyImage(d_cloudShadow);
+    d_context.destroyImage(d_cloudEnvironment);
     d_context.destroyImage(d_cloudNoise);
     for (VkImageView view : d_environmentViews)
         vkDestroyImageView(d_context.device(), view, nullptr);
@@ -525,18 +558,18 @@ void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
     if (d_mirrorTexture != kInvalidIndex)
         return;
     d_mirrorColor = d_context.createImage(
-        kMirrorSize,
+        kMirrorMaxSize,
         kHdrFormat,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT);
     for (Image &image : d_mirrorDiscard)
         image = d_context.createImage(
-            kMirrorSize,
+            kMirrorMaxSize,
             kHdrFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT);
     d_mirrorDepth = d_context.createImage(
-        kMirrorSize,
+        kMirrorMaxSize,
         kDepthFormat,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -586,6 +619,11 @@ void Renderer::createSkyResources()
         d_context.createImage(kCloudShadowSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_cloudShadowTexture = d_bindless.addTexture(d_cloudShadow.view, VK_IMAGE_LAYOUT_GENERAL);
     d_cloudShadowStorage = d_bindless.addStorageImage(d_cloudShadow.view);
+    d_cloudEnvironment =
+        d_context.createImage(kCloudEnvironmentSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+    d_cloudEnvironmentTexture =
+        d_bindless.addTexture(d_cloudEnvironment.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_cloudEnvironmentStorage = d_bindless.addStorageImage(d_cloudEnvironment.view);
 
     std::vector<uint8_t> const noise = generateCloudNoise(kCloudNoiseSize);
     d_cloudNoise = d_context.createTextureWithData(
@@ -817,7 +855,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
 
     // All modules compile in parallel.
     static constexpr char const *kLutStages[] = {"transmittanceMain", "skyViewMain"};
-    static constexpr char const *kCloudStages[] = {"computeMain", "shadowMain"};
+    static constexpr char const *kCloudStages[] = {"computeMain", "shadowMain", "environmentMain"};
     static constexpr char const *kEnvironmentStages[] = {
         "captureMain", "prefilterMain", "irradianceMain", "brdfLutMain"};
     std::array<ShaderRequest, 11> const requests{{
@@ -900,6 +938,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     fresh.skyViewLut = createComputePipeline(device, layout, (*luts)[1], "skyViewMain");
     fresh.clouds = createComputePipeline(device, layout, (*clouds)[0], "computeMain");
     fresh.cloudShadow = createComputePipeline(device, layout, (*clouds)[1], "shadowMain");
+    fresh.cloudEnvironment = createComputePipeline(device, layout, (*clouds)[2], "environmentMain");
     fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "computeMain");
     fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
     fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
@@ -985,6 +1024,7 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.skyViewLut,
           pipelines.clouds,
           pipelines.cloudShadow,
+          pipelines.cloudEnvironment,
           pipelines.environmentCapture,
           pipelines.environmentPrefilter,
           pipelines.skyIrradiance,
@@ -1186,6 +1226,14 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     d_mirrorVisible = d_mirrorMesh != kInvalidIndex and distance > 0.001f and
         sphereVisible(frustumPlanes(viewProj), 4, d_mirrorCenter, glm::length(d_mirrorHalfSize));
     scene.mirrorTexture = d_mirrorVisible ? d_mirrorTexture : kInvalidIndex;
+    if (d_mirrorVisible)
+        d_mirrorExtent =
+            mirrorRenderSize(viewProj, d_swapchain->extent(), d_mirrorCenter, d_mirrorHalfSize);
+    scene.mirrorUv = {
+        static_cast<float>(d_mirrorExtent.width) / static_cast<float>(kMirrorMaxSize.width),
+        static_cast<float>(d_mirrorExtent.height) / static_cast<float>(kMirrorMaxSize.height),
+        0.5f / static_cast<float>(kMirrorMaxSize.width),
+        0.5f / static_cast<float>(kMirrorMaxSize.height)};
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     d_context.flush(frame.sceneData);
 
@@ -1303,7 +1351,7 @@ void Renderer::recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput 
     VkRenderingAttachmentInfo const depth =
         depthAttachment(d_mirrorDepth.view, VK_ATTACHMENT_STORE_OP_DONT_CARE, 0.0f);
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
-    rendering.renderArea = {{0, 0}, kMirrorSize};
+    rendering.renderArea = {{0, 0}, d_mirrorExtent};
     rendering.layerCount = 1;
     // The scene pipelines have three colour outputs; the mirror keeps only the first (its shaders
     // put all light there) and discards the others.
@@ -1317,7 +1365,7 @@ void Renderer::recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput 
     rendering.pColorAttachments = colors.data();
     rendering.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &rendering);
-    setViewport(cmd, kMirrorSize);
+    setViewport(cmd, d_mirrorExtent);
     SkyPush const sky{frame.mirrorScene.address};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
     vkCmdPushConstants(cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(sky), &sky);
@@ -1680,7 +1728,7 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
         d_linearSamplerIndex,
         extent.width,
         extent.height,
-        settings.ambientOcclusion ? 1 : 0};
+        settings.ambientOcclusion and settings.debugView != DebugView::Furnace ? 1 : 0};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.indirect);
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
@@ -1724,7 +1772,11 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
 {
     ZoneScoped;
     for (VkImage image :
-         {d_transmittanceLut.image, d_skyViewLut.image, d_cloudTarget.image, d_cloudShadow.image})
+         {d_transmittanceLut.image,
+          d_skyViewLut.image,
+          d_cloudTarget.image,
+          d_cloudShadow.image,
+          d_cloudEnvironment.image})
         imageBarrier(
             cmd,
             image,
@@ -1752,7 +1804,6 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
     computeBarrier(cmd, d_transmittanceLut.image, readers);
     lut(d_pipelines.skyViewLut, d_skyViewStorage, kSkyViewSize);
     computeBarrier(cmd, d_skyViewLut.image, readers);
-    recordEnvironment(cmd, frame);
 
     // The clouds themselves, and the shadow they cast on the ground.
     auto const clouds = [&](VkPipeline pipeline, uint32_t target, VkExtent2D size)
@@ -1779,6 +1830,9 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
     computeBarrier(cmd, d_cloudTarget.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     clouds(d_pipelines.cloudShadow, d_cloudShadowStorage, kCloudShadowSize);
     computeBarrier(cmd, d_cloudShadow.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    clouds(d_pipelines.cloudEnvironment, d_cloudEnvironmentStorage, kCloudEnvironmentSize);
+    computeBarrier(cmd, d_cloudEnvironment.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    recordEnvironment(cmd, frame); // needs the sky view and the clouds
 }
 
 // Image-based lighting from this frame's sky; see shaders/environment.slang.
@@ -1830,7 +1884,12 @@ void Renderer::recordEnvironment(VkCommandBuffer cmd, Frame const &frame)
     VkDeviceAddress const scene = frame.sceneData.address;
     dispatch(
         d_pipelines.environmentCapture,
-        {scene, 0, d_environmentStorage[0], 0, kEnvironmentSize, 0.0f},
+        {scene,
+         d_cloudEnvironmentTexture,
+         d_environmentStorage[0],
+         d_linearSamplerIndex,
+         kEnvironmentSize,
+         0.0f},
         groupsFor(kEnvironmentSize));
     computeBarrier(cmd, d_environment.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
 

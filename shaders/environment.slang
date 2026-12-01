@@ -1,13 +1,17 @@
 // Image-based lighting from the sky, rebuilt every frame so it follows the sun and the sliders.
-//   captureMain:    the sky above and the sunlit ground below, into an octahedral map (mip 0)
+//   captureMain:    the sky and clouds above and the sunlit ground below, into an octahedral map
+//                   (mip 0)
 //   prefilterMain:  each further mip blurred with the GGX lobe of one roughness (split sum, part 1)
 //   irradianceMain: the diffuse sky light as 9 spherical-harmonic coefficients
-//   brdfLutMain:    the GGX BRDF's scale and bias per (n.v, roughness) (split sum, part 2)
+//   brdfLutMain:    the GGX BRDF's scale and bias per (n.v, roughness) (split sum, part 2), and
+//                   the sheen's directional albedo
 // Lambert's 1/pi is folded into the light, as everywhere else (see shading.slang).
 import common;
 import atmosphere;
 import environment_map;
 import meadow;
+import shading;
+import sampling;
 
 struct EnvironmentPush
 {
@@ -42,13 +46,10 @@ void captureMain(uint3 id : SV_DispatchThreadID)
         return;
     float2 uv = (float2(id.xy) + 0.5) / float(push.size);
     float3 radiance = environmentRadiance(push.scene[0], octahedralDecode(uv));
-    gStorageImages[push.target][id.xy] = float4(radiance, 1.0);
-}
-
-// Low-discrepancy point set for importance sampling.
-float2 hammersley(uint index, uint count)
-{
-    return float2((float(index) + 0.5) / float(count), float(reversebits(index)) * 2.3283064e-10);
+    // The clouds in the same direction (clouds.slang, environmentMain): rgb their light, a the
+    // share of the sky that shows through.
+    float4 clouds = gTextures[push.source].SampleLevel(gSamplers[push.sampler], uv, 0.0);
+    gStorageImages[push.target][id.xy] = float4(radiance * clouds.a + clouds.rgb, 1.0);
 }
 
 // A GGX-distributed half vector around `n`.
@@ -65,7 +66,9 @@ float3 sampleGgx(float2 xi, float alpha, float3 n)
 }
 
 // Each texel averages the environment over the GGX lobe around its direction, assuming the
-// viewer looks straight along the normal (n = v = r), as the split-sum approximation does.
+// viewer looks straight along the normal (n = v = r), as the split-sum approximation does. With
+// v = n the bounded VNDF density is D(h) on the valid cap, so the classic n.l-weighted average
+// (Karis) still applies, now without samples lost below the horizon.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void prefilterMain(uint3 id : SV_DispatchThreadID)
@@ -77,9 +80,13 @@ void prefilterMain(uint3 id : SV_DispatchThreadID)
     const uint kSamples = 128;
     float3 sum = float3(0.0);
     float weight = 0.0;
+    float3 up = abs(n.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(up, n));
+    float3 bitangent = cross(n, tangent);
     for (uint i = 0; i < kSamples; ++i)
     {
-        float3 h = sampleGgx(hammersley(i, kSamples), alpha, n);
+        float3 m = sampleBoundedVndf(hammersley(i, kSamples), float3(0.0, 0.0, 1.0), alpha);
+        float3 h = tangent * m.x + bitangent * m.y + n * m.z;
         float3 l = reflect(-n, h);
         float nl = dot(n, l);
         if (nl <= 0.0)
@@ -168,5 +175,21 @@ void brdfLutMain(uint3 id : SV_DispatchThreadID)
         a += (1.0 - fresnel) * visibility;
         b += fresnel * visibility;
     }
-    gStorageImages[push.target][id.xy] = float4(a / kSamples, b / kSamples, 0.0, 1.0);
+
+    // Sheen: directional albedo of the Charlie lobe, integrated over the hemisphere with uniform
+    // samples (pdf 1 / 2pi). The shaders dim the layers below by it.
+    float sheenAlpha = roughness * roughness;
+    float sheen = 0.0;
+    for (uint i = 0; i < kSamples; ++i)
+    {
+        float2 xi = hammersley(i, kSamples);
+        float cosTheta = xi.y;
+        float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+        float phi = 2.0 * kPi * xi.x;
+        float3 l = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+        float3 h = normalize(l + v);
+        sheen += sheenDistribution(sheenAlpha, h.z) * sheenVisibility(nv, cosTheta) * cosTheta;
+    }
+    sheen *= 2.0 * kPi / float(kSamples);
+    gStorageImages[push.target][id.xy] = float4(a / kSamples, b / kSamples, sheen, 1.0);
 }

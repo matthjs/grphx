@@ -4,6 +4,7 @@
 // lavender-blue shadows) by the stylization amount.
 import common;
 import atmosphere;
+import environment_map;
 
 struct CloudPush
 {
@@ -72,35 +73,21 @@ float henyeyGreenstein(float cosTheta, float g)
     return (1.0 - g * g) / (4.0 * 3.14159265 * pow(1.0 + g * g - 2.0 * g * cosTheta, 1.5));
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void computeMain(uint3 id : SV_DispatchThreadID)
+// Marches the cloud layer along a ray from the camera: rgb = the clouds' light, a = how much of
+// what lies behind shows through. `jitter` (0..1) offsets the steps to hide banding.
+float4 marchClouds(SceneData scene, float3 direction, uint steps, float jitter)
 {
-    if (id.x >= push.width || id.y >= push.height)
-        return;
-    SceneData scene = push.scene[0];
     float4 result = float4(0.0, 0.0, 0.0, 1.0);
-
-    float2 uv = (float2(id.xy) + 0.5) / float2(push.width, push.height);
-    float4 world = mul(scene.invViewProj, float4(uv * 2.0 - 1.0, 0.5, 1.0));
     float3 camera = scene.cameraPos.xyz;
-    float3 direction = normalize(world.xyz / world.w - camera);
-
     float bottom = push.shape.y;
     float top = bottom + push.shape.z;
     if (direction.y < 0.01 || camera.y > top)
-    {
-        gStorageImages[push.target][id.xy] = result;
-        return;
-    }
+        return result;
     float start = max(0.0, (bottom - camera.y) / direction.y);
     float end = min((top - camera.y) / direction.y, start + 8000.0);
     float fade = 1.0 - smoothstep(15000.0, 50000.0, start); // dissolve into the haze far away
 
-    const uint kSteps = 64;
-    float step = (end - start) / float(kSteps);
-    float jitter = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
-
+    float step = (end - start) / float(steps);
     float3 sunDirection = normalize(scene.sunDir.xyz);
     float3 sun = sunLight(scene);
     float3 skyAbove = skyLuminance(scene, float3(0.0, 1.0, 0.0));
@@ -114,7 +101,7 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     const float kExtinction = 0.012; // per metre at density 1
     float transmittance = 1.0;
     float3 light = 0.0;
-    for (uint idx = 0; idx < kSteps && transmittance > 0.01; ++idx)
+    for (uint idx = 0; idx < steps && transmittance > 0.01; ++idx)
     {
         float3 position = camera + direction * (start + (float(idx) + jitter) * step);
         float d = density(position, scene.time, true);
@@ -160,8 +147,33 @@ void computeMain(uint3 id : SV_DispatchThreadID)
         transmittance *= stepTransmittance;
     }
 
-    result = float4(light * fade, lerp(1.0, transmittance, fade));
-    gStorageImages[push.target][id.xy] = result;
+    return float4(light * fade, lerp(1.0, transmittance, fade));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void computeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= push.width || id.y >= push.height)
+        return;
+    SceneData scene = push.scene[0];
+    float2 uv = (float2(id.xy) + 0.5) / float2(push.width, push.height);
+    float4 world = mul(scene.invViewProj, float4(uv * 2.0 - 1.0, 0.5, 1.0));
+    float3 direction = normalize(world.xyz / world.w - scene.cameraPos.xyz);
+    float jitter = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
+    gStorageImages[push.target][id.xy] = marchClouds(scene, direction, 64, jitter);
+}
+
+// The clouds in every direction, as an octahedral map for the environment lighting
+// (environment.slang); coarser steps than on screen, as it only feeds blurry lighting.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void environmentMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= push.width || id.y >= push.height)
+        return;
+    float3 direction = octahedralDecode((float2(id.xy) + 0.5) / float2(push.width, push.height));
+    gStorageImages[push.target][id.xy] = marchClouds(push.scene[0], direction, 32, 0.5);
 }
 
 // Top-down cloud shadow map: from the ground under each texel, march towards the sun through the

@@ -16,6 +16,9 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <array>
+#include <cmath>
+
 namespace grphx
 {
 
@@ -27,11 +30,23 @@ glm::vec3 const kTeaBlue(0.55f, 0.66f, 0.86f);
 glm::vec3 const kRock(0.52f, 0.51f, 0.48f);
 
 // PBR surface finishes (see MeshBuilder::setMaterial).
-constexpr Material kGlazed{.roughness = 0.25f}; // porcelain
+// Porcelain: a satin body under a smooth, clear glaze.
+constexpr Material kGlazed{.roughness = 0.4f, .clearcoat = 1.0f, .clearcoatRoughness = 0.04f};
 constexpr Material kStone{.roughness = 0.8f};
 constexpr Material kPainted{.roughness = 0.5f};
 constexpr Material kPlastic{.roughness = 0.35f};
 constexpr Material kBrass{.roughness = 0.35f, .metallic = 1.0f};
+constexpr glm::vec3 kAluminium{0.913f, 0.922f, 0.924f}; // linear reflectance at normal incidence
+
+// Material test bed: rows of spheres this far apart, starting behind the tea hill.
+constexpr float kTestBedZ = 9.0f;
+constexpr float kTestBedSpacing = 1.4f; // between spheres in a row
+constexpr float kTestBedRowStep = 2.0f; // between rows, each standing higher (like stadium seats)
+
+float srgbToLinear(float value)
+{
+    return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+}
 
 float uniform(std::mt19937 &rng, float lo, float hi)
 {
@@ -91,6 +106,7 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     buildMirror(renderer);
     buildRocks(renderer, seed);
     buildDynamicObjects(renderer);
+    buildTestBed(renderer);
     physics.system().OptimizeBroadPhase();
 
     log::info("World: {} static objects, {} dynamic objects", d_statics.size(), d_dynamics.size());
@@ -268,6 +284,124 @@ void World::buildMirror(gfx::Renderer &renderer)
     d_physics.addStatic(
         createShape(JPH::BoxShapeSettings({kHalfSize.x + 0.07f, kHalfSize.y + 0.05f, 0.055f})),
         center);
+}
+
+// A material test bed behind the tea hill, facing it. Front row: a red dielectric, back row: a
+// metal, both from roughness 0 (left, seen from the tea hill) to 1 (right). Behind them measured
+// metals, a mirror ball, velvet and a clear-coated sphere, then a colour checker. The white furnace
+// debug view shows where any of these gains or loses energy.
+void World::buildTestBed(gfx::Renderer &renderer)
+{
+    d_testBed = {0.0f, d_terrain.heightAt(0.0f, kTestBedZ), kTestBedZ};
+    constexpr size_t kSteps = 7;
+    for (size_t idx = 0; idx != kSteps; ++idx)
+    {
+        float const roughness = static_cast<float>(idx) / static_cast<float>(kSteps - 1);
+        float const x = (3.0f - static_cast<float>(idx)) * kTestBedSpacing;
+        addTestSphere(renderer, {x, kTestBedZ}, 0, {0.75f, 0.08f, 0.06f}, {.roughness = roughness});
+        addTestSphere(
+            renderer,
+            {x, kTestBedZ + kTestBedRowStep},
+            1,
+            kAluminium,
+            {.roughness = roughness, .metallic = 1.0f});
+    }
+
+    // Measured reflectance of metals at normal incidence (linear sRGB; Hoffman, "Physics and Math
+    // of Shading"): their colour comes entirely from Fresnel.
+    struct Sample
+    {
+        glm::vec3 color;
+        Material  material;
+    };
+    std::array<Sample, 7> const samples{{
+        {{1.000f, 0.766f, 0.336f}, {.roughness = 0.3f, .metallic = 1.0f}}, // gold
+        {{0.955f, 0.638f, 0.538f}, {.roughness = 0.3f, .metallic = 1.0f}}, // copper
+        {{0.972f, 0.960f, 0.915f}, {.roughness = 0.3f, .metallic = 1.0f}}, // silver
+        // NOLINTNEXTLINE(modernize-use-std-numbers): measured values, not 1/sqrt(pi)
+        {{0.562f, 0.565f, 0.578f}, {.roughness = 0.45f, .metallic = 1.0f}}, // iron
+        {{0.972f, 0.960f, 0.915f}, {.roughness = 0.0f, .metallic = 1.0f}},  // mirror ball
+        {{0.25f, 0.02f, 0.06f}, {.roughness = 0.9f, .sheen = 1.0f}},        // velvet
+        {{0.05f, 0.15f, 0.60f}, {.roughness = 0.5f, .clearcoat = 1.0f}},    // car paint
+    }};
+    for (size_t idx = 0; idx != samples.size(); ++idx)
+        addTestSphere(
+            renderer,
+            {(3.0f - static_cast<float>(idx)) * kTestBedSpacing,
+             kTestBedZ + 2.0f * kTestBedRowStep},
+            2,
+            samples[idx].color,
+            samples[idx].material);
+
+    addColorChecker(
+        renderer, {-6.5f, kTestBedZ + kTestBedRowStep}); // to the right, seen from the front
+}
+
+// A smooth sphere on a stone pedestal that lifts it above the grass, and above the rows in front
+// of it (row 0 is the front).
+void World::addTestSphere(
+    gfx::Renderer &renderer, glm::vec2 position, size_t row, glm::vec3 color, Material material)
+{
+    float const pedestal = 0.55f + 0.6f * static_cast<float>(row);
+    constexpr float kRadius = 0.45f;
+    MeshBuilder b;
+    b.setMaterial(kStone);
+    b.cylinder({0, -0.3f, 0}, 0.22f, pedestal + 0.3f, 12, kRock);
+    b.setMaterial(material);
+    b.smoothSphere({0, pedestal + kRadius, 0}, kRadius, 48, color);
+    glm::vec3 const ground{position.x, d_terrain.heightAt(position.x, position.y), position.y};
+    d_statics.push_back({renderer.uploadMesh(b.data()), placement(ground, 0.0f, 1.0f)});
+    float const halfHeight = 0.5f * (pedestal + 2.0f * kRadius);
+    d_physics.addStatic(
+        createShape(JPH::CylinderShapeSettings(halfHeight, kRadius)),
+        ground + glm::vec3(0.0f, halfHeight, 0.0f));
+}
+
+// The 24 patches of the ColorChecker chart (BabelColor's sRGB values) on a board facing the test
+// bed, for judging colour and tonemapping.
+void World::addColorChecker(gfx::Renderer &renderer, glm::vec2 position)
+{
+    constexpr std::array<std::array<uint8_t, 3>, 24> kPatches{{
+        {115, 82, 68},   {194, 150, 130}, {98, 122, 157}, {87, 108, 67},   {133, 128, 177},
+        {103, 189, 170}, {214, 126, 44},  {80, 91, 166},  {193, 90, 99},   {94, 60, 108},
+        {157, 188, 64},  {224, 163, 46},  {56, 61, 150},  {70, 148, 73},   {175, 54, 60},
+        {231, 199, 31},  {187, 86, 149},  {8, 133, 161},  {243, 243, 242}, {200, 200, 200},
+        {160, 160, 160}, {122, 122, 121}, {85, 85, 85},   {52, 52, 52},
+    }};
+    constexpr float kPatch = 0.2f;
+    constexpr float kGap = 0.03f;
+    constexpr float kBottom = 0.7f; // board edge above the ground, clear of the grass
+    float const width = 6.0f * kPatch + 7.0f * kGap;
+    float const height = 4.0f * kPatch + 5.0f * kGap;
+
+    MeshBuilder b;
+    b.setMaterial(kStone);
+    b.box(
+        {0, kBottom + 0.5f * height, 0.03f},
+        {0.5f * width, 0.5f * height, 0.02f},
+        {0.04f, 0.04f, 0.04f});
+    for (float const x : {-0.4f * width, 0.4f * width})
+        b.box({x, 0.5f * kBottom - 0.15f, 0.06f}, {0.03f, 0.5f * kBottom + 0.15f, 0.03f}, kRock);
+    b.setMaterial({.roughness = 0.9f});
+    for (size_t idx = 0; idx != kPatches.size(); ++idx)
+    {
+        size_t const rowIndex = idx / 6; // 6 patches per row
+        auto const column = static_cast<float>(idx % 6);
+        auto const row = static_cast<float>(rowIndex);
+        glm::vec3 const center{
+            -0.5f * width + kGap + (column + 0.5f) * (kPatch + kGap),
+            kBottom + height - kGap - (row + 0.5f) * (kPatch + kGap),
+            0.0f};
+        glm::vec3 color;
+        for (glm::length_t channel = 0; channel != 3; ++channel)
+            color[channel] = srgbToLinear(static_cast<float>(kPatches[idx][channel]) / 255.0f);
+        b.box(center, {0.5f * kPatch, 0.5f * kPatch, 0.012f}, color);
+    }
+    glm::vec3 const ground{position.x, d_terrain.heightAt(position.x, position.y), position.y};
+    d_statics.push_back({renderer.uploadMesh(b.data()), placement(ground, 0.0f, 1.0f)});
+    d_physics.addStatic(
+        createShape(JPH::BoxShapeSettings({0.5f * width, 0.5f * (kBottom + height), 0.08f})),
+        ground + glm::vec3(0.0f, 0.5f * (kBottom + height), 0.05f));
 }
 
 void World::buildDynamicObjects(gfx::Renderer &renderer)

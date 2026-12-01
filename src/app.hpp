@@ -30,6 +30,7 @@ struct AppOptions
     // Start next to the landmark (tea table) instead of the spawn point.
     bool       startAtLandmark = false;
     bool       startAtMirror = false;
+    bool       startAtTestBed = false;
     bool       vsync = true;
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).

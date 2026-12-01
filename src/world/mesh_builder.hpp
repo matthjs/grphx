@@ -12,9 +12,13 @@ struct Material
 {
     float roughness = 0.6f; // 0 = mirror-smooth, 1 = fully rough
     float metallic = 0.0f;  // 0 = dielectric, 1 = metal
+    float clearcoat = 0.0f; // strength of a smooth varnish layer (glaze, car paint)
+    float clearcoatRoughness = 0.05f;
+    float sheen = 0.0f;     // velvet-like rim light from fibres (0 = none)
+    float sheenRoughness = 0.5f;
 };
 
-// Builds simple procedural meshes with flat (faceted) shading: a stylized low-poly look.
+// Builds simple procedural meshes, mostly with flat (faceted) shading: a stylized low-poly look.
 class MeshBuilder
 {
     gfx::MeshData d_data;
@@ -47,7 +51,13 @@ class MeshBuilder
             std::function<float(glm::vec3)> const &radiusScale = {},
             glm::vec3 axisScale = glm::vec3(1.0f));
 
+        // A UV sphere with smooth normals, for judging materials without facets.
+        void smoothSphere(glm::vec3 center, float radius, size_t segments, glm::vec3 color);
+
         std::vector<glm::vec3> positions() const; // for building collision shapes
+
+    private:
+        gfx::Vertex vertex(glm::vec3 position, glm::vec3 normal, glm::vec3 color) const;
 };
 
 } // namespace grphx

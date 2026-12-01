@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cmath>
 
 namespace grphx::gfx
@@ -12,8 +13,19 @@ enum class ShadingStyle : int
     Soft = 0,
     Toon = 1,
     Lambert = 2,
-    Pbr = 3 // Lambert diffuse + GGX specular, sky reflections from the environment map
+    Pbr = 3, // Lambert diffuse + GGX specular, sky reflections from the environment map
+    Count
 };
+// Display names, in ShadingStyle order.
+inline constexpr std::array<char const *, 4> kShadingStyleNames{"Soft", "Toon", "Lambert", "PBR"};
+static_assert(kShadingStyleNames.size() == static_cast<size_t>(ShadingStyle::Count));
+
+// The style after `style`, wrapping around (F3 cycles through them).
+inline ShadingStyle nextShadingStyle(ShadingStyle style)
+{
+    return static_cast<ShadingStyle>(
+        (static_cast<int>(style) + 1) % static_cast<int>(ShadingStyle::Count));
+}
 enum class Tonemapper : int
 {
     None = 0,
@@ -28,7 +40,8 @@ enum class DebugView : int
     Distance = 2,
     Shadows = 3, // shadow factor, tinted per cascade
     AmbientOcclusion = 4,
-    CloudShadows = 5 // sunlight let through by the clouds
+    CloudShadows = 5, // sunlight let through by the clouds
+    Furnace = 6       // white surfaces under a uniform white sky: energy errors stand out
 };
 
 // Everything the dev mode can tweak live. Defaults: a bright, clear, dreamlike meadow.

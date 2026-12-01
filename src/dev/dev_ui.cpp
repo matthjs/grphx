@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <utility>
 
 namespace grphx
 {
@@ -77,6 +78,7 @@ void DevUI::build(DevModeState &state)
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    noticeOverlay();
 
     if (not d_visible)
     {
@@ -116,6 +118,29 @@ void DevUI::record(VkCommandBuffer cmd) const
 {
     if (d_hasFrame)
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+}
+
+void DevUI::notify(std::string text)
+{
+    d_notice = std::move(text);
+    d_noticeSeconds = 1.5f;
+}
+
+void DevUI::noticeOverlay()
+{
+    if (d_noticeSeconds <= 0.0f)
+        return;
+    d_noticeSeconds -= ImGui::GetIO().DeltaTime;
+    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * 0.5f, 24}, ImGuiCond_Always, {0.5f, 0});
+    ImGui::SetNextWindowBgAlpha(0.6f * std::clamp(d_noticeSeconds / 0.3f, 0.0f, 1.0f)); // fades out
+    ImGui::Begin(
+        "##notice",
+        nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::TextUnformatted(d_notice.c_str());
+    ImGui::End();
 }
 
 void DevUI::fpsOverlay(DevModeState const &state) const
@@ -192,14 +217,15 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::CollapsingHeader("Look", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        char const *styles[] = {"Soft", "Toon", "Lambert", "PBR"};
+        auto const &styles = gfx::kShadingStyleNames;
+        auto const styleCount = static_cast<int>(styles.size());
         int style = static_cast<int>(s.shadingStyle);
-        if (ImGui::Combo("Shading", &style, styles, IM_ARRAYSIZE(styles)))
+        if (ImGui::Combo("Shading (F3)", &style, styles.data(), styleCount))
             s.shadingStyle = static_cast<gfx::ShadingStyle>(style);
         ImGui::Checkbox("Characters match", &s.charactersMatchShading);
         ImGui::BeginDisabled(s.charactersMatchShading);
         int characterStyle = static_cast<int>(s.characterShadingStyle);
-        if (ImGui::Combo("Character shading", &characterStyle, styles, IM_ARRAYSIZE(styles)))
+        if (ImGui::Combo("Character shading", &characterStyle, styles.data(), styleCount))
             s.characterShadingStyle = static_cast<gfx::ShadingStyle>(characterStyle);
         ImGui::EndDisabled();
         ImGui::Checkbox("Sky irradiance (SH)", &s.skyIrradiance);
@@ -208,7 +234,13 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::Checkbox("EON diffuse (PBR)", &s.eonDiffuse);
 
         char const *views[] = {
-            "Lit", "Normals", "Distance", "Shadows", "Ambient occlusion", "Cloud shadows"};
+            "Lit",
+            "Normals",
+            "Distance",
+            "Shadows",
+            "Ambient occlusion",
+            "Cloud shadows",
+            "White furnace"};
         int view = static_cast<int>(s.debugView);
         if (ImGui::Combo("Debug view", &view, views, IM_ARRAYSIZE(views)))
             s.debugView = static_cast<gfx::DebugView>(view);

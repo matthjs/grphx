@@ -74,6 +74,7 @@ class Renderer
     static constexpr VkExtent2D kSkyViewSize{192, 108};
     static constexpr uint32_t   kCloudNoiseSize = 64;
     static constexpr VkExtent2D kCloudShadowSize{512, 512};
+    static constexpr VkExtent2D kCloudEnvironmentSize{64, 64}; // clouds for the environment map
     static constexpr uint32_t   kEnvironmentSize = 128; // octahedral sky map, mip 0
     static constexpr uint32_t   kEnvironmentMips = 6; // roughness 0, 0.2, ... 1 (lighting.slang)
     static constexpr uint32_t   kBrdfLutSize = 64;
@@ -126,6 +127,7 @@ class Renderer
         VkPipeline skyViewLut = VK_NULL_HANDLE;
         VkPipeline clouds = VK_NULL_HANDLE;
         VkPipeline cloudShadow = VK_NULL_HANDLE;
+        VkPipeline cloudEnvironment = VK_NULL_HANDLE;
         VkPipeline environmentCapture = VK_NULL_HANDLE;
         VkPipeline environmentPrefilter = VK_NULL_HANDLE;
         VkPipeline skyIrradiance = VK_NULL_HANDLE;
@@ -155,7 +157,8 @@ class Renderer
     uint64_t    d_frameNumber = 0;
 
     // Fixed-size planar reflection, independent of the window resolution.
-    static constexpr VkExtent2D kMirrorSize{512, 768};
+    // The reflection is rendered at about the size the mirror covers on screen, up to this.
+    static constexpr VkExtent2D kMirrorMaxSize{1024, 1536};
     Image                       d_mirrorColor;
     Image                       d_mirrorDepth;
     std::array<Image, 2>        d_mirrorDiscard; // the scene shaders' sky light outputs, unused
@@ -165,6 +168,7 @@ class Renderer
     glm::vec2                   d_mirrorHalfSize{0.0f};
     glm::mat4                   d_mirrorViewProj{1.0f};
     bool                        d_mirrorVisible = false;
+    VkExtent2D                  d_mirrorExtent{256, 384}; // the part of the textures in use
 
     // Screen-sized targets, recreated on resize; bindless slots stay the same.
     Image    d_hdrTarget;
@@ -190,9 +194,10 @@ class Renderer
     // Atmosphere lookup tables and volumetric clouds (rebuilt every frame).
     Image     d_transmittanceLut;
     Image     d_skyViewLut;
-    Image     d_cloudTarget; // half resolution, resized with the screen
-    Image     d_cloudNoise;  // tileable 3D noise as a texture array
-    Image     d_cloudShadow; // top-down: sunlight let through by the clouds
+    Image     d_cloudTarget;      // half resolution, resized with the screen
+    Image     d_cloudNoise;       // tileable 3D noise as a texture array
+    Image     d_cloudShadow;      // top-down: sunlight let through by the clouds
+    Image     d_cloudEnvironment; // octahedral: the clouds in every direction
     uint32_t  d_transmittanceTexture = kInvalidIndex;
     uint32_t  d_transmittanceStorage = kInvalidIndex;
     uint32_t  d_skyViewTexture = kInvalidIndex;
@@ -201,6 +206,8 @@ class Renderer
     uint32_t  d_cloudStorage = kInvalidIndex;
     uint32_t  d_cloudNoiseIndex = kInvalidIndex;
     uint32_t  d_cloudShadowTexture = kInvalidIndex;
+    uint32_t  d_cloudEnvironmentTexture = kInvalidIndex;
+    uint32_t  d_cloudEnvironmentStorage = kInvalidIndex;
     uint32_t  d_cloudShadowStorage = kInvalidIndex;
     VkSampler d_repeatSampler = VK_NULL_HANDLE;
     uint32_t  d_repeatSamplerIndex = 0;
