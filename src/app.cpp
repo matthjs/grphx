@@ -861,6 +861,8 @@ int run(AppOptions const &options)
             devState.frameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devState.passTimings = renderer.passTimings();
+            devState.ev100 = renderer.ev100();
+            devState.meteredEv100 = renderer.meteredEv100();
             devState.shadersCompiling = renderer.shadersCompiling();
             cpuProfile.start();
             devUI.build(devState);
@@ -938,6 +940,10 @@ int run(AppOptions const &options)
                     renderer.sceneDraws(),
                     renderer.shadowDraws(),
                     draws.size());
+                log::info(
+                    "  exposure: EV100 {:.2f} (scene meters {:.2f})",
+                    renderer.ev100(),
+                    renderer.meteredEv100());
                 cpuProfile.log();
                 for (gfx::PassTiming const &step : renderer.cpuTimings())
                     log::info("    {:<16} {:6.3f} ms", step.name, step.milliseconds);

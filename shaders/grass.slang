@@ -289,9 +289,10 @@ SceneOutput fragmentMain(VSOut input)
     float fog = fogAmount(scene, input.worldPos);
     LitSurface lit;
     lit.direct = lerp(input.color * direct, fogColor(scene, input.worldPos), fog);
-    lit.diffuse = input.color * ambientLight(scene, n) * (1.0 - fog);
+    lit.reflectance = input.color * (1.0 - fog);
+    lit.diffuse = ambientLight(scene, n) * lit.reflectance;
     lit.specular = float3(0.0);
     lit.nv = saturate(dot(n, toCamera));
     lit.roughness = 1.0;
-    return sceneOutput(scene, lit);
+    return sceneOutput(scene, lit, n);
 }

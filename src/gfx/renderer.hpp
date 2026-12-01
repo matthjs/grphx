@@ -78,7 +78,7 @@ class Renderer
     static constexpr uint32_t   kFramesInFlight = 2;
     static constexpr VkFormat   kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat   kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr VkFormat   kAoFormat = VK_FORMAT_R16_SFLOAT;
+    static constexpr VkFormat   kAoFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // bounce + visibility
     static constexpr uint32_t   kCascadeCount = 4;
     static constexpr uint32_t   kShadowResolution = 2048;
     static constexpr uint32_t   kMaxJoints = 4096;
@@ -104,6 +104,7 @@ class Renderer
         Scene,
         Grass,
         AmbientOcclusion,
+        IndirectLight,
         Water,
         Bloom,
         Present,
@@ -123,6 +124,7 @@ class Renderer
         Buffer          joints;        // per-frame skinning matrices
         Buffer          grassBlades;   // visible blades, written by grass culling
         Buffer          grassCommands; // one indirect draw per grass ring
+        Buffer          exposure;      // this frame's exposure, copied back for the CPU
     };
 
     struct Pipelines
@@ -136,7 +138,9 @@ class Renderer
         VkPipeline    grassCulling = VK_NULL_HANDLE;
         VkPipeline    shadowMesh = VK_NULL_HANDLE;
         VkPipeline    shadowSkinned = VK_NULL_HANDLE;
-        VkPipeline    ambientOcclusion = VK_NULL_HANDLE;
+        VkPipeline    ambientOcclusion = VK_NULL_HANDLE; // SSAO
+        VkPipeline    ambientOcclusionBitmask = VK_NULL_HANDLE;
+        VkPipeline    exposure = VK_NULL_HANDLE;
         VkPipeline    bloomDownsample = VK_NULL_HANDLE;
         VkPipeline    bloomUpsample = VK_NULL_HANDLE;
         VkPipeline    transmittanceLut = VK_NULL_HANDLE;
@@ -155,14 +159,14 @@ class Renderer
         WavePipelines waves;
     };
 
-    // Where a planar reflection is rendered. The scene shaders write three colour outputs; a
+    // Where a planar reflection is rendered. The scene shaders write four colour outputs; a
     // reflection keeps only the first and discards the others (its shaders put all light
     // there).
     struct ReflectionTargets
     {
         Image                color; // with a mip chain if blurred for rough surfaces
         VkImageView          colorTarget = VK_NULL_HANDLE; // its mip 0, rendered into
-        std::array<Image, 2> discard;
+        std::array<Image, 3> discard;
         Image                depth;
     };
 
@@ -230,10 +234,21 @@ class Renderer
     uint32_t d_aoStorageIndex = kInvalidIndex;
     uint32_t d_hdrStorageIndex = kInvalidIndex;
     // Sky light, kept apart until ambient occlusion is known (shaders/indirect.slang).
-    Image    d_indirectDiffuse;  // rgb: diffuse sky light, a: n.v
-    Image    d_indirectSpecular; // rgb: sky reflection, a: roughness
+    Image    d_indirectDiffuse;     // rgb: diffuse sky light, a: n.v
+    Image    d_indirectSpecular;    // rgb: sky reflection, a: roughness
+    Image    d_indirectReflectance; // rgb: diffuse reflectance, for the bounce light
     uint32_t d_indirectDiffuseIndex = kInvalidIndex;
     uint32_t d_indirectSpecularIndex = kInvalidIndex;
+    uint32_t d_indirectReflectanceIndex = kInvalidIndex;
+
+    // Exposure (shaders/exposure.slang). The GPU meters and eases it; the scene's lights are
+    // multiplied by the last exposure the CPU read back (pre-exposure), so the HDR image stays
+    // within half-float range. Present applies what changed since.
+    Buffer d_exposure;           // ExposureState, kept on the GPU between frames
+    float  d_preExposure = 0.0f; // this frame's; 0 until the first frame sets it
+    float  d_ev100 = 15.0f;      // last read back, for the dev panel
+    float  d_meteredEv100 = 15.0f;
+    float  d_lastTime = 0.0f;
 
     // Bloom: a half-resolution chain of mips, each half the size of the previous one.
     Image                               d_bloom;
@@ -324,9 +339,10 @@ class Renderer
         {"Reflections", 0.0f},
         {"Scene", 0.0f},
         {"Grass", 0.0f},
-        {"AO + sky light", 0.0f},
+        {"Ambient occlusion", 0.0f},
+        {"Indirect light", 0.0f},
         {"Water", 0.0f},
-        {"Bloom", 0.0f},
+        {"Exposure + bloom", 0.0f},
         {"Present + UI", 0.0f},
     }};
     // CPU time inside render(), per step (milliseconds, last frame).
@@ -368,6 +384,9 @@ class Renderer
         // Draw calls in the last frame after frustum culling: camera, and all shadow cascades.
         uint32_t sceneDraws() const { return d_sceneDraws; }
         uint32_t shadowDraws() const { return d_shadowDraws; }
+        // The exposure in use and the one the scene asks for (EV100), as last read back.
+        float ev100() const { return d_ev100; }
+        float meteredEv100() const { return d_meteredEv100; }
 
     private:
         void createRenderTargets(VkExtent2D extent);
@@ -412,6 +431,8 @@ class Renderer
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);
+        void recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
+        void readExposure(Frame const &frame, RenderSettings const &settings);
         void createEnvironmentResources();
         void recordIndirect(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);

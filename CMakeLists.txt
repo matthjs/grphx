@@ -44,13 +44,13 @@ add_executable(grphx
 target_include_directories(grphx PRIVATE src)
 
 target_link_libraries(grphx PRIVATE
+    imgui
     Vulkan::Vulkan
     Slang::Slang
     SDL3::SDL3-static
     glm::glm
     GPUOpen::VulkanMemoryAllocator
     vk-bootstrap::vk-bootstrap
-    imgui
     stb
     Tracy::TracyClient
     Jolt

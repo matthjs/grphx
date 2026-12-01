@@ -5,6 +5,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <charconv>
+#include <exception>
 #include <string>
 #include <string_view>
 
@@ -24,7 +25,8 @@ void printUsage()
         "  --autopilot           the player runs and jumps on its own (testing)\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
-        "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion\n"
+        "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
+        "                        5 cloud shadows, 6 white furnace, 7 bounce light\n"
         "  --start-at-landmark   start next to the tea table\n"
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
@@ -39,6 +41,7 @@ void printUsage()
 } // namespace
 
 int main(int argc, char **argv)
+try
 {
     grphx::AppOptions options;
 #ifdef NDEBUG
@@ -103,4 +106,16 @@ int main(int argc, char **argv)
         options.frameLimit = 60;
 
     return grphx::run(options);
+}
+catch (std::exception const &error)
+{
+    try
+    {
+        grphx::log::error("{}", error.what());
+        return 1;
+    }
+    catch (...)
+    {
+        return 1; // Even if reporting the error failed, return a failure status.
+    }
 }

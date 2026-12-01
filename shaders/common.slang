@@ -15,7 +15,7 @@ public struct SceneData
     public float4x4 invViewProj;
     public float4 cameraPos;
     public float4 sunDir;    // xyz: direction towards the sun
-    public float4 sunColor;  // rgb: color * intensity, above the atmosphere
+    public float4 sunColor;  // rgb: color * illuminance (lux) * pre-exposure, above the atmosphere
     public float4 groundColor; // light bounced up from the ground
     public float4 player;   // xyz: player position, w: grass interaction radius (0 = none)
     public float4 lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
@@ -98,15 +98,57 @@ public float4 fullscreenTriangle(uint vertexId, out float2 uv)
     return float4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// Half-resolution ambient occlusion with a small blur: four bilinear taps cover a 4x4 pixel area.
-public float blurredAo(Texture2D ao, SamplerState linear, float2 uv)
+// Two quantized octahedral coordinates fit in 10 bits. Binary16 stores 1024..2047 exactly,
+// reserving alpha values below 1024 for pixels without a diffuse bounce normal.
+public static const uint kBounceNormalBits = 5;
+public static const uint kBounceNormalBase = 1u << (2u * kBounceNormalBits);
+public static const uint kBounceNormalMask = (1u << kBounceNormalBits) - 1u;
+
+// Matches ExposureState in renderer.cpp. Exposure maps cd/m² to the camera's image values.
+public struct ExposureState
 {
-    float width;
-    float height;
+    public float ev100;
+    public float exposure;
+    public float valid;
+    public float metered;
+};
+
+// Reverse-Z depth differences reject taps on a different surface.
+public float aoTapWeight(float center, float tapDepth, int2 offset)
+{
+    float difference = abs(tapDepth - center) / max(tapDepth, center);
+    float2 spatial = 1.0 - abs(float2(offset)) * 0.25;
+    return spatial.x * spatial.y * (1.0 - smoothstep(0.01, 0.04, difference));
+}
+
+// Upsample the half-resolution AO with a depth-aware tent filter. Depth is reverse-Z, so
+// relative depth differences also reject surfaces at a different relative view distance.
+public float4 filteredAo(Texture2D ao, Texture2D depth, int2 pixel)
+{
+    float4 open = float4(0.0, 0.0, 0.0, 1.0);
+    float center = depth.Load(int3(pixel, 0)).r;
+    if (center <= 0.0)
+        return open;
+
+    uint width;
+    uint height;
     ao.GetDimensions(width, height);
-    float2 texel = 1.0 / float2(width, height);
-    return 0.25 * (ao.SampleLevel(linear, uv + texel * float2(-1.0, -1.0), 0.0).r
-                   + ao.SampleLevel(linear, uv + texel * float2(1.0, -1.0), 0.0).r
-                   + ao.SampleLevel(linear, uv + texel * float2(-1.0, 1.0), 0.0).r
-                   + ao.SampleLevel(linear, uv + texel * float2(1.0, 1.0), 0.0).r);
+    int2 maxTap = int2(width, height) - 1;
+    int2 origin = min(pixel / 2, maxTap);
+    float4 sum = float4(0.0);
+    float weights = 0.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            int2 tap = origin + int2(x, y);
+            if (any(tap < 0) || any(tap > maxTap))
+                continue;
+            float tapDepth = depth.Load(int3(tap * 2, 0)).r;
+            float weight = aoTapWeight(center, tapDepth, tap * 2 - pixel);
+            sum += ao.Load(int3(tap, 0)) * weight;
+            weights += weight;
+        }
+    }
+    return weights > 0.0 ? sum / weights : open;
 }

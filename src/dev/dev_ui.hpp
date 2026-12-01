@@ -26,6 +26,8 @@ struct DevModeState
     float                             frameMs = 0.0f; // paced: whole display refreshes with vsync
     float                             gpuFrameMs = 0.0f;
     std::span<gfx::PassTiming const>  passTimings;
+    float                             ev100 = 0.0f; // exposure in use
+    float                             meteredEv100 = 0.0f; // what the scene asks for
     bool                              autoReloadShaders = true;
     bool                              shadersCompiling = false;
     std::function<void()> reloadShaders;

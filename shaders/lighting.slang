@@ -14,15 +14,17 @@ static const int kSkyIrradianceBit = 1;      // SceneData::skyLighting
 static const int kSkyReflectionsBit = 2;
 static const int kSplitIndirectBit = 4;
 static const int kEonDiffuseBit = 8;
+static const int kBounceNormalBit = 32;
 public static const int kNoSunDiskBit = 16; // the water reflection: the water draws its own sun
 
 // What the scene pass writes. Sky light goes to its own targets so a later pass can apply
 // ambient occlusion to it alone: occlusion blocks light from the sky, not from the sun.
 public struct SceneOutput
 {
-    public float4 color : SV_Target0;    // sunlight, fog and everything that isn't occluded
+    public float4 color : SV_Target0; // rgb: sunlight and fog, a: packed bounce normal when used
     public float4 diffuse : SV_Target1;  // rgb: diffuse sky light, a: n.v
     public float4 specular : SV_Target2; // rgb: sky reflection, a: roughness
+    public float4 reflectance : SV_Target3; // rgb: diffuse reflectance, for bounce light
 };
 
 // Light with no sky part (the sky itself, debug views, the mirror glass).
@@ -32,6 +34,7 @@ public SceneOutput unlitOutput(float3 color)
     output.color = float4(color, 1.0);
     output.diffuse = float4(0.0);
     output.specular = float4(0.0);
+    output.reflectance = float4(0.0);
     return output;
 }
 
@@ -41,18 +44,26 @@ public struct LitSurface
     public float3 direct;   // sunlight plus fog
     public float3 diffuse;  // sky light, already dimmed by fog
     public float3 specular; // sky reflection, already dimmed by fog
+    public float3 reflectance; // how much light arriving from all around it reflects diffusely
     public float nv;
     public float roughness;
 };
 
-public SceneOutput sceneOutput(SceneData scene, LitSurface lit)
+public SceneOutput sceneOutput(SceneData scene, LitSurface lit, float3 normal)
 {
     if ((scene.skyLighting & kSplitIndirectBit) == 0) // no occlusion pass follows (the mirror)
         return unlitOutput(lit.direct + lit.diffuse + lit.specular);
     SceneOutput output;
     output.color = float4(lit.direct, 1.0);
+    if ((scene.skyLighting & kBounceNormalBit) != 0)
+    {
+        float2 oct = saturate(octahedralEncode(normal)) * float(kBounceNormalMask);
+        uint2 coords = uint2(round(oct));
+        output.color.a = float(kBounceNormalBase + (coords.x | (coords.y << kBounceNormalBits)));
+    }
     output.diffuse = float4(lit.diffuse, lit.nv);
     output.specular = float4(lit.specular, lit.roughness);
+    output.reflectance = float4(lit.reflectance, 1.0);
     return output;
 }
 
@@ -244,11 +255,12 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     float fog = fogAmount(scene, worldPos);
     LitSurface lit;
     lit.direct = lerp(sunLight(scene) * shadow * reflectedSun(style, input), fogColor(scene, worldPos), fog);
-    lit.diffuse = ambientLight(scene, n) * reflectedSky(style, input) * (1.0 - fog);
+    lit.reflectance = reflectedSky(style, input) * (1.0 - fog);
+    lit.diffuse = ambientLight(scene, n) * lit.reflectance;
     lit.specular = float3(0.0);
     if (style == 3 && (scene.skyLighting & kSkyReflectionsBit) != 0)
         lit.specular = skyReflection(scene, input) * (1.0 - fog);
     lit.nv = nv;
     lit.roughness = roughness;
-    return sceneOutput(scene, lit);
+    return sceneOutput(scene, lit, n);
 }

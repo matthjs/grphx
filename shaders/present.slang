@@ -3,14 +3,16 @@ import common;
 
 struct PresentPush
 {
-    uint hdrTexture;  // bindless index
-    uint sampler;     // bindless index
-    float exposure;
+    ExposureState *exposure; // this frame's, from the exposure pass
+    uint hdrTexture;    // bindless index
+    uint sampler;       // bindless index
+    float preExposure;  // the scene's lights were multiplied by this already
     int tonemapper;   // matches Tonemapper in src/gfx/render_settings.hpp
     int encodeSrgb;
     float saturation;
     uint aoTexture;
-    int aoMode; // 2: show AO only (it is applied to the sky light by indirect.slang)
+    uint depthTexture;
+    int aoMode; // 2: show AO only, 3: bounce light only (indirect.slang applies both)
     uint bloomTexture;
     float bloomStrength; // 0: off
     float warmth;
@@ -88,14 +90,23 @@ float3 linearToSrgb(float3 c)
 [shader("fragment")]
 float4 fragmentMain(VSOut input) : SV_Target
 {
-    float3 hdr = gTextures[push.hdrTexture].Sample(gSamplers[push.sampler], input.uv).rgb * push.exposure;
-    if (push.aoMode == 2)
-        return float4(blurredAo(gTextures[push.aoTexture], gSamplers[push.sampler], input.uv).xxx, 1.0);
+    // The scene is pre-exposed; only the change since then is left to apply.
+    float exposure = push.exposure[0].exposure / push.preExposure;
+    float3 hdr =
+        gTextures[push.hdrTexture].Sample(gSamplers[push.sampler], input.uv).rgb * exposure;
+    if (push.aoMode != 0)
+    {
+        float4 ao = filteredAo(gTextures[push.aoTexture], gTextures[push.depthTexture],
+                               int2(input.position.xy));
+        if (push.aoMode == 2)
+            return float4(ao.aaa, 1.0);
+        hdr = ao.rgb * exposure;
+    }
     if (push.bloomStrength > 0.0)
     {
         // Mip 0 holds the sum of all bloom mips: average it, then mix it in.
         float3 bloom = gTextures[push.bloomTexture].Sample(gSamplers[push.sampler], input.uv).rgb;
-        hdr = lerp(hdr, bloom * push.exposure / kBloomMips, push.bloomStrength);
+        hdr = lerp(hdr, bloom * exposure / kBloomMips, push.bloomStrength);
     }
     // White balance: warmer light, cooler shadows stay neutral.
     hdr *= float3(1.0 + push.warmth * 0.4, 1.0 + push.warmth * 0.1, 1.0 - push.warmth * 0.5);

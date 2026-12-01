@@ -41,7 +41,13 @@ enum class DebugView : int
     Shadows = 3, // shadow factor, tinted per cascade
     AmbientOcclusion = 4,
     CloudShadows = 5, // sunlight let through by the clouds
-    Furnace = 6       // white surfaces under a uniform white sky: energy errors stand out
+    Furnace = 6,      // white surfaces under a uniform white sky: energy errors stand out
+    BounceLight = 7   // light reflected onto surfaces by nearby ones (visibility bitmask AO)
+};
+enum class AoMethod : int
+{
+    Ssao = 0,              // classic hemisphere samples against the depth buffer
+    VisibilityBitmask = 1, // horizon slices with thickness, plus one bounce of light
 };
 
 // Everything the dev mode can tweak live. Defaults: a bright, clear, dreamlike meadow.
@@ -57,7 +63,7 @@ struct RenderSettings
     float     sunAzimuthDegrees = 35.0f;
     float     sunElevationDegrees = 48.0f;
     glm::vec3 sunColor{1.0f, 0.97f, 0.94f}; // above the atmosphere; it reddens on the way down
-    float     sunIntensity = 3.2f;
+    float     sunIlluminance = 128000.0f; // lux above the atmosphere
     float     skyLightIntensity = 1.0f; // ambient light from the sky dome
     bool      skyIrradiance = true; // sky light integrated over the sky (SH), not two samples
     bool      skyReflections = true; // PBR shading: surfaces mirror the sky, blurred by roughness
@@ -80,9 +86,22 @@ struct RenderSettings
     float shadowSoftness = 1.0f;   // filter radius in shadow map texels
 
     // Ambient occlusion (screen space)
-    bool  ambientOcclusion = true;
-    float aoRadius = 0.9f; // metres
-    float aoStrength = 0.85f;
+    bool     ambientOcclusion = true;
+    AoMethod aoMethod = AoMethod::VisibilityBitmask;
+    float    aoRadius = 1.2f;    // metres
+    float    aoStrength = 0.85f;
+    float    aoThickness = 0.5f; // metres: how deep the visibility bitmask assumes surfaces are
+    float    bounceLight = 1.0f; // light reflected between nearby surfaces (visibility bitmask)
+
+    // Exposure, as a camera would set it. EV100 15 is a sunny day ("sunny 16"). The stylized
+    // sky (skyBrightness) lights the meadow about 2.7 EV brighter than a real one; the default
+    // compensation brings that back to the intended look, at about EV100 15.
+    bool  autoExposure = true;
+    float exposureCompensation = 2.7f; // EV: positive brightens
+    float manualEv100 = 17.7f;         // when auto exposure is off (before compensation)
+    float minEv100 = 10.0f;            // the metered value stays within this range
+    float maxEv100 = 20.0f;
+    float adaptationSpeed = 1.5f;      // per second; brightening scenes adapt twice as fast
 
     // Grass
     bool  grass = true;
@@ -120,7 +139,6 @@ struct RenderSettings
     bool         eonDiffuse = true; // PBR: energy-preserving Oren-Nayar instead of Lambert diffuse
     DebugView    debugView = DebugView::Lit;
     Tonemapper   tonemapper = Tonemapper::AgX;
-    float        exposure = 1.0f;
     float        saturation = 1.0f;
     bool         wireframe = false;
     bool         vsync = true;

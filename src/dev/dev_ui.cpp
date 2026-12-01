@@ -254,7 +254,8 @@ void DevUI::renderingPanel(DevModeState &state)
             "Shadows",
             "Ambient occlusion",
             "Cloud shadows",
-            "White furnace"};
+            "White furnace",
+            "Bounce light"};
         int view = static_cast<int>(s.debugView);
         if (ImGui::Combo("Debug view", &view, views, IM_ARRAYSIZE(views)))
             s.debugView = static_cast<gfx::DebugView>(view);
@@ -264,7 +265,22 @@ void DevUI::renderingPanel(DevModeState &state)
         int tonemapper = static_cast<int>(s.tonemapper);
         if (ImGui::Combo("Tonemapper", &tonemapper, tonemappers, IM_ARRAYSIZE(tonemappers)))
             s.tonemapper = static_cast<gfx::Tonemapper>(tonemapper);
-        ImGui::SliderFloat("Exposure", &s.exposure, 0.1f, 4.0f);
+        ImGui::Checkbox("Auto exposure", &s.autoExposure);
+        ImGui::SameLine();
+        ImGui::TextDisabled("EV100 %.1f (meter %.1f)", state.ev100, state.meteredEv100);
+        ImGui::SliderFloat(
+            "Exposure compensation", &s.exposureCompensation, -4.0f, 4.0f, "%.1f EV");
+        if (s.autoExposure)
+        {
+            ImGui::SliderFloat("Min EV100", &s.minEv100, 0.0f, 24.0f, "%.1f");
+            ImGui::SliderFloat("Max EV100", &s.maxEv100, 0.0f, 24.0f, "%.1f");
+            ImGui::SliderFloat("Adaptation speed", &s.adaptationSpeed, 0.1f, 10.0f);
+        }
+        else
+        {
+            ImGui::SliderFloat("EV100", &s.manualEv100, 0.0f, 24.0f, "%.1f");
+            ImGui::SetItemTooltip("Before compensation. Sunny day: 15, overcast: 12, indoors: 8");
+        }
         ImGui::SliderFloat("Saturation", &s.saturation, 0.0f, 2.0f);
     }
 
@@ -278,7 +294,13 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Sun azimuth", &s.sunAzimuthDegrees, -180.0f, 180.0f);
         ImGui::SliderFloat("Sun elevation", &s.sunElevationDegrees, -10.0f, 90.0f);
         ImGui::ColorEdit3("Sun color", glm::value_ptr(s.sunColor));
-        ImGui::SliderFloat("Sun intensity", &s.sunIntensity, 0.0f, 10.0f);
+        ImGui::SliderFloat(
+            "Sun illuminance",
+            &s.sunIlluminance,
+            1000.0f,
+            200000.0f,
+            "%.0f lux",
+            ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("Sky light", &s.skyLightIntensity, 0.0f, 2.0f);
         ImGui::SliderFloat(
             "Fog density", &s.fogDensity, 0.0f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
@@ -297,8 +319,20 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Shadow distance", &s.shadowDistance, 20.0f, 400.0f);
         ImGui::SliderFloat("Shadow softness", &s.shadowSoftness, 0.0f, 4.0f);
         ImGui::Checkbox("Ambient occlusion", &s.ambientOcclusion);
+        char const *aoMethods[] = {"SSAO", "Visibility bitmask"};
+        int aoMethod = static_cast<int>(s.aoMethod);
+        if (ImGui::Combo("AO method", &aoMethod, aoMethods, IM_ARRAYSIZE(aoMethods)))
+            s.aoMethod = static_cast<gfx::AoMethod>(aoMethod);
         ImGui::SliderFloat("AO radius", &s.aoRadius, 0.1f, 3.0f);
         ImGui::SliderFloat("AO strength", &s.aoStrength, 0.0f, 2.0f);
+        if (s.aoMethod == gfx::AoMethod::VisibilityBitmask)
+        {
+            ImGui::SliderFloat("AO thickness", &s.aoThickness, 0.05f, 2.0f);
+            ImGui::SetItemTooltip(
+                "How deep surfaces are assumed to be behind what the depth "
+                "buffer shows");
+            ImGui::SliderFloat("Bounce light", &s.bounceLight, 0.0f, 2.0f);
+        }
         ImGui::Checkbox("Grass", &s.grass);
         ImGui::SliderFloat("Grass density", &s.grassDensity, 0.1f, 2.0f);
         ImGui::SliderFloat("Grass height", &s.grassHeight, 0.05f, 1.5f);
