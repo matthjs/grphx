@@ -97,7 +97,6 @@ glm::vec3 Terrain::normalAt(float x, float z) const
 
 gfx::MeshData Terrain::buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chunkQuads) const
 {
-    PerlinNoise const colorNoise(d_settings.seed + 7);
     uint32_t const n = d_settings.samples;
     uint32_t const x0 = chunkX * chunkQuads;
     uint32_t const z0 = chunkZ * chunkQuads;
@@ -105,11 +104,6 @@ gfx::MeshData Terrain::buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chu
     uint32_t const z1 = std::min(z0 + chunkQuads, n - 1);
     uint32_t const width = x1 - x0 + 1;
     gfx::MeshData mesh;
-
-    glm::vec3 const lushGrass(0.08f, 0.26f, 0.03f);
-    glm::vec3 const brightGrass(0.14f, 0.32f, 0.05f);
-    glm::vec3 const dryGrass(0.18f, 0.30f, 0.06f);
-    glm::vec3 const dirt(0.22f, 0.20f, 0.11f);
 
     for (uint32_t z = z0; z <= z1; ++z)
     {
@@ -120,18 +114,12 @@ gfx::MeshData Terrain::buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chu
             float const h = sample(static_cast<int>(x), static_cast<int>(z));
             glm::vec3 const normal = normalAt(wx, wz);
 
-            // Grass color varies in patches; steep slopes show dirt.
-            float const patch = colorNoise.fbm(wx / 40.0f, wz / 40.0f, 3) * 0.5f + 0.5f;
-            float const dry =
-                std::clamp(colorNoise.fbm(wx / 90.0f + 50.0f, wz / 90.0f, 2) * 1.5f, 0.0f, 1.0f);
-            glm::vec3 color =
-                glm::mix(lushGrass, brightGrass, std::clamp(patch * 1.4f - 0.2f, 0.0f, 1.0f));
-            color = glm::mix(color, dryGrass, dry * 0.6f);
+            // Alpha 0: meadow ground, coloured in the shader (meadow.slang); red = bare dirt on
+            // steep slopes.
             float const steep = std::clamp((1.0f - normal.y - 0.3f) * 3.0f, 0.0f, 0.7f);
-            color = glm::mix(color, dirt, steep);
+            glm::vec4 const color(steep, 0.0f, 0.0f, 0.0f);
 
-            mesh.vertices.push_back(
-                {glm::vec4(wx, h, wz, 1.0f), glm::vec4(normal, 0.0f), glm::vec4(color, 1.0f)});
+            mesh.vertices.push_back({glm::vec4(wx, h, wz, 1.0f), glm::vec4(normal, 0.0f), color});
         }
     }
 

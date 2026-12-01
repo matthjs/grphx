@@ -1,6 +1,7 @@
 // Static geometry. Vertices are fetched through a GPU pointer ("vertex pulling"), no vertex buffers bound.
 import common;
 import lighting;
+import meadow;
 
 struct MeshPush
 {
@@ -16,7 +17,7 @@ struct VSOut
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
     float3 normal : NORMAL0;
-    float3 color : COLOR0;
+    float4 color : COLOR0;
 };
 
 [shader("vertex")]
@@ -30,7 +31,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.position = mul(scene.viewProj, world);
     output.worldPos = world.xyz;
     output.normal = mul(push.model, float4(v.normal.xyz, 0.0)).xyz;
-    output.color = v.color.rgb;
+    output.color = v.color;
     return output;
 }
 
@@ -38,7 +39,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     SceneData scene = push.scene[0];
-    return float4(shadeSurface(scene, input.color, input.normal, input.worldPos), 1.0);
+    float3 albedo = input.color.rgb;
+    // Alpha 0 marks meadow ground (the terrain): coloured by the shared meadow field, darker where
+    // it shows between the grass roots, and red holds how much bare dirt a steep slope shows.
+    if (input.color.a < 0.5)
+    {
+        float distance = length(input.worldPos - scene.cameraPos.xyz);
+        float3 ground = meadowColor(input.worldPos.xz) * lerp(0.62, 0.82, smoothstep(60.0, 170.0, distance));
+        albedo = lerp(ground, float3(0.22, 0.20, 0.11), input.color.r);
+    }
+    return float4(shadeSurface(scene, albedo, input.normal, input.worldPos), 1.0);
 }
 
 // Shadow map: depth only, from the sun's point of view.

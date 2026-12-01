@@ -7,6 +7,7 @@ import common;
 import atmosphere;
 import lighting;
 import shadows;
+import meadow;
 
 // One visible blade, written by cullMain.
 struct Blade
@@ -44,6 +45,7 @@ struct VSOut
     float3 normal : NORMAL0;
     float3 color : COLOR0;
     float height : TEXCOORD0; // 0 at the root, 1 at the tip
+    float flower : TEXCOORD1; // 1 on flower heads
 };
 
 uint hash(uint x)
@@ -80,10 +82,14 @@ float terrainHeight(float2 xz)
     return lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
 }
 
-// Large, slow patches: lusher and drier areas across the meadow.
-float meadowPatch(float2 xz)
+// Surface normal of the terrain: blades are lit as part of the hill, so the field reads as one
+// soft surface instead of thousands of separately shaded blades.
+float3 terrainNormal(float2 xz)
 {
-    return sin(xz.x * 0.045 + sin(xz.y * 0.06) * 2.0) * sin(xz.y * 0.038 + 1.7) * 0.5 + 0.5;
+    float e = 0.75;
+    float dx = terrainHeight(xz + float2(e, 0.0)) - terrainHeight(xz - float2(e, 0.0));
+    float dz = terrainHeight(xz + float2(0.0, e)) - terrainHeight(xz - float2(0.0, e));
+    return normalize(float3(-dx, 2.0 * e, -dz));
 }
 
 // Which blade corner this vertex is: level 0..segments (segments = tip), side -1 / +1 (0 at tip).
@@ -161,19 +167,19 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float ringScale = float(blade.packed >> 24) / 255.0;
 
     // --- Blade shape ---
-    float patch = meadowPatch(rootXZ);
-    // Little per-blade variation: the field should read as one soft surface, not as noise.
-    float height = push.blade.y * lerp(0.8, 1.2, random(seed, 3)) * lerp(0.9, 1.1, patch)
-        * ringScale;
+    // Clumps: blades grow in tufts, tallest in the middle and leaning outwards.
+    float2 clumpPos = rootXZ / 0.8;
+    float clump = valueNoise(clumpPos);
+    float2 clumpSlope = float2(valueNoise(clumpPos + float2(0.2, 0.0)), valueNoise(clumpPos + float2(0.0, 0.2))) - clump;
+    float height = push.blade.y * lerp(0.55, 1.35, clump) * lerp(0.85, 1.15, random(seed, 3)) * ringScale;
     float yaw = random(seed, 4) * 6.2831853;
     float3 across = float3(cos(yaw), 0.0, sin(yaw));
-    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.25, random(seed, 5));
+    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.2, random(seed, 5)) - clumpSlope * 2.5;
 
-    // Wind: slow travelling gusts plus a little per-blade flutter.
-    float2 windDirection = normalize(float2(1.0, 0.35));
-    float gust = sin(dot(rootXZ, windDirection) * 0.12 - scene.time * 1.6) * 0.5 + 0.5;
-    float flutter = sin(scene.time * 4.0 + random(seed, 6) * 6.2831853) * 0.12;
-    float2 wind = windDirection * push.blade.w * (0.1 + gust * 0.55 + flutter);
+    // Wind: gusts travel across the meadow as waves, plus a little per-blade flutter.
+    float gust = windGust(rootXZ, scene.time) * push.blade.w;
+    float flutter = sin(scene.time * 4.0 + random(seed, 6) * 6.2831853) * 0.08;
+    float2 wind = windDirection() * push.blade.w * (0.12 + flutter) + windDirection() * gust * 0.75;
 
     // The player pushes blades aside.
     float2 away = rootXZ - scene.player.xz;
@@ -191,47 +197,60 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     bladeCorner(vertexId, segments, level, side);
     float t = float(level) / float(segments);
 
-    // Some blades flower, mostly in patches: a taller stem with a colored head on top.
-    float flowerPatch = saturate(meadowPatch(rootXZ * 1.9 + 40.0) * 2.5 - 1.0);
-    bool flower = segments >= 4 && random(seed, 8) < push.flowers.x * flowerPatch * 1.5;
-    bool head = flower && level >= segments - 1;
+    // Some blades flower, mostly in patches: a stem with a small round head facing the camera.
+    float flowerPatch = saturate(valueNoise(rootXZ / 9.0 + 40.0) * 3.0 - 1.6);
+    bool flower = segments >= 4 && random(seed, 8) < push.flowers.x * flowerPatch * 4.0;
     // Curve: the tip moves along `bend` quadratically; bent blades get shorter.
     float bendLength = saturate(length(bend));
     float3 offset = float3(bend.x, 0.0, bend.y) * height * t * t;
     float3 center = root + float3(0.0, height * t * (1.0 - 0.4 * bendLength * t), 0.0) + offset;
-    float halfWidth = push.blade.x * 0.5 * (1.0 - t * 0.9);
+    // Slightly wider in the middle, then tapering to a sharp tip.
+    float halfWidth = push.blade.x * 0.5 * (1.0 - t * t) * lerp(1.0, 1.25, sin(t * 3.14159));
+    float3 position = center + across * side * halfWidth;
+    output.flower = 0.0;
     if (flower)
     {
-        center.y += height * 0.1 * t; // flowers peek just above the grass
-        halfWidth = head ? (level == segments ? 0.0 : 0.018) : push.blade.x * 0.25;
+        // The stem ends two levels below the tip; the last two levels form the head, a small
+        // diamond facing the camera.
+        float stemT = float(segments - 2) / float(segments);
+        float stemHeight = height * 1.15;
+        float3 stemTop = root + float3(0.0, stemHeight * stemT, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * stemT * stemT * 0.6;
+        float3 toCamera = normalize(scene.cameraPos.xyz - stemTop);
+        float3 right = normalize(cross(float3(0.0, 1.0, 0.0), toCamera));
+        float radius = 0.032 * ringScale;
+        if (level + 2 <= segments)
+        {
+            float stemFraction = t / stemT;
+            float3 stem = root + float3(0.0, stemHeight * t, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * t * t * 0.6;
+            position = stem + across * side * push.blade.x * 0.12 * (1.0 - stemFraction * 0.5);
+            if (level + 2 == segments)
+                position = stemTop + right * side * 0.004;
+        }
+        else
+        {
+            float up = level == segments ? 2.0 : 1.0;
+            position = stemTop + float3(0.0, radius * up, 0.0) + right * side * (level == segments ? 0.0 : radius);
+            output.flower = 1.0;
+        }
     }
-    float3 position = center + across * side * halfWidth;
 
-    // Normal: across x along the blade, facing the camera, tilted up for a soft look.
-    float3 along = normalize(float3(bend.x * 2.0 * t, 1.0 - 0.8 * bendLength * t, bend.y * 2.0 * t));
-    float3 normal = normalize(cross(across, along));
-    if (dot(normal, scene.cameraPos.xyz - root) < 0.0)
-        normal = -normal;
-    // Mostly pointing up: neighbouring blades shade alike, which keeps the field calm.
-    normal = normalize(lerp(normal, float3(0.0, 1.0, 0.0), 0.75));
-
-    // Color: a vivid green with gentle patches. Gusts bend the blades and catch the light,
-    // sending bright waves across the meadow.
-    float3 lush = float3(0.10, 0.34, 0.04);
-    float3 fresh = float3(0.20, 0.42, 0.06);
-    float3 tip = lerp(lush, fresh, patch) * lerp(0.94, 1.06, random(seed, 7));
-    tip *= 1.0 + 0.35 * gust * push.blade.w * t;
-    output.color = lerp(tip * 0.55, tip, t);
-    if (head)
+    // Colour: the meadow's colour field at the tip, darker and bluer towards the dense roots.
+    // Gusts flatten the blades and show their lighter side: bright waves across the field.
+    float3 tip = meadowColor(rootXZ) * lerp(0.96, 1.04, random(seed, 7));
+    tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(gust) * t);
+    float3 rootColor = tip * float3(0.42, 0.48, 0.52);
+    output.color = lerp(rootColor, tip, pow(t, 0.8));
+    float3 normal = terrainNormal(rootXZ);
+    if (output.flower > 0.0)
     {
         float3 colors[4] = {
-            float3(0.95, 0.95, 0.90), // white
-            float3(0.95, 0.82, 0.35), // buttercup yellow
-            float3(0.95, 0.62, 0.72), // soft pink
-            float3(0.72, 0.62, 0.95), // lavender
+            float3(0.95, 0.93, 0.86), // white
+            float3(0.98, 0.80, 0.30), // buttercup yellow
+            float3(0.98, 0.60, 0.70), // soft pink
+            float3(0.70, 0.62, 0.98), // lavender
         };
-        uint pick = random(seed, 9) < 0.55 ? 0 : 1 + uint(random(seed, 10) * 2.99);
-        output.color = colors[pick] * 0.8;
+        uint pick = random(seed, 9) < 0.4 ? 0 : 1 + uint(random(seed, 10) * 2.99);
+        output.color = lerp(colors[pick], meadowColor(rootXZ), 0.2) * 0.8;
         normal = float3(0.0, 1.0, 0.0);
     }
 
@@ -254,13 +273,12 @@ float4 fragmentMain(VSOut input) : SV_Target
     if (scene.debugView == 5)
         return float4(cloudShadow(scene, input.worldPos).xxx, 1.0);
 
-    // Grass is thin: light passes through when looking towards the sun.
+    // Lit as part of the hill (soft wrap), plus light shining through the thin tips when looking
+    // towards the sun. The root-to-tip gradient is in the colour already.
     float3 toCamera = normalize(scene.cameraPos.xyz - input.worldPos);
-    float diffuse = saturate(dot(n, l)) * 0.7 + 0.3 * saturate(l.y);
-    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.4;
-    float occlusion = lerp(0.55, 1.0, input.height); // a bit darker near the ground
-
-    float3 direct = sunLight(scene) * (diffuse + translucency) * shadow * lerp(0.7, 1.0, input.height);
-    float3 color = input.color * (direct + ambientLight(scene, n) * occlusion);
+    float diffuse = saturate((dot(n, l) + 0.3) / 1.3);
+    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.35 * (1.0 - input.flower);
+    float3 direct = sunLight(scene) * (diffuse + translucency) * shadow;
+    float3 color = input.color * (direct + ambientLight(scene, n));
     return float4(applyFog(scene, color, input.worldPos), 1.0);
 }
