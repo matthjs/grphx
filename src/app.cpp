@@ -220,6 +220,22 @@ void applyWindowMode(SDL_Window *window, WindowMode mode)
         log::warn("Could not change the window mode: {}", SDL_GetError());
 }
 
+// The initial window size: 1600x900, scaled down to leave some room on smaller (laptop) screens.
+SDL_Point initialWindowSize()
+{
+    constexpr float kWidth = 1600.0f;
+    constexpr float kHeight = 900.0f;
+    constexpr float kScreenFraction = 0.8f;
+    SDL_Rect usable{};
+    if (not SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
+        return {static_cast<int>(kWidth), static_cast<int>(kHeight)};
+    float const scale = std::min(
+        {1.0f,
+         kScreenFraction * static_cast<float>(usable.w) / kWidth,
+         kScreenFraction * static_cast<float>(usable.h) / kHeight});
+    return {static_cast<int>(kWidth * scale), static_cast<int>(kHeight * scale)};
+}
+
 VkExtent2D windowPixelSize(SDL_Window *window)
 {
     int width = 0;
@@ -287,10 +303,11 @@ int run(AppOptions const &options)
     if (not SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         fatal(std::format("SDL_Init failed: {}", SDL_GetError()));
 
+    SDL_Point const windowSize = initialWindowSize();
     SDL_Window *window = SDL_CreateWindow(
         "grphx",
-        1600,
-        900,
+        windowSize.x,
+        windowSize.y,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (not window)
         fatal(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
