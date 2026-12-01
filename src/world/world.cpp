@@ -81,6 +81,7 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     d_spawn = {0.0f, d_terrain.heightAt(0.0f, -3.5f) + 0.2f, -3.5f};
 
     buildTeaParty(renderer);
+    buildMirror(renderer);
     buildRocks(renderer, seed);
     buildDynamicObjects(renderer);
     physics.system().OptimizeBroadPhase();
@@ -223,6 +224,37 @@ void World::buildTeaParty(gfx::Renderer &renderer)
         d_physics.addStatic(
             chairShape, position + glm::vec3(0, 0.47f, 0), glm::angleAxis(yaw, glm::vec3(0, 1, 0)));
     }
+}
+
+void World::buildMirror(gfx::Renderer &renderer)
+{
+    glm::vec2 constexpr kHalfSize{0.84f, 1.19f};
+    glm::vec3 const center{-3.0f, d_terrain.heightAt(-3.0f, 1.5f) + 1.32f, 1.5f};
+    glm::vec3 const brass{0.73f, 0.48f, 0.21f};
+    MeshBuilder frame;
+    frame.box({0, 0, 0.05f}, {kHalfSize.x, kHalfSize.y, 0.04f}, kTeaBlue);
+    for (float const side : {-1.0f, 1.0f})
+    {
+        float const x = side * (kHalfSize.x + 0.035f);
+        frame.box({x, -0.08f, 0}, {0.035f, kHalfSize.y + 0.13f, 0.06f}, brass);
+        frame.box({x, -1.30f, 0}, {0.095f, 0.06f, 0.21f}, kPorcelain);
+        frame.box({0, side * (kHalfSize.y + 0.025f), 0}, {kHalfSize.x, 0.025f, 0.05f}, brass);
+    }
+    glm::mat4 const model = placement(center, 0.0f, 1.0f);
+    d_statics.push_back({renderer.uploadMesh(frame.data()), model});
+    gfx::MeshData pane;
+    for (glm::vec2 const uv : {glm::vec2{0, 0}, glm::vec2{1, 0}, glm::vec2{0, 1}, glm::vec2{1, 1}})
+        pane.vertices.push_back(
+            {{(2.0f * uv.x - 1.0f) * kHalfSize.x, (1.0f - 2.0f * uv.y) * kHalfSize.y, 0, 1},
+             {0, 0, -1, 0},
+             {uv, 0, 2}});
+    pane.indices = {0, 1, 2, 2, 1, 3};
+    gfx::MeshId const glass = renderer.uploadMesh(pane);
+    d_statics.push_back({glass, model});
+    renderer.setMirror(glass, center, kHalfSize);
+    d_physics.addStatic(
+        createShape(JPH::BoxShapeSettings({kHalfSize.x + 0.07f, kHalfSize.y + 0.05f, 0.055f})),
+        center);
 }
 
 void World::buildDynamicObjects(gfx::Renderer &renderer)

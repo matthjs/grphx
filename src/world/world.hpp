@@ -58,6 +58,7 @@ class World
 
     private:
         void buildRocks(gfx::Renderer &renderer, uint32_t seed);
+        void buildMirror(gfx::Renderer &renderer);
         void buildTeaParty(gfx::Renderer &renderer);
         void buildDynamicObjects(gfx::Renderer &renderer);
         bool findSpot(

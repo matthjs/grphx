@@ -61,7 +61,7 @@ struct alignas(16) SceneData
     uint32_t  clouds;
     uint32_t  linearSampler;
     uint32_t  cloudShadowMap;   // top-down sunlight let through by the clouds
-    uint32_t  padding;
+    uint32_t  mirrorTexture;
     glm::vec4 atmosphere;       // x: stylization, y: sky brightness, z: sky saturation
     glm::vec4 cloudShadow;      // xy: area center (x, z), z: area size, w: strength
 };
@@ -378,6 +378,7 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
         VK_CHECK(
             vkCreateSemaphore(context.device(), &semaphoreInfo, nullptr, &frame.imageAvailable));
 
+        frame.mirrorScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.sceneData = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.joints = context.createBuffer(kMaxJoints * sizeof(glm::mat4), 0, MemoryUsage::Upload);
     }
@@ -446,6 +447,8 @@ Renderer::~Renderer()
     destroyRenderTargets();
     for (VkImageView view : d_shadowLayerViews)
         vkDestroyImageView(d_context.device(), view, nullptr);
+    d_context.destroyImage(d_mirrorDepth);
+    d_context.destroyImage(d_mirrorColor);
     d_context.destroyImage(d_shadowMap);
     d_context.destroyImage(d_transmittanceLut);
     d_context.destroyImage(d_skyViewLut);
@@ -470,12 +473,34 @@ Renderer::~Renderer()
     {
         vkDestroySemaphore(d_context.device(), frame.imageAvailable, nullptr);
         vkDestroyCommandPool(d_context.device(), frame.commandPool, nullptr);
+        d_context.destroyBuffer(frame.mirrorScene);
         d_context.destroyBuffer(frame.sceneData);
         d_context.destroyBuffer(frame.joints);
         d_context.destroyBuffer(frame.grassBlades);
         d_context.destroyBuffer(frame.grassCommands);
     }
     d_swapchain.reset();
+}
+
+void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
+{
+    d_mirrorMesh = glass;
+    d_mirrorCenter = center;
+    d_mirrorHalfSize = halfSize;
+    if (d_mirrorTexture != kInvalidIndex)
+        return;
+    d_mirrorColor = d_context.createImage(
+        kMirrorSize,
+        kHdrFormat,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT);
+    d_mirrorDepth = d_context.createImage(
+        kMirrorSize,
+        kDepthFormat,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT);
+    d_mirrorTexture =
+        d_bindless.addTexture(d_mirrorColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void Renderer::createShadowMap()
@@ -954,6 +979,8 @@ void Renderer::render(FrameInput const &input)
     if (drawGrass)
         recordGrassCulling(cmd, frame, settings);
     markPassEnd(cmd, Pass::GrassCulling);
+    if (d_mirrorVisible)
+        recordMirror(cmd, frame, input);
     recordScenePass(cmd, frame, input); // marks Scene and Grass itself
     if (settings.ambientOcclusion)
         recordAmbientOcclusion(cmd, frame, settings);
@@ -1036,8 +1063,34 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         kCloudShadowArea,
         settings.cloudShadows};
 
+    float const distance = d_mirrorCenter.z - input.cameraPosition.z;
+    d_mirrorVisible = d_mirrorMesh != kInvalidIndex and distance > 0.001f and
+        sphereVisible(frustumPlanes(viewProj), 4, d_mirrorCenter, glm::length(d_mirrorHalfSize));
+    scene.mirrorTexture = d_mirrorVisible ? d_mirrorTexture : kInvalidIndex;
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     d_context.flush(frame.sceneData);
+
+    if (d_mirrorVisible)
+    {
+        // Off-axis reverse-Z frustum. The mirror itself is the near clipping plane.
+        glm::vec3 eye = input.cameraPosition;
+        eye.z += 2.0f * distance;
+        glm::mat4 projection{0.0f};
+        projection[0][0] = distance / d_mirrorHalfSize.x;
+        projection[1][1] = -distance / d_mirrorHalfSize.y;
+        projection[2][0] = (d_mirrorCenter.x - eye.x) / d_mirrorHalfSize.x;
+        projection[2][1] = (eye.y - d_mirrorCenter.y) / d_mirrorHalfSize.y;
+        projection[2][3] = -1.0f;
+        projection[3][2] = distance;
+        d_mirrorViewProj = projection * glm::translate(glm::mat4(1.0f), -eye);
+        scene.viewProj = d_mirrorViewProj;
+        scene.invViewProj = glm::inverse(d_mirrorViewProj);
+        scene.cameraPos = glm::vec4(eye, 1.0f);
+        scene.clouds = kInvalidIndex; // the cloud buffer uses the main camera's projection
+        scene.mirrorTexture = kInvalidIndex;
+        std::memcpy(frame.mirrorScene.mapped, &scene, sizeof(scene));
+        d_context.flush(frame.mirrorScene);
+    }
 
     size_t const jointCount = std::min<size_t>(input.joints.size(), kMaxJoints);
     if (jointCount == 0)
@@ -1091,6 +1144,73 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void Renderer::recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
+{
+    imageBarrier(
+        cmd,
+        d_mirrorColor.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    constexpr VkPipelineStageFlags2 kDepthStages =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    imageBarrier(
+        cmd,
+        d_mirrorDepth.image,
+        VK_IMAGE_ASPECT_DEPTH_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        kDepthStages,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        kDepthStages,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = d_mirrorColor.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo const depth =
+        depthAttachment(d_mirrorDepth.view, VK_ATTACHMENT_STORE_OP_DONT_CARE, 0.0f);
+    VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, kMirrorSize};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    rendering.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &rendering);
+    setViewport(cmd, kMirrorSize);
+    SkyPush const sky{frame.mirrorScene.address};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
+    vkCmdPushConstants(cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(sky), &sky);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    Frame reflected = frame;
+    reflected.sceneData = frame.mirrorScene;
+    recordDraws(
+        cmd,
+        reflected,
+        input,
+        d_pipelines.mesh,
+        d_pipelines.skinned,
+        d_mirrorViewProj,
+        kCascadeCount + 1);
+    vkCmdEndRendering(cmd);
+    imageBarrier(
+        cmd,
+        d_mirrorColor.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
@@ -1203,6 +1323,9 @@ uint32_t Renderer::recordDraws(
     VkPipeline bound = VK_NULL_HANDLE;
     for (DrawItem const &draw : input.draws)
     {
+        bool const mirrorPass = cascade == kCascadeCount + 1;
+        if ((mirrorPass and draw.mesh == d_mirrorMesh) or (draw.reflectionOnly and not mirrorPass))
+            continue;
         GpuMesh const &mesh = d_meshes[draw.mesh];
         glm::vec3 const center = glm::vec3(draw.model * glm::vec4(mesh.boundsCenter, 1.0f));
         float const scale = std::max(

@@ -54,6 +54,7 @@ struct DrawItem
     glm::mat4 model{1.0f};
     uint32_t jointOffset =
         0; // skinned meshes: first matrix of this draw in the frame's joint palette
+    bool reflectionOnly = false;
 };
 
 } // namespace grphx::gfx

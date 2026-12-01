@@ -33,6 +33,8 @@ float4 fragmentMain(VSOut input) : SV_Target
     float3 direction = normalize(world.xyz / world.w - scene.cameraPos.xyz);
 
     float3 sky = skyLuminance(scene, direction) + sunDisk(scene, direction);
+    if (scene.clouds == 0xffffffffu)
+        return float4(sky, 1.0);
     // Clouds were rendered at half resolution: rgb = their light, a = how much sky shows through.
     float2 uv = input.ndc * 0.5 + 0.5;
     // A small tent filter hides the raymarch dither.

@@ -22,8 +22,10 @@ void printUsage()
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
+        "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion\n"
         "  --start-at-landmark   start next to the tea table\n"
+        "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --no-vsync            render as fast as possible (for measuring)\n"
         "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
@@ -65,12 +67,16 @@ int main(int argc, char **argv)
             options.windowMode = grphx::WindowMode::Fullscreen;
         else if (arg == "--start-at-landmark")
             options.startAtLandmark = true;
+        else if (arg == "--start-at-mirror")
+            options.startAtMirror = true;
         else if (arg == "--autopilot")
             options.autopilot = true;
         else if (arg == "--debug-view" and hasValue)
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
             options.cameraDistance = std::stof(std::string(argv[++idx]));
+        else if (arg == "--camera-yaw" and hasValue)
+            options.cameraYaw = std::stof(std::string(argv[++idx]));
         else if (arg == "--character" and hasValue)
             options.character = argv[++idx];
         else if (arg == "--capture" and hasValue)

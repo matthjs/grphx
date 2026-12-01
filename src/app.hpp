@@ -27,10 +27,12 @@ struct AppOptions
     bool autopilot = false;
     // Start next to the landmark (tea table) instead of the spawn point.
     bool       startAtLandmark = false;
+    bool       startAtMirror = false;
     bool       vsync = true;
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).
     std::optional<float> cameraDistance;
+    std::optional<float> cameraYaw;
     // Initial character: the first whose name starts with this (see the dev panel's list).
     std::optional<std::string> character;
     // Initial debug view (see gfx::DebugView).

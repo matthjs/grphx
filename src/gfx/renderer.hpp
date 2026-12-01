@@ -99,6 +99,7 @@ class Renderer
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         VkSemaphore     imageAvailable = VK_NULL_HANDLE;
         Buffer          sceneData;     // per-frame constants, read by shaders through a GPU pointer
+        Buffer          mirrorScene;
         Buffer          joints;        // per-frame skinning matrices
         Buffer          grassBlades;   // visible blades, written by grass culling
         Buffer          grassCommands; // one indirect draw per grass ring
@@ -144,6 +145,17 @@ class Renderer
     // value N = frame N finished on the GPU
     VkSemaphore d_frameTimeline = VK_NULL_HANDLE;
     uint64_t    d_frameNumber = 0;
+
+    // Fixed-size planar reflection, independent of the window resolution.
+    static constexpr VkExtent2D kMirrorSize{512, 768};
+    Image                       d_mirrorColor;
+    Image                       d_mirrorDepth;
+    uint32_t                    d_mirrorTexture = kInvalidIndex;
+    MeshId                      d_mirrorMesh = kInvalidIndex;
+    glm::vec3                   d_mirrorCenter{0.0f};
+    glm::vec2                   d_mirrorHalfSize{0.0f};
+    glm::mat4                   d_mirrorViewProj{1.0f};
+    bool                        d_mirrorVisible = false;
 
     // Screen-sized targets, recreated on resize; bindless slots stay the same.
     Image    d_hdrTarget;
@@ -245,6 +257,7 @@ class Renderer
         MeshId uploadMesh(MeshData const &mesh);
         // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
         uint32_t uploadTexture(ImageData const &image);
+        void setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize);
         void setGrassField(GrassField const &field);
 
         // Recompiles all shaders and rebuilds the pipelines on a background thread; they are
@@ -274,6 +287,7 @@ class Renderer
 
         void updateSceneData(Frame &frame, FrameInput const &input);
         void recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
+        void recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         uint32_t recordDraws(
             VkCommandBuffer cmd,

@@ -29,6 +29,20 @@ Shaders in `shaders/` hot-reload when you save them while the game is running.
 
 Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`.
 
+Custom characters load in the background; the current character stays visible until the model is
+ready.
+
+A full-length mirror stands beside the tea table. It reflects the active character, including
+in first person. Start in front of it with `--start-at-mirror`; use `--camera-distance 0` for
+first person and `--camera-yaw 145` for an angled third-person view. For example:
+
+```sh
+build/windows-release/grphx.exe --validation --start-at-mirror --camera-distance 0
+```
+
+The reflection includes characters, objects, terrain and atmospheric sky. Grass blades and
+volumetric clouds are currently omitted from the reflection pass.
+
 ## License
 
 [Mozilla Public License 2.0](LICENSE)

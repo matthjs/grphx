@@ -24,6 +24,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <future>
 #include <memory>
 
 namespace grphx
@@ -37,18 +38,32 @@ constexpr char const *kControlsHint =
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
     "F1 / Esc dev mode  |  F11 fullscreen  |  F12 screenshot";
 
+// The background part of a character load: CPU model, retarget and an error string.
+struct CharacterLoadResult
+{
+    std::unique_ptr<SkinnedModel> model;
+    std::unique_ptr<Retarget>     retarget;
+    std::string                   error;
+};
+using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
+
 // A character the player can be shown as: the mannequin, or a model from the assets folder
 // (assets/private/ for models that stay off the public repository). Like SkinnedModel, it may
 // throw when moved (MSVC's unordered_map); the list is built once at startup.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-    std::string                 name;
-    std::filesystem::path       path;  // empty for the mannequin
-    std::optional<SkinnedModel> model; // loaded on first use
-    std::optional<Retarget>     retarget;
-    gfx::MeshId                 mesh = 0;
-    std::string                 error; // why it could not be loaded
+    std::string                   name;
+    std::filesystem::path         path;            // empty for the mannequin
+    std::optional<SkinnedModel>   model;           // loaded on first use
+    std::optional<Retarget>       retarget;
+    gfx::MeshId                   mesh = 0;
+    std::string                   error;           // why it could not be loaded
+    CharacterLoad                 load;            // background load in flight
+    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
+    std::unique_ptr<Retarget>     pendingRetarget;
+    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
+    size_t                        nextImage = 0;
 };
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
@@ -71,37 +86,100 @@ std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
     return characters;
 }
 
-// Loads the model, uploads its textures and mesh, and fits the mannequin's animations to it.
-void loadCharacter(
-    CharacterOption &character, gfx::Renderer &renderer, SkinnedModel const &mannequin)
+enum class UploadState
 {
-    if (character.model or not character.error.empty() or character.path.empty())
+    Pending,
+    Ready,
+    Failed
+};
+
+// Starts loading a character on a worker thread; the current appearance stays until it is ready.
+void requestCharacter(CharacterOption &character, SkinnedModel const &mannequin)
+{
+    if (character.model or character.pendingModel or character.load.valid() or
+        not character.error.empty() or character.path.empty())
         return;
-    std::expected<SkinnedModel, std::string> loaded = loadSkinnedModel(character.path, 1.6f);
-    if (not loaded)
+    character.load = std::async(
+        std::launch::async,
+        [path = character.path,
+         name = character.name,
+         &mannequin] -> std::unique_ptr<CharacterLoadResult>
+        {
+            auto result = std::make_unique<CharacterLoadResult>();
+            std::expected<SkinnedModel, std::string> loaded = loadSkinnedModel(path, 1.6f);
+            if (not loaded)
+            {
+                result->error = loaded.error();
+                return result;
+            }
+            std::expected<Retarget, std::string> retarget = Retarget::create(mannequin, *loaded);
+            if (not retarget)
+            {
+                result->error = std::format("Cannot animate {}: {}", name, retarget.error());
+                return result;
+            }
+            result->model = std::make_unique<SkinnedModel>(std::move(*loaded));
+            result->retarget = std::make_unique<Retarget>(std::move(*retarget));
+            return result;
+        });
+}
+
+// Uploads a ready background load a few textures per frame; the last step uploads the mesh.
+UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &renderer)
+{
+    if (character.load.valid())
     {
-        character.error = loaded.error();
-        return;
+        if (character.load.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return UploadState::Pending;
+        std::unique_ptr<CharacterLoadResult> result = character.load.get();
+        if (not result->error.empty())
+        {
+            character.error = std::move(result->error);
+            return UploadState::Failed;
+        }
+        if (not result->model or not result->retarget)
+        {
+            character.error = std::format("Cannot load {}", character.name);
+            return UploadState::Failed;
+        }
+        character.pendingModel = std::move(result->model);
+        character.pendingRetarget = std::move(result->retarget);
+        character.nextImage = 0;
+        character.pendingTextures.clear();
     }
-    std::expected<Retarget, std::string> retarget = Retarget::create(mannequin, *loaded);
-    if (not retarget)
+    if (not character.pendingModel)
+        return UploadState::Pending;
+
+    constexpr size_t kTexturesPerFrame = 4;
+    for (size_t idx = 0;
+         idx != kTexturesPerFrame and character.nextImage != character.pendingModel->images.size();
+         ++idx)
     {
-        character.error = std::format("Cannot animate {}: {}", character.name, retarget.error());
-        return;
+        character.pendingTextures.push_back(
+            renderer.uploadTexture(character.pendingModel->images[character.nextImage]));
+        ++character.nextImage;
     }
+    if (character.nextImage != character.pendingModel->images.size())
+        return UploadState::Pending;
 
     // Vertices refer to the model's images; point them at the uploaded textures instead.
-    std::vector<uint32_t> textures;
-    for (gfx::ImageData const &image : loaded->images)
-        textures.push_back(renderer.uploadTexture(image));
-    for (gfx::SkinnedVertex &vertex : loaded->mesh.skinnedVertices)
+    for (gfx::SkinnedVertex &vertex : character.pendingModel->mesh.skinnedVertices)
         if (vertex.texcoord.z > 0.0f)
-            vertex.texcoord.z =
-                static_cast<float>(1 + textures[static_cast<size_t>(vertex.texcoord.z) - 1]);
-    character.mesh = renderer.uploadMesh(loaded->mesh);
-    loaded->images.clear(); // on the GPU now
-    character.model = std::move(*loaded);
-    character.retarget = std::move(*retarget);
+            vertex.texcoord.z = static_cast<float>(
+                1 + character.pendingTextures[static_cast<size_t>(vertex.texcoord.z) - 1]);
+    auto const uploadStart = std::chrono::steady_clock::now();
+    character.mesh = renderer.uploadMesh(character.pendingModel->mesh);
+    log::info(
+        "Mesh upload: {:.1f} ms",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart)
+            .count());
+    character.pendingModel->images.clear(); // on the GPU now
+    character.model = std::move(*character.pendingModel);
+    character.retarget = std::move(*character.pendingRetarget);
+    character.pendingModel.reset();
+    character.pendingRetarget.reset();
+    character.pendingTextures.clear();
+    return UploadState::Ready;
 }
 
 void applyWindowMode(SDL_Window *window, WindowMode mode)
@@ -225,33 +303,39 @@ int run(AppOptions const &options)
         Player player(physics, characterModel, world.spawnPoint());
         std::vector<CharacterOption> characters = findCharacters(characterMesh);
         size_t activeCharacter = 0;
-        auto const selectCharacter = [&](size_t index)
+        std::optional<size_t> requestedCharacter;
+        auto const applyCharacter = [&](size_t index)
         {
             CharacterOption &character = characters[index];
-            loadCharacter(character, renderer, characterModel);
-            if (not character.error.empty())
-            {
-                log::warn("{}", character.error);
-                return;
-            }
             activeCharacter = index;
             bool const custom = character.model.has_value();
             player.setAppearance(
                 custom ? &*character.model : nullptr, custom ? &*character.retarget : nullptr);
+            requestedCharacter.reset();
         };
         if (options.character)
             for (size_t idx = 0; idx != characters.size(); ++idx)
                 if (characters[idx].name.starts_with(*options.character))
                 {
-                    selectCharacter(idx);
+                    if (characters[idx].model or characters[idx].path.empty())
+                        applyCharacter(idx);
+                    else
+                    {
+                        requestCharacter(characters[idx], characterModel);
+                        requestedCharacter = idx;
+                    }
                     break;
                 }
         PlayerCamera playerCamera;
         startupStep("Character");
         if (options.startAtLandmark)
             player.teleport(world.landmark() + glm::vec3(0.0f, 0.5f, -4.0f));
+        if (options.startAtMirror)
+            player.teleport(world.landmark() + glm::vec3(-3.0f, 0.5f, -1.5f));
         if (options.cameraDistance)
             playerCamera.setDistance(*options.cameraDistance);
+        if (options.cameraYaw)
+            playerCamera.turn(*options.cameraYaw - playerCamera.yawDegrees());
 
         gfx::RenderSettings settings;
         settings.vsync = options.vsync;
@@ -294,12 +378,31 @@ int run(AppOptions const &options)
                         player.sliding() ? "sliding"
                                          : (player.grounded() ? "grounded" : "in the air"));
                     ImGui::Text("Position %.1f, %.1f, %.1f", p.x, p.y, p.z);
-                    if (ImGui::BeginCombo("Character", characters[activeCharacter].name.c_str()))
+                    CharacterOption const &preview = requestedCharacter
+                        ? characters[*requestedCharacter]
+                        : characters[activeCharacter];
+                    std::string previewName = preview.name;
+                    if (requestedCharacter and not preview.model)
+                        previewName += " (loading...)";
+                    if (ImGui::BeginCombo("Character", previewName.c_str()))
                     {
                         for (size_t idx = 0; idx != characters.size(); ++idx)
-                            if (ImGui::Selectable(
-                                    characters[idx].name.c_str(), idx == activeCharacter))
-                                selectCharacter(idx);
+                        {
+                            CharacterOption const &character = characters[idx];
+                            std::string itemName = character.name;
+                            if (requestedCharacter == idx and not character.model)
+                                itemName += " (loading...)";
+                            if (ImGui::Selectable(itemName.c_str(), idx == activeCharacter))
+                            {
+                                if (character.model or character.path.empty())
+                                    applyCharacter(idx);
+                                else if (character.error.empty())
+                                {
+                                    requestCharacter(characters[idx], characterModel);
+                                    requestedCharacter = idx;
+                                }
+                            }
+                        }
                         ImGui::EndCombo();
                     }
                     for (CharacterOption const &character : characters)
@@ -497,6 +600,22 @@ int run(AppOptions const &options)
                 playerCamera.turn(12.0f * dt);
             }
 
+            // Finish background character loads a few textures at a time; the old appearance
+            // stays visible until the new model is fully uploaded.
+            for (size_t idx = 0; idx != characters.size(); ++idx)
+            {
+                UploadState const state = stepCharacterUpload(characters[idx], renderer);
+                if (not requestedCharacter or *requestedCharacter != idx)
+                    continue;
+                if (state == UploadState::Ready)
+                    applyCharacter(idx);
+                else if (state == UploadState::Failed)
+                {
+                    log::warn("{}", characters[idx].error);
+                    requestedCharacter.reset();
+                }
+            }
+
             // --- Simulation ---
             {
                 ZoneScopedN("Simulation");
@@ -537,8 +656,8 @@ int run(AppOptions const &options)
             draws.clear();
             world.collectDraws(draws);
             bool const showPlayer = freeCamera or not playerCamera.firstPerson();
-            if (showPlayer)
-                draws.push_back({characters[activeCharacter].mesh, player.modelMatrix(), 0});
+            draws.push_back(
+                {characters[activeCharacter].mesh, player.modelMatrix(), 0, not showPlayer});
 
             CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
             VkExtent2D const extent = windowPixelSize(window);

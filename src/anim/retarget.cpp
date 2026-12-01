@@ -210,6 +210,11 @@ Pose Retarget::apply(
         if (link < 0)
         {
             rotations[idx] = glm::normalize(parentRotation * pose[idx].rotation);
+            // A root has no parent: its local rotation is the model-space rotation, including
+            // d_facing. Writing it back keeps the facing when computePalette rebuilds the pose.
+            pose[idx].rotation = parent < 0
+                ? rotations[idx]
+                : glm::normalize(glm::inverse(parentRotation) * rotations[idx]);
             continue;
         }
         // The source bone's rotation away from its rest pose, applied to the aligned target bone.
@@ -218,7 +223,9 @@ Pose Retarget::apply(
         glm::quat const change =
             sourceNow.rotations[sourceIdx] * glm::inverse(d_sourceRest[sourceIdx]);
         rotations[idx] = glm::normalize(change * l.restOffset);
-        pose[idx].rotation = glm::normalize(glm::inverse(parentRotation) * rotations[idx]);
+        pose[idx].rotation = parent < 0
+            ? rotations[idx]
+            : glm::normalize(glm::inverse(parentRotation) * rotations[idx]);
     }
 
     // Hips offset from the rest position (in the source's parent frame, here its model space).

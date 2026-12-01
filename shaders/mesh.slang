@@ -39,6 +39,13 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     SceneData scene = push.scene[0];
+    // The glass quad stores its reflection UV in red and green.
+    if (input.color.a > 1.5)
+    {
+        if (scene.mirrorTexture == 0xffffffffu)
+            return float4(0.10, 0.14, 0.16, 1.0);
+        return gTextures[scene.mirrorTexture].Sample(gSamplers[scene.linearSampler], input.color.rg);
+    }
     float3 albedo = input.color.rgb;
     // Alpha 0 marks meadow ground (the terrain): coloured by the shared meadow field, darker where
     // it shows between the grass roots, and red holds how much bare dirt a steep slope shows.
