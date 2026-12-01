@@ -74,6 +74,9 @@ class Renderer
     static constexpr VkExtent2D kSkyViewSize{192, 108};
     static constexpr uint32_t   kCloudNoiseSize = 64;
     static constexpr VkExtent2D kCloudShadowSize{512, 512};
+    static constexpr uint32_t   kEnvironmentSize = 128; // octahedral sky map, mip 0
+    static constexpr uint32_t   kEnvironmentMips = 6; // roughness 0, 0.2, ... 1 (lighting.slang)
+    static constexpr uint32_t   kBrdfLutSize = 64;
     static constexpr float      kCloudShadowArea = 6000.0f; // metres covered around the camera
     static constexpr uint32_t   kInvalidIndex = ~0u;
 
@@ -123,6 +126,10 @@ class Renderer
         VkPipeline skyViewLut = VK_NULL_HANDLE;
         VkPipeline clouds = VK_NULL_HANDLE;
         VkPipeline cloudShadow = VK_NULL_HANDLE;
+        VkPipeline environmentCapture = VK_NULL_HANDLE;
+        VkPipeline environmentPrefilter = VK_NULL_HANDLE;
+        VkPipeline skyIrradiance = VK_NULL_HANDLE;
+        VkPipeline brdfLut = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -189,6 +196,21 @@ class Renderer
     uint32_t  d_cloudShadowStorage = kInvalidIndex;
     VkSampler d_repeatSampler = VK_NULL_HANDLE;
     uint32_t  d_repeatSamplerIndex = 0;
+
+    // Image-based lighting from the sky (environment.slang): rebuilt every frame, except the
+    // BRDF table, which only changes with the shaders.
+    Image                                     d_environment;
+    std::array<VkImageView, kEnvironmentMips> d_environmentViews{};
+    std::array<uint32_t, kEnvironmentMips>    d_environmentStorage{};
+    uint32_t                                  d_environmentTexture = kInvalidIndex; // all mips
+    uint32_t                                  d_environmentSource = kInvalidIndex;  // mip 0
+    Image                                     d_skyIrradiance;
+    uint32_t                                  d_skyIrradianceTexture = kInvalidIndex;
+    uint32_t                                  d_skyIrradianceStorage = kInvalidIndex;
+    Image                                     d_brdfLut;
+    uint32_t                                  d_brdfLutTexture = kInvalidIndex;
+    uint32_t                                  d_brdfLutStorage = kInvalidIndex;
+    bool                                      d_brdfLutStale = true;
 
     // Cascaded shadow map: one array layer per cascade.
     Image                                  d_shadowMap;
@@ -302,6 +324,8 @@ class Renderer
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);
+        void createEnvironmentResources();
+        void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);
         void recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void markPassEnd(VkCommandBuffer cmd, Pass pass);
         void readPassTimings(uint32_t slot);

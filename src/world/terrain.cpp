@@ -8,6 +8,13 @@
 namespace grphx
 {
 
+namespace
+{
+
+constexpr float kGroundRoughness = 0.9f; // PBR shading: grassy soil has no visible sheen
+
+} // namespace
+
 Terrain::Terrain(TerrainSettings const &settings) :
     d_settings(settings)
 {
@@ -119,7 +126,8 @@ gfx::MeshData Terrain::buildChunk(uint32_t chunkX, uint32_t chunkZ, uint32_t chu
             float const steep = std::clamp((1.0f - normal.y - 0.3f) * 3.0f, 0.0f, 0.7f);
             glm::vec4 const color(steep, 0.0f, 0.0f, 0.0f);
 
-            mesh.vertices.push_back({glm::vec4(wx, h, wz, 1.0f), glm::vec4(normal, 0.0f), color});
+            mesh.vertices.push_back(
+                {glm::vec4(wx, h, wz, 0.0f), glm::vec4(normal, kGroundRoughness), color});
         }
     }
 

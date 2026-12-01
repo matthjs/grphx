@@ -25,7 +25,9 @@ void MeshBuilder::triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 colo
     auto const base = static_cast<uint32_t>(d_data.vertices.size());
     for (glm::vec3 p : {a, b, c})
         d_data.vertices.push_back(
-            {glm::vec4(p, 1.0f), glm::vec4(normal, 0.0f), glm::vec4(color, 1.0f)});
+            {glm::vec4(p, d_material.metallic),
+             glm::vec4(normal, d_material.roughness),
+             glm::vec4(color, 1.0f)});
     d_data.indices.insert(d_data.indices.end(), {base, base + 1, base + 2});
 }
 

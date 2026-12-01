@@ -7,13 +7,24 @@
 namespace grphx
 {
 
+// How a surface reflects light under PBR shading, beyond its colour.
+struct Material
+{
+    float roughness = 0.6f; // 0 = mirror-smooth, 1 = fully rough
+    float metallic = 0.0f;  // 0 = dielectric, 1 = metal
+};
+
 // Builds simple procedural meshes with flat (faceted) shading: a stylized low-poly look.
 class MeshBuilder
 {
     gfx::MeshData d_data;
+    Material      d_material;
 
     public:
         gfx::MeshData const &data() const { return d_data; }
+
+        // Applies to every shape added after this call.
+        void setMaterial(Material material) { d_material = material; }
 
         // `inside` is a point inside the shape; used to make every face normal point outwards.
         void triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color, glm::vec3 inside);

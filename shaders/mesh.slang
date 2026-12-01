@@ -18,6 +18,7 @@ struct VSOut
     float3 worldPos : POSITION0;
     float3 normal : NORMAL0;
     float4 color : COLOR0;
+    float2 material : TEXCOORD0; // x: roughness, y: metallic
 };
 
 [shader("vertex")]
@@ -32,6 +33,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.worldPos = world.xyz;
     output.normal = mul(push.model, float4(v.normal.xyz, 0.0)).xyz;
     output.color = v.color;
+    output.material = float2(v.normal.w, v.position.w);
     return output;
 }
 
@@ -55,7 +57,8 @@ float4 fragmentMain(VSOut input) : SV_Target
         float3 ground = meadowColor(input.worldPos.xz) * lerp(0.62, 0.82, smoothstep(60.0, 170.0, distance));
         albedo = lerp(ground, float3(0.22, 0.20, 0.11), input.color.r);
     }
-    return float4(shadeSurface(scene, albedo, input.normal, input.worldPos), 1.0);
+    Surface surface = {albedo, input.normal, input.worldPos, input.material.x, input.material.y};
+    return float4(shadeSurface(scene, surface, scene.shadingStyle), 1.0);
 }
 
 // Shadow map: depth only, from the sun's point of view.

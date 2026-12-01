@@ -69,7 +69,9 @@ float4 fragmentMain(VSOut input) : SV_Target
     float3 normal = input.normal;
     if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
         normal = -normal;
-    return float4(shadeSurface(scene, albedo.rgb, normal, input.worldPos), 1.0);
+    // Character models don't carry PBR parameters yet: a matte, non-metallic default.
+    Surface surface = {albedo.rgb, normal, input.worldPos, 0.6, 0.0};
+    return float4(shadeSurface(scene, surface, scene.characterShadingStyle), 1.0);
 }
 
 // Shadow map: depth only, from the sun's point of view.

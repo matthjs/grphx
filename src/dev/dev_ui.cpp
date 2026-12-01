@@ -169,10 +169,19 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::CollapsingHeader("Look", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        char const *styles[] = {"Soft", "Toon", "Lambert"};
+        char const *styles[] = {"Soft", "Toon", "Lambert", "PBR"};
         int style = static_cast<int>(s.shadingStyle);
         if (ImGui::Combo("Shading", &style, styles, IM_ARRAYSIZE(styles)))
             s.shadingStyle = static_cast<gfx::ShadingStyle>(style);
+        ImGui::Checkbox("Characters match", &s.charactersMatchShading);
+        ImGui::BeginDisabled(s.charactersMatchShading);
+        int characterStyle = static_cast<int>(s.characterShadingStyle);
+        if (ImGui::Combo("Character shading", &characterStyle, styles, IM_ARRAYSIZE(styles)))
+            s.characterShadingStyle = static_cast<gfx::ShadingStyle>(characterStyle);
+        ImGui::EndDisabled();
+        ImGui::Checkbox("Sky irradiance (SH)", &s.skyIrradiance);
+        ImGui::SameLine();
+        ImGui::Checkbox("Sky reflections", &s.skyReflections);
 
         char const *views[] = {
             "Lit", "Normals", "Distance", "Shadows", "Ambient occlusion", "Cloud shadows"};

@@ -38,12 +38,17 @@ public struct SceneData
     public uint mirrorTexture;
     public float4 atmosphere; // x: stylization (0 realistic, 1 anime), y: sky brightness, z: sky saturation
     public float4 cloudShadow; // xy: center of the covered area (x, z), z: its size, w: strength
+    public int characterShadingStyle; // ShadingStyle for characters (may equal shadingStyle)
+    public uint environmentMap;       // bindless: octahedral sky + ground, a GGX-blurred mip per roughness
+    public uint skyIrradiance;        // bindless: 9 x 1 spherical-harmonic coefficients
+    public uint brdfLut;              // bindless: split-sum scale and bias per (n.v, roughness)
+    public int skyLighting;           // bit 0: SH sky irradiance, bit 1: sky reflections (PBR)
 };
 
 public struct Vertex
 {
-    public float4 position;
-    public float4 normal;
+    public float4 position; // w: metallic
+    public float4 normal;   // w: roughness
     public float4 color;
 };
 

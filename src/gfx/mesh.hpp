@@ -12,8 +12,8 @@ namespace grphx::gfx
 // trivial.
 struct Vertex
 {
-    glm::vec4 position;
-    glm::vec4 normal;
+    glm::vec4 position; // w: metallic (PBR shading)
+    glm::vec4 normal;   // w: roughness (PBR shading)
     glm::vec4 color;
 };
 

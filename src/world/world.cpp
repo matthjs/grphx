@@ -26,6 +26,13 @@ glm::vec3 const kPorcelain(0.93f, 0.93f, 0.91f);
 glm::vec3 const kTeaBlue(0.55f, 0.66f, 0.86f);
 glm::vec3 const kRock(0.52f, 0.51f, 0.48f);
 
+// PBR surface finishes (see MeshBuilder::setMaterial).
+constexpr Material kGlazed{.roughness = 0.25f}; // porcelain
+constexpr Material kStone{.roughness = 0.8f};
+constexpr Material kPainted{.roughness = 0.5f};
+constexpr Material kPlastic{.roughness = 0.35f};
+constexpr Material kBrass{.roughness = 0.35f, .metallic = 1.0f};
+
 float uniform(std::mt19937 &rng, float lo, float hi)
 {
     return std::uniform_real_distribution<float>(lo, hi)(rng);
@@ -123,6 +130,7 @@ void World::buildRocks(gfx::Renderer &renderer, uint32_t seed)
     for (size_t v = 0; v < 6; ++v)
     {
         MeshBuilder b;
+        b.setMaterial(kStone);
         auto shape = [&](glm::vec3 d)
         {
             return 0.8f +
@@ -181,6 +189,7 @@ void World::buildTeaParty(gfx::Renderer &renderer)
     // Table: round top on a single pedestal, with a tea set.
     {
         MeshBuilder b;
+        b.setMaterial(kGlazed);
         b.cylinder({0, 0, 0}, 0.28f, 0.03f, 20, kPorcelain);
         b.cylinder({0, 0.03f, 0}, 0.05f, 0.67f, 10, kPorcelain);
         b.cylinder({0, 0.70f, 0}, 0.60f, 0.04f, 28, kPorcelain);
@@ -202,6 +211,7 @@ void World::buildTeaParty(gfx::Renderer &renderer)
 
     // Two chairs facing the table from either side.
     MeshBuilder chair;
+    chair.setMaterial(kGlazed);
     chair.box({0, 0.45f, 0}, {0.22f, 0.025f, 0.22f}, kPorcelain);
     for (float const x : {-0.18f, 0.18f})
     {
@@ -232,20 +242,23 @@ void World::buildMirror(gfx::Renderer &renderer)
     glm::vec3 const center{-3.0f, d_terrain.heightAt(-3.0f, 1.5f) + 1.32f, 1.5f};
     glm::vec3 const brass{0.73f, 0.48f, 0.21f};
     MeshBuilder frame;
+    frame.setMaterial(kPainted);
     frame.box({0, 0, 0.05f}, {kHalfSize.x, kHalfSize.y, 0.04f}, kTeaBlue);
     for (float const side : {-1.0f, 1.0f})
     {
         float const x = side * (kHalfSize.x + 0.035f);
+        frame.setMaterial(kBrass);
         frame.box({x, -0.08f, 0}, {0.035f, kHalfSize.y + 0.13f, 0.06f}, brass);
-        frame.box({x, -1.30f, 0}, {0.095f, 0.06f, 0.21f}, kPorcelain);
         frame.box({0, side * (kHalfSize.y + 0.025f), 0}, {kHalfSize.x, 0.025f, 0.05f}, brass);
+        frame.setMaterial(kGlazed);
+        frame.box({x, -1.30f, 0}, {0.095f, 0.06f, 0.21f}, kPorcelain);
     }
     glm::mat4 const model = placement(center, 0.0f, 1.0f);
     d_statics.push_back({renderer.uploadMesh(frame.data()), model});
     gfx::MeshData pane;
     for (glm::vec2 const uv : {glm::vec2{0, 0}, glm::vec2{1, 0}, glm::vec2{0, 1}, glm::vec2{1, 1}})
         pane.vertices.push_back(
-            {{(2.0f * uv.x - 1.0f) * kHalfSize.x, (1.0f - 2.0f * uv.y) * kHalfSize.y, 0, 1},
+            {{(2.0f * uv.x - 1.0f) * kHalfSize.x, (1.0f - 2.0f * uv.y) * kHalfSize.y, 0, 0},
              {0, 0, -1, 0},
              {uv, 0, 2}});
     pane.indices = {0, 1, 2, 2, 1, 3};
@@ -266,6 +279,7 @@ void World::buildDynamicObjects(gfx::Renderer &renderer)
     for (size_t idx = 0; idx < 4; ++idx)
     {
         MeshBuilder b;
+        b.setMaterial(kPlastic);
         b.blob({0, 0, 0}, 0.7f, 2, ballColors[idx]);
         float const x = 3.0f + static_cast<float>(idx) * 1.6f;
         float const z = -1.5f;

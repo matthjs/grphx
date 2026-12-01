@@ -11,7 +11,8 @@ enum class ShadingStyle : int
 {
     Soft = 0,
     Toon = 1,
-    Lambert = 2
+    Lambert = 2,
+    Pbr = 3 // Lambert diffuse + GGX specular, sky reflections from the environment map
 };
 enum class Tonemapper : int
 {
@@ -44,7 +45,9 @@ struct RenderSettings
     float     sunElevationDegrees = 48.0f;
     glm::vec3 sunColor{1.0f, 0.97f, 0.94f}; // above the atmosphere; it reddens on the way down
     float     sunIntensity = 3.2f;
-    float     skyLightIntensity = 1.0f;     // ambient light from the sky dome
+    float     skyLightIntensity = 1.0f; // ambient light from the sky dome
+    bool      skyIrradiance = true; // sky light integrated over the sky (SH), not two samples
+    bool      skyReflections = true; // PBR shading: surfaces mirror the sky, blurred by roughness
 
     // Atmosphere: exponential height fog
     float fogDensity = 0.0012f;
@@ -85,7 +88,9 @@ struct RenderSettings
     float vignette = 0.2f;
 
     // Shading and output
-    ShadingStyle shadingStyle = ShadingStyle::Soft;
+    ShadingStyle shadingStyle = ShadingStyle::Pbr;
+    bool         charactersMatchShading = true; // or use characterShadingStyle
+    ShadingStyle characterShadingStyle = ShadingStyle::Soft;
     DebugView    debugView = DebugView::Lit;
     Tonemapper   tonemapper = Tonemapper::AgX;
     float        exposure = 1.0f;
