@@ -23,6 +23,7 @@ add_executable(grphx
     src/gfx/shader_compiler.cpp
     src/gfx/pipelines.cpp
     src/gfx/renderer.cpp
+    src/gfx/cloud_noise.cpp
     src/gfx/vma_impl.cpp
     src/gfx/stb_impl.cpp
     src/scene/camera.cpp

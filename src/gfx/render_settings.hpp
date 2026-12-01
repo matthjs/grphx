@@ -32,26 +32,28 @@ enum class DebugView : int
 // Everything the dev mode can tweak live. Defaults: a bright, clear, dreamlike meadow.
 struct RenderSettings
 {
-    // Sky
-    glm::vec3 skyZenith{0.08f, 0.27f, 0.80f};
-    glm::vec3 skyHorizon{0.55f, 0.76f, 1.00f};
+    // Sky: a physically based atmosphere, graded towards anime by the stylization
+    float     stylization = 0.75f;              // 0 = realistic, 1 = anime (sky and clouds)
+    float     skyBrightness = 9.0f;             // artistic scale on the physical sky
+    float     skySaturation = 1.1f;
     glm::vec3 groundColor{0.28f, 0.42f, 0.16f}; // light bounced up from the ground
 
     // Sun
     float     sunAzimuthDegrees = 35.0f;
     float     sunElevationDegrees = 48.0f;
-    glm::vec3 sunColor{1.0f, 0.96f, 0.90f};
-    float     sunIntensity = 3.0f;
-    float skyLightIntensity =
-        0.6f; // ambient light from the sky dome // ambient light from the sky dome
+    glm::vec3 sunColor{1.0f, 0.97f, 0.94f}; // above the atmosphere; it reddens on the way down
+    float     sunIntensity = 3.2f;
+    float     skyLightIntensity = 1.0f;     // ambient light from the sky dome
 
     // Atmosphere: exponential height fog
     float fogDensity = 0.0012f;
-    float fogHeightFalloff =
-        0.03f; // larger: fog hugs the valleys more // larger: fog hugs the valleys more
+    float fogHeightFalloff = 0.03f; // larger: fog hugs the valleys more
 
-    // Clouds
-    float cloudCoverage = 0.5f; // 0 = clear sky, 1 = overcast
+    // Volumetric clouds
+    float cloudCoverage = 0.45f;    // 0 = clear sky, 1 = overcast
+    float cloudAltitude = 1400.0f;  // metres, cloud base
+    float cloudThickness = 1800.0f; // metres
+    float cloudDensity = 1.0f;
     float cloudSpeed = 1.0f;
 
     // Shadows: cascaded shadow maps from the sun

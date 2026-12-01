@@ -4,6 +4,7 @@
 // world coordinates seed a hash for position, rotation, height and color, so blades stay put as
 // the camera moves.
 import common;
+import atmosphere;
 import lighting;
 import shadows;
 
@@ -257,7 +258,7 @@ float4 fragmentMain(VSOut input) : SV_Target
     float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.4;
     float occlusion = lerp(0.55, 1.0, input.height); // a bit darker near the ground
 
-    float3 direct = scene.sunColor.rgb * (diffuse + translucency) * shadow * lerp(0.7, 1.0, input.height);
+    float3 direct = sunLight(scene) * (diffuse + translucency) * shadow * lerp(0.7, 1.0, input.height);
     float3 color = input.color * (direct + ambientLight(scene, n) * occlusion);
     return float4(applyFog(scene, color, input.worldPos), 1.0);
 }

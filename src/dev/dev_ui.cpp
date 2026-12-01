@@ -190,8 +190,10 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::CollapsingHeader("Sky & sun", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        ImGui::ColorEdit3("Zenith", glm::value_ptr(s.skyZenith));
-        ImGui::ColorEdit3("Horizon", glm::value_ptr(s.skyHorizon));
+        ImGui::SliderFloat("Stylization", &s.stylization, 0.0f, 1.0f);
+        ImGui::SetItemTooltip("0 = realistic sky and clouds, 1 = anime");
+        ImGui::SliderFloat("Sky brightness", &s.skyBrightness, 1.0f, 30.0f);
+        ImGui::SliderFloat("Sky saturation", &s.skySaturation, 0.0f, 2.0f);
         ImGui::ColorEdit3("Ground", glm::value_ptr(s.groundColor));
         ImGui::SliderFloat("Sun azimuth", &s.sunAzimuthDegrees, -180.0f, 180.0f);
         ImGui::SliderFloat("Sun elevation", &s.sunElevationDegrees, -10.0f, 90.0f);
@@ -202,6 +204,9 @@ void DevUI::renderingPanel(DevModeState &state)
             "Fog density", &s.fogDensity, 0.0f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("Fog height falloff", &s.fogHeightFalloff, 0.0f, 0.2f);
         ImGui::SliderFloat("Cloud coverage", &s.cloudCoverage, 0.0f, 1.0f);
+        ImGui::SliderFloat("Cloud altitude", &s.cloudAltitude, 300.0f, 4000.0f);
+        ImGui::SliderFloat("Cloud thickness", &s.cloudThickness, 200.0f, 4000.0f);
+        ImGui::SliderFloat("Cloud density", &s.cloudDensity, 0.1f, 3.0f);
         ImGui::SliderFloat("Cloud speed", &s.cloudSpeed, 0.0f, 5.0f);
     }
 

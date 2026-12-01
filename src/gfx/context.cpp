@@ -172,14 +172,8 @@ Buffer Context::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory
     return buffer;
 }
 
-Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage)
+void Context::submitNow(std::function<void(VkCommandBuffer)> const &record)
 {
-    Buffer buffer =
-        createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly);
-    Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
-    std::memcpy(staging.mapped, data, size);
-    flush(staging);
-
     if (not d_uploadPool)
     {
         VkCommandPoolCreateInfo poolInfo{
@@ -202,8 +196,7 @@ Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBuff
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
-    VkBufferCopy const region{0, 0, size};
-    vkCmdCopyBuffer(cmd, staging.buffer, buffer.buffer, 1, &region);
+    record(cmd);
     VK_CHECK(vkEndCommandBuffer(cmd));
 
     VkCommandBufferSubmitInfo cmdInfo{
@@ -215,9 +208,68 @@ Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBuff
     VK_CHECK(vkWaitForFences(d_device, 1, &d_uploadFence, VK_TRUE, UINT64_MAX)); // load time only
     VK_CHECK(vkResetFences(d_device, 1, &d_uploadFence));
     vkFreeCommandBuffers(d_device, d_uploadPool, 1, &cmd);
+}
 
+Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage)
+{
+    Buffer buffer =
+        createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly);
+    Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+    std::memcpy(staging.mapped, data, size);
+    flush(staging);
+    submitNow(
+        [&](VkCommandBuffer cmd)
+        {
+            VkBufferCopy const region{0, 0, size};
+            vkCmdCopyBuffer(cmd, staging.buffer, buffer.buffer, 1, &region);
+        });
     destroyBuffer(staging);
     return buffer;
+}
+
+Image Context::createTextureWithData(
+    VkExtent2D extent, VkFormat format, uint32_t layers, void const *data, VkDeviceSize size)
+{
+    Image image = createImage(
+        extent,
+        format,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        layers);
+    Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+    std::memcpy(staging.mapped, data, size);
+    flush(staging);
+    submitNow(
+        [&](VkCommandBuffer cmd)
+        {
+            imageBarrier(
+                cmd,
+                image.image,
+                VK_IMAGE_ASPECT_COLOR_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_NONE,
+                VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
+            region.imageExtent = {extent.width, extent.height, 1};
+            vkCmdCopyBufferToImage(
+                cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            imageBarrier(
+                cmd,
+                image.image,
+                VK_IMAGE_ASPECT_COLOR_BIT,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
+    destroyBuffer(staging);
+    return image;
 }
 
 void Context::destroyBuffer(Buffer &buffer)

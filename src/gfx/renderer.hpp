@@ -62,19 +62,23 @@ struct PassTiming
 
 class Renderer
 {
-    static constexpr uint32_t kFramesInFlight = 2;
-    static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr VkFormat kAoFormat = VK_FORMAT_R16_SFLOAT;
-    static constexpr uint32_t kCascadeCount = 4;
-    static constexpr uint32_t kShadowResolution = 2048;
-    static constexpr uint32_t kMaxJoints = 4096;
-    static constexpr uint32_t kBloomMips = 6;
-    static constexpr uint32_t kInvalidIndex = ~0u;
+    static constexpr uint32_t   kFramesInFlight = 2;
+    static constexpr VkFormat   kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    static constexpr VkFormat   kDepthFormat = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat   kAoFormat = VK_FORMAT_R16_SFLOAT;
+    static constexpr uint32_t   kCascadeCount = 4;
+    static constexpr uint32_t   kShadowResolution = 2048;
+    static constexpr uint32_t   kMaxJoints = 4096;
+    static constexpr uint32_t   kBloomMips = 6;
+    static constexpr VkExtent2D kTransmittanceSize{256, 64};
+    static constexpr VkExtent2D kSkyViewSize{192, 108};
+    static constexpr uint32_t   kCloudNoiseSize = 64;
+    static constexpr uint32_t   kInvalidIndex = ~0u;
 
     // Render passes in recording order; a timestamp is written after each.
     enum class Pass : uint32_t
     {
+        Sky,
         Shadows,
         GrassCulling,
         Scene,
@@ -112,6 +116,9 @@ class Renderer
         VkPipeline ambientOcclusion = VK_NULL_HANDLE;
         VkPipeline bloomDownsample = VK_NULL_HANDLE;
         VkPipeline bloomUpsample = VK_NULL_HANDLE;
+        VkPipeline transmittanceLut = VK_NULL_HANDLE;
+        VkPipeline skyViewLut = VK_NULL_HANDLE;
+        VkPipeline clouds = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -150,6 +157,21 @@ class Renderer
     std::array<uint32_t, kBloomMips>    d_bloomTextures{};
     std::array<uint32_t, kBloomMips>    d_bloomStorage{};
 
+    // Atmosphere lookup tables and volumetric clouds (rebuilt every frame).
+    Image     d_transmittanceLut;
+    Image     d_skyViewLut;
+    Image     d_cloudTarget; // half resolution, resized with the screen
+    Image     d_cloudNoise;  // tileable 3D noise as a texture array
+    uint32_t  d_transmittanceTexture = kInvalidIndex;
+    uint32_t  d_transmittanceStorage = kInvalidIndex;
+    uint32_t  d_skyViewTexture = kInvalidIndex;
+    uint32_t  d_skyViewStorage = kInvalidIndex;
+    uint32_t  d_cloudTexture = kInvalidIndex;
+    uint32_t  d_cloudStorage = kInvalidIndex;
+    uint32_t  d_cloudNoiseIndex = kInvalidIndex;
+    VkSampler d_repeatSampler = VK_NULL_HANDLE;
+    uint32_t  d_repeatSamplerIndex = 0;
+
     // Cascaded shadow map: one array layer per cascade.
     Image                                  d_shadowMap;
     std::array<VkImageView, kCascadeCount> d_shadowLayerViews{};
@@ -183,6 +205,7 @@ class Renderer
     uint32_t d_sceneDraws = 0;
     uint32_t d_shadowDraws = 0;
     std::array<PassTiming, kPassCount> d_passTimings{{
+        {"Sky + clouds", 0.0f},
         {"Shadows", 0.0f},
         {"Grass culling", 0.0f},
         {"Scene", 0.0f},
@@ -231,6 +254,7 @@ class Renderer
         void createRenderTargets(VkExtent2D extent);
         void destroyRenderTargets();
         void createShadowMap();
+        void createSkyResources();
         void destroyPipelines(Pipelines &pipelines);
         std::expected<Pipelines, std::string> buildPipelines(VkFormat swapchainFormat);
         void collectShaderReload(bool wait);
@@ -252,6 +276,7 @@ class Renderer
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);
+        void recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void markPassEnd(VkCommandBuffer cmd, Pass pass);
         void readPassTimings(uint32_t slot);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);

@@ -4,6 +4,7 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
+#include <functional>
 #include <string>
 
 struct SDL_Window;
@@ -70,6 +71,15 @@ class Context
         // GPU-only buffer filled once through a staging copy: the fastest memory for the GPU on
         // any hardware (also without resizable BAR).
         Buffer createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage);
+        // Sampled texture (2D, or a 2D array when layers > 1) filled from tightly packed texels.
+        Image createTextureWithData(
+            VkExtent2D extent,
+            VkFormat format,
+            uint32_t layers,
+            void const *data,
+            VkDeviceSize size);
+        // Records commands into a one-off command buffer and waits for the GPU (load time only).
+        void submitNow(std::function<void(VkCommandBuffer)> const &record);
         void flush(Buffer const &buffer);      // make CPU writes visible to the GPU
         void invalidate(Buffer const &buffer); // make GPU writes visible to the CPU
 
