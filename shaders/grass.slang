@@ -142,6 +142,9 @@ void cullMain(uint3 id : SV_DispatchThreadID)
         return;
     if (all(abs(rootXZ - push.bareArea.xy) < push.bareArea.zw))
         return;
+    float2 grid = (rootXZ - push.terrain.xy) / push.terrain.z;
+    if (any(grid < 0.0) || any(grid > push.terrain.w - 1.0))
+        return; // past the edge of the terrain: nothing to grow on
 
     float3 root = float3(rootXZ.x, terrainHeight(rootXZ), rootXZ.y);
     float4 rootClip = mul(scene.viewProj, float4(root + float3(0.0, 0.3, 0.0), 1.0));
