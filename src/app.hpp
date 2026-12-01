@@ -32,6 +32,7 @@ struct AppOptions
     bool       startAtMirror = false;
     bool       startAtTestBed = false;
     bool       startAtLake = false;
+    bool       startAtParkour = false;
     bool       vsync = true;
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).

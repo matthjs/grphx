@@ -105,7 +105,11 @@ void PlayerCamera::update(float dt, Player const &player, Physics const &physics
 
     d_view = {
         position,
-        glm::lookAt(position, position + forward, glm::vec3(0, 1, 0)),
+        // Wall running tilts the view away from the wall.
+        glm::lookAt(
+            position,
+            position + forward,
+            glm::normalize(glm::vec3(0, 1, 0) + player.wallLean() * 0.15f)),
         d_currentFov,
         0.05f};
 }

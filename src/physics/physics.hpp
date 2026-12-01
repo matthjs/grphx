@@ -14,6 +14,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <memory>
+#include <optional>
 
 namespace grphx
 {
@@ -41,6 +42,13 @@ inline JPH::Quat toJolt(glm::quat q)
 {
     return {q.x, q.y, q.z, q.w};
 }
+
+// Where a ray hit the static world.
+struct RayHit
+{
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f}; // of the surface, unit length
+};
 
 // Owns the Jolt physics world.
 class Physics
@@ -78,6 +86,8 @@ class Physics
 
         // Fraction (0..1) along from->to of the first hit, or 1 if nothing was hit.
         float raycast(glm::vec3 from, glm::vec3 to) const;
+        // The first static surface (terrain, rocks, walls) between from and to, if any.
+        std::optional<RayHit> raycastStatic(glm::vec3 from, glm::vec3 to) const;
 
         JPH::PhysicsSystem &system() { return *d_system; }
         JPH::BodyInterface &bodies() { return d_system->GetBodyInterface(); }

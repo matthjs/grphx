@@ -29,6 +29,7 @@ void printUsage()
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
         "  --start-at-lake       start on the lake shore\n"
+        "  --start-at-parkour    start at the wall-running course\n"
         "  --no-vsync            render as fast as possible (for measuring)\n"
         "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
@@ -76,6 +77,8 @@ int main(int argc, char **argv)
             options.startAtTestBed = true;
         else if (arg == "--start-at-lake")
             options.startAtLake = true;
+        else if (arg == "--start-at-parkour")
+            options.startAtParkour = true;
         else if (arg == "--autopilot")
             options.autopilot = true;
         else if (arg == "--debug-view" and hasValue)

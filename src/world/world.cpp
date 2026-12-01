@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace grphx
 {
@@ -40,6 +41,9 @@ constexpr glm::vec3 kAluminium{0.913f, 0.922f, 0.924f}; // linear reflectance at
 
 constexpr float kBallRadius = 0.7f; // the balls to kick around (and to shoot)
 constexpr float kBallMass = 8.0f;   // kg
+
+// The wall-running course, on flat meadow south-east of the tea hill.
+constexpr glm::vec2 kParkourCenter{70.0f, -45.0f};
 
 // Material test bed: rows of spheres this far apart, starting behind the tea hill.
 constexpr float kTestBedZ = 9.0f;
@@ -110,6 +114,7 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     buildRocks(renderer, seed);
     buildDynamicObjects(renderer);
     buildTestBed(renderer);
+    buildParkour(renderer);
     physics.system().OptimizeBroadPhase();
 
     log::info("World: {} static objects, {} dynamic objects", d_statics.size(), d_dynamics.size());
@@ -131,6 +136,8 @@ bool World::findSpot(
             continue;
         if (d_terrain.heightAt(x, z) < d_terrain.waterLevel() + 0.5f)
             continue; // not in the lake
+        if (glm::length(glm::vec2(x, z) - kParkourCenter) < 35.0f)
+            continue; // nor in the parkour course
         out = {x, d_terrain.heightAt(x, z), z};
         return true;
     }
@@ -407,6 +414,53 @@ void World::addColorChecker(gfx::Renderer &renderer, glm::vec2 position)
     d_physics.addStatic(
         createShape(JPH::BoxShapeSettings({0.5f * width, 0.5f * (kBottom + height), 0.08f})),
         ground + glm::vec3(0.0f, 0.5f * (kBottom + height), 0.05f));
+}
+
+// Walls to run along and jump between (the course runs along +z):
+//   a corridor of two tall walls, 4.5 m apart: zig-zag up it with wall jumps
+//   a long wall with a gap in it: run along it and across the gap
+//   a tall wall next to a block: slide down it, kick off it onto the block
+void World::buildParkour(gfx::Renderer &renderer)
+{
+    glm::vec2 const c = kParkourCenter;
+    glm::vec3 const teal{0.45f, 0.72f, 0.76f};
+    glm::vec3 const cream{0.90f, 0.86f, 0.78f};
+    glm::vec3 const coral{0.88f, 0.55f, 0.47f};
+    for (float const side : {-1.0f, 1.0f})
+        addWall(renderer, c + glm::vec2(side * 2.55f, 0.0f), {0.3f, 9.0f}, 8.0f, teal);
+    addWall(renderer, c + glm::vec2(12.0f, -3.0f), {0.3f, 6.0f}, 5.0f, cream);
+    addWall(renderer, c + glm::vec2(12.0f, 13.0f), {0.3f, 6.0f}, 5.0f, cream);
+    addWall(renderer, c + glm::vec2(-13.0f, 0.0f), {3.0f, 0.3f}, 10.0f, coral);
+    addWall(renderer, c + glm::vec2(-13.0f, 6.0f), {2.0f, 2.0f}, 3.0f, cream);
+    glm::vec2 const start = c + glm::vec2(0.0f, -20.0f);
+    d_parkour = {start.x, d_terrain.heightAt(start.x, start.y) + 0.5f, start.y};
+}
+
+// A box standing on the terrain, `height` above its highest ground and sunk into its lowest.
+void World::addWall(
+    gfx::Renderer &renderer, glm::vec2 center, glm::vec2 halfSize, float height, glm::vec3 color)
+{
+    float lowest = std::numeric_limits<float>::max();
+    float highest = std::numeric_limits<float>::lowest();
+    for (float const x : {-1.0f, 0.0f, 1.0f})
+    {
+        for (float const z : {-1.0f, 0.0f, 1.0f})
+        {
+            float const ground =
+                d_terrain.heightAt(center.x + x * halfSize.x, center.y + z * halfSize.y);
+            lowest = std::min(lowest, ground);
+            highest = std::max(highest, ground);
+        }
+    }
+    float const bottom = lowest - 0.8f;
+    float const top = highest + height;
+    glm::vec3 const half{halfSize.x, 0.5f * (top - bottom), halfSize.y};
+    glm::vec3 const position{center.x, 0.5f * (top + bottom), center.y};
+    MeshBuilder b;
+    b.setMaterial(kPainted);
+    b.box({0.0f, 0.0f, 0.0f}, half, color);
+    d_statics.push_back({renderer.uploadMesh(b.data()), placement(position, 0.0f, 1.0f)});
+    d_physics.addStatic(createShape(JPH::BoxShapeSettings(toJolt(half))), position);
 }
 
 void World::buildDynamicObjects(gfx::Renderer &renderer)

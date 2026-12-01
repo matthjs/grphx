@@ -49,6 +49,11 @@ build/windows-release/grphx.exe --validation --start-at-mirror --camera-distance
 The reflection includes characters, objects, terrain and atmospheric sky. Grass blades and
 volumetric clouds are currently omitted from the reflection pass.
 
+Walls can be run along and jumped off: jump at a wall while running fast along it to wall run,
+jump again to kick off (back and forth between two walls as often as you like), and hold
+towards a wall while falling to slide down it. `--start-at-parkour` starts at a course of walls
+south-east of the tea hill.
+
 A lake lies in the meadow north of the tea hill; `--start-at-lake` starts on its shore. Its
 waves are simulated on the GPU every frame (an FFT of a wind-wave spectrum in three cascades,
 plus ripples where the player wades), and it reflects the scene through a planar reflection,

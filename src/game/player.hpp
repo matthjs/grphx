@@ -9,6 +9,8 @@
 
 #include <glm/glm.hpp>
 
+#include <optional>
+
 namespace grphx
 {
 
@@ -51,6 +53,17 @@ struct PlayerTuning
     float slideGravity = 1.2f;   // how strongly slopes speed up (or slow down) a slide
     float slideSteering = 1.5f;  // how quickly a slide turns towards the input direction (1/s)
     float slideStopSpeed = 2.5f; // a slide ends below this speed
+
+    // Walls: run along them, jump off them, slide down them
+    float wallRunMinSpeed = 6.0f;  // along the wall, to start a wall run
+    float wallRunMinHeight = 0.8f; // above the ground: brushing a wall on foot doesn't count
+    float wallRunDuration = 1.5f;  // longest wall run (s)
+    float wallRunLift = 4.0f;      // upward speed when a wall run starts
+    float wallRunGravity = 0.2f;   // share of gravity during a wall run: a long, flat arc
+    float wallJumpPush = 7.5f;     // speed away from the wall
+    float wallJumpSpeed = 10.0f;   // speed upwards
+    float wallJumpGrace = 0.15f;   // a wall jump still works this long after leaving the wall
+    float wallSlideSpeed = 3.0f;   // fastest fall while pressing into a wall
 };
 
 // The playable character: a Jolt "virtual character" (capsule) for movement + an animated model.
@@ -75,6 +88,15 @@ class Player
     float d_squashVelocity = 0.0f;
     bool  d_wasGrounded = true;
     float d_fallSpeed = 0.0f;     // downward speed before landing
+
+    glm::vec3 d_wallNormal{0.0f};    // the wall last touched, pointing away from it
+    float     d_wallGrace = 0.0f;    // time left to jump off that wall
+    bool      d_wallRunning = false;
+    float     d_wallRunTime = 0.0f;
+    bool      d_wallSliding = false;
+    glm::vec3 d_usedWall{0.0f};      // run along or jumped off last: counts again after landing
+    glm::vec3 d_lean{0.0f};          // smoothed wall normal while wall running (model and camera)
+    glm::vec3 d_wallClearance{0.0f}; // model offset away from a wall it slides down (smoothed)
 
     int                    d_idleClip = -1;
     int                    d_walkClip = -1;
@@ -114,6 +136,10 @@ class Player
         float horizontalSpeed() const;
         bool grounded() const;
         bool sliding() const { return d_sliding; }
+        bool wallRunning() const { return d_wallRunning; }
+        // Points away from the wall while wall running (length up to 1, smoothed): the model
+        // and the camera tilt away from the wall.
+        glm::vec3 wallLean() const { return d_lean; }
         // 0..1, smoothed: how far into the slide pose (the camera lowers with it).
         float slideAmount() const { return d_slide; }
         glm::mat4 modelMatrix() const;
@@ -136,6 +162,12 @@ class Player
             bool standing,
             float dt);
         void updateSquash(bool onGround, float verticalSpeed, float dt);
+        // Wall running and sliding: adjusts this frame's velocity before jumps and gravity.
+        void
+        updateWall(glm::vec3 &horizontal, float &vertical, glm::vec3 wish, bool onGround, float dt);
+        // The nearest wall beside or ahead of the player, as its normal (horizontal, unit).
+        std::optional<glm::vec3> findWall(glm::vec3 horizontal, glm::vec3 wish) const;
+        float heightAboveGround() const;
 };
 
 } // namespace grphx

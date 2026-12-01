@@ -436,6 +436,8 @@ int run(AppOptions const &options)
             player.teleport(world.landmark() + glm::vec3(-3.0f, 0.5f, -1.5f));
         if (options.startAtTestBed)
             player.teleport(world.testBed() + glm::vec3(0.0f, 0.5f, -3.5f));
+        if (options.startAtParkour)
+            player.teleport(world.parkour());
         if (options.startAtLake)
         {
             // On the north shore, looking south across the water towards the sun and the tea hill.
@@ -556,8 +558,20 @@ int run(AppOptions const &options)
                     ImGui::SliderFloat("Coyote time", &t.coyoteTime, 0.0f, 0.3f);
                     ImGui::SliderFloat("Jump buffer", &t.jumpBuffer, 0.0f, 0.3f);
                     ImGui::SliderFloat("Slide jump boost", &t.slideJumpBoost, 0.0f, 8.0f);
+                    ImGui::SeparatorText("Walls");
+                    ImGui::SliderFloat("Wall run min speed", &t.wallRunMinSpeed, 0.0f, 15.0f);
+                    ImGui::SliderFloat("Wall run duration", &t.wallRunDuration, 0.2f, 4.0f);
+                    ImGui::SliderFloat("Wall run lift", &t.wallRunLift, 0.0f, 10.0f);
+                    ImGui::SliderFloat("Wall run gravity", &t.wallRunGravity, 0.0f, 1.0f);
+                    ImGui::SliderFloat("Wall jump push", &t.wallJumpPush, 0.0f, 20.0f);
+                    ImGui::SliderFloat("Wall jump speed", &t.wallJumpSpeed, 0.0f, 20.0f);
+                    ImGui::SliderFloat("Wall jump grace", &t.wallJumpGrace, 0.0f, 0.5f);
+                    ImGui::SliderFloat("Wall slide speed", &t.wallSlideSpeed, 0.0f, 10.0f);
                     if (ImGui::Button("Respawn (R)"))
                         respawn();
+                    ImGui::SameLine();
+                    if (ImGui::Button("Parkour course"))
+                        player.teleport(world.parkour());
                     ImGui::SameLine();
                     if (ImGui::Button("Teleport to tea table"))
                         player.teleport(world.landmark() + glm::vec3(0, 2, 0));

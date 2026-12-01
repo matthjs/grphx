@@ -42,6 +42,7 @@ class World
     glm::vec3                     d_spawn{0.0f};
     glm::vec3                     d_landmark{0.0f};
     glm::vec3                     d_testBed{0.0f};
+    glm::vec3                     d_parkour{0.0f}; // where the wall-running course starts
     std::vector<gfx::MeshId>      d_terrainChunks;
     std::vector<StaticInstance>   d_statics;
     std::vector<DynamicInstance>  d_dynamics;
@@ -66,6 +67,8 @@ class World
         glm::vec3 landmark() const { return d_landmark; }
         // Where the material test bed stands (spheres for judging the shading).
         glm::vec3 testBed() const { return d_testBed; }
+        // The start of the wall-running course, facing along it (+z).
+        glm::vec3 parkour() const { return d_parkour; }
         // Where grass grows.
         gfx::GrassField grassField() const;
         gfx::Lake lake() const;
@@ -80,6 +83,13 @@ class World
         void buildTeaParty(gfx::Renderer &renderer);
         void buildDynamicObjects(gfx::Renderer &renderer);
         void buildTestBed(gfx::Renderer &renderer);
+        void buildParkour(gfx::Renderer &renderer);
+        void addWall(
+            gfx::Renderer &renderer,
+            glm::vec2 center,
+            glm::vec2 halfSize,
+            float height,
+            glm::vec3 color);
         void addTestSphere(
             gfx::Renderer &renderer,
             glm::vec2 position,

@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace grphx
@@ -19,7 +20,12 @@ namespace
 
 constexpr float kCapsuleRadius = 0.35f;
 constexpr float kCapsuleHalfHeight =
-    0.55f; // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
+    0.55f;                              // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
+constexpr float kWallReach = 0.4f;      // beyond the capsule: how close a wall must be
+constexpr float kWallSteepness = 0.35f; // a wall's normal may tilt up or down at most this much
+constexpr float kWallLean = 0.35f;      // radians the model tilts away from a wall it runs along
+constexpr float kWallSlideClearance = 0.15f; // the model's extra distance from a wall it slides
+                                             // down, so the jump pose's heels stay out of it
 
 float wrapAngle(float a)
 {
@@ -120,7 +126,8 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         horizontal = glm::normalize(horizontal) * d_tuning.maxSpeed;
 
     // Vertical: stick to the ground, jump (keeping all horizontal speed), or keep falling.
-    float const vertical = standing ? 0.0f : current.GetY();
+    float vertical = standing ? 0.0f : current.GetY();
+    updateWall(horizontal, vertical, wish, onGround, dt);
     glm::vec3 const velocity =
         jumpVelocity({horizontal.x, vertical, horizontal.z}, wish, desired, input, standing, dt);
     horizontal = {velocity.x, 0.0f, velocity.z};
@@ -142,6 +149,8 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     float targetYaw = d_facingYaw;
     if (faceCamera)
         targetYaw = std::atan2(camForward.x, camForward.z);
+    else if (d_wallSliding) // back to the wall, ready to kick off it
+        targetYaw = std::atan2(d_wallNormal.x, d_wallNormal.z);
     else if (glm::length(horizontal) > 0.5f)
         targetYaw = std::atan2(horizontal.x, horizontal.z);
     d_facingYaw = wrapAngle(
@@ -185,6 +194,21 @@ glm::vec3 Player::jumpVelocity(
         d_sliding = false;
         d_squashVelocity += 4.0f; // stretch on take-off
     }
+    else if (d_jumpBuffered > 0.0f and d_wallGrace > 0.0f and not standing)
+    {
+        // Wall jump: off the wall and up, keeping the speed along it. Not off the same wall
+        // twice in a row, but back and forth between two walls as often as you like.
+        glm::vec3 const along = horizontal - d_wallNormal * glm::dot(horizontal, d_wallNormal);
+        horizontal = along + d_wallNormal * d_tuning.wallJumpPush;
+        velocity = {horizontal.x, d_tuning.wallJumpSpeed, horizontal.z};
+        d_usedWall = d_wallNormal;
+        d_wallGrace = 0.0f;
+        d_wallRunning = false;
+        d_jumpBuffered = 0.0f;
+        d_jumpTime = 0.0f;
+        d_jumpRising = true;
+        d_squashVelocity += 3.0f;
+    }
     else if (input.jumpPressed and not standing and d_airJumpsLeft > 0)
     {
         // Double jump: a fresh kick upwards and an instant turn towards the input, at full speed.
@@ -208,12 +232,121 @@ glm::vec3 Player::jumpVelocity(
 
     // Quick up, a short hang at the top of a held jump, then a faster fall.
     float gravityScale = d_tuning.gravityScale;
-    if (velocity.y < 0.0f and not standing)
+    if (d_wallRunning)
+        gravityScale *= d_tuning.wallRunGravity;
+    else if (velocity.y < 0.0f and not standing)
         gravityScale *= d_tuning.fallGravity;
     else if (d_jumpRising and velocity.y < 2.0f)
         gravityScale *= d_tuning.apexGravity;
     velocity.y += d_physics.system().GetGravity().GetY() * gravityScale * dt;
+    if (d_wallSliding)
+        velocity.y = std::max(velocity.y, -d_tuning.wallSlideSpeed);
     return velocity;
+}
+
+void Player::updateWall(
+    glm::vec3 &horizontal, float &vertical, glm::vec3 wish, bool onGround, float dt)
+{
+    glm::vec3 const leanTarget = d_wallRunning ? d_wallNormal : glm::vec3(0.0f);
+    d_lean = glm::mix(d_lean, leanTarget, smoothingFactor(8.0f, dt));
+    glm::vec3 const clearTarget =
+        d_wallSliding ? d_wallNormal * kWallSlideClearance : glm::vec3(0.0f);
+    d_wallClearance = glm::mix(d_wallClearance, clearTarget, smoothingFactor(12.0f, dt));
+    if (onGround)
+    {
+        d_wallRunning = false;
+        d_wallSliding = false;
+        d_wallGrace = 0.0f;
+        d_usedWall = glm::vec3(0.0f);
+        return;
+    }
+
+    // Touching a wall makes a wall jump possible and gives the double jump back; a wall already
+    // used only does so again after landing.
+    std::optional<glm::vec3> const wall = findWall(horizontal, wish);
+    bool const fresh = wall and glm::dot(*wall, d_usedWall) < 0.9f;
+    if (wall and (fresh or d_wallRunning))
+    {
+        d_wallNormal = *wall;
+        d_wallGrace = d_tuning.wallJumpGrace;
+        d_airJumpsLeft = d_tuning.airJumps;
+    }
+    else
+        d_wallGrace = std::max(0.0f, d_wallGrace - dt);
+
+    glm::vec3 const normal = wall ? *wall : d_wallNormal;
+    glm::vec3 const along = horizontal - normal * glm::dot(horizontal, normal);
+    float const alongSpeed = glm::length(along);
+    if (d_wallRunning)
+    {
+        // Ends when the wall does, when time runs out, when too slow, or when steering away.
+        d_wallRunTime += dt;
+        if (not wall or d_wallRunTime > d_tuning.wallRunDuration or
+            alongSpeed < 0.6f * d_tuning.wallRunMinSpeed or glm::dot(wish, normal) > 0.5f)
+            d_wallRunning = false;
+    }
+    else if (
+        fresh and alongSpeed >= d_tuning.wallRunMinSpeed and
+        glm::dot(wish, along / alongSpeed) > 0.3f and
+        heightAboveGround() >= d_tuning.wallRunMinHeight)
+    {
+        // Moving fast along a wall in the air, holding forward: run on it.
+        d_wallRunning = true;
+        d_wallRunTime = 0.0f;
+        d_usedWall = normal;
+        vertical = d_tuning.wallRunLift; // caught by the wall, whether rising or falling
+        d_jumpRising = false;
+    }
+
+    if (d_wallRunning)
+    {
+        // Along the wall at undiminished speed, held lightly against it.
+        horizontal = along / alongSpeed * glm::length(horizontal) - normal * 1.5f;
+        vertical = std::max(vertical, -d_tuning.wallSlideSpeed);
+    }
+    // Falling while pressing into a wall: slide down it slowly.
+    d_wallSliding =
+        not d_wallRunning and wall and vertical < 0.0f and glm::dot(wish, -*wall) > 0.3f;
+}
+
+std::optional<glm::vec3> Player::findWall(glm::vec3 horizontal, glm::vec3 wish) const
+{
+    // Rays from chest height: towards the wall being run along, to both sides of the motion,
+    // ahead, and where the input points.
+    std::array<glm::vec3, 5> directions{};
+    size_t count = 0;
+    if (d_wallRunning)
+        directions[count++] = -d_wallNormal;
+    float const speed = glm::length(horizontal);
+    if (speed > 0.5f)
+    {
+        glm::vec3 const forward = horizontal / speed;
+        glm::vec3 const side = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
+        directions[count++] = side;
+        directions[count++] = -side;
+        directions[count++] = forward;
+    }
+    if (glm::length(wish) > 0.1f)
+        directions[count++] = glm::normalize(wish);
+
+    glm::vec3 const chest = position() + glm::vec3(0.0f, kCapsuleHalfHeight + kCapsuleRadius, 0.0f);
+    for (size_t idx = 0; idx != count; ++idx)
+    {
+        std::optional<RayHit> const hit =
+            d_physics.raycastStatic(chest, chest + directions[idx] * (kCapsuleRadius + kWallReach));
+        if (not hit or std::abs(hit->normal.y) > kWallSteepness)
+            continue;
+        return glm::normalize(glm::vec3(hit->normal.x, 0.0f, hit->normal.z));
+    }
+    return std::nullopt;
+}
+
+float Player::heightAboveGround() const
+{
+    glm::vec3 const feet = position() + glm::vec3(0.0f, 0.05f, 0.0f);
+    std::optional<RayHit> const hit =
+        d_physics.raycastStatic(feet, feet - glm::vec3(0.0f, 50.0f, 0.0f));
+    return hit ? feet.y - hit->point.y : 50.0f;
 }
 
 void Player::updateSquash(bool onGround, float verticalSpeed, float dt)
@@ -288,8 +421,9 @@ void Player::animate(float dt)
         ? speed / kWalkSpeed
         : 1.0f + std::clamp((speed - kWalkSpeed) / (d_tuning.runSpeed - kWalkSpeed), 0.0f, 1.0f);
     d_idleWalkRun = glm::mix(d_idleWalkRun, target, smoothingFactor(10.0f, dt));
-    d_air =
-        glm::mix(d_air, grounded() ? 0.0f : 1.0f, smoothingFactor(grounded() ? 14.0f : 8.0f, dt));
+    // Running along a wall plays the run cycle, like running on the ground.
+    bool const footing = grounded() or d_wallRunning;
+    d_air = glm::mix(d_air, footing ? 0.0f : 1.0f, smoothingFactor(footing ? 14.0f : 8.0f, dt));
 
     // Play cycles faster when moving faster, so the feet roughly match the ground speed.
     d_idleTime += dt;
@@ -370,8 +504,13 @@ bool Player::grounded() const
 
 glm::mat4 Player::modelMatrix() const
 {
-    glm::mat4 const model = glm::translate(glm::mat4(1.0f), position()) *
-        glm::rotate(glm::mat4(1.0f), d_facingYaw, {0, 1, 0});
+    // Running along a wall: feet against it, body tilted away (as on a steep bank), by rolling
+    // about the facing direction.
+    glm::vec3 const right(std::cos(d_facingYaw), 0.0f, -std::sin(d_facingYaw));
+    float const lean = -kWallLean * glm::dot(d_lean, right);
+    glm::mat4 const model = glm::translate(glm::mat4(1.0f), position() + d_wallClearance) *
+        glm::rotate(glm::mat4(1.0f), d_facingYaw, {0, 1, 0}) *
+        glm::rotate(glm::mat4(1.0f), lean, {0, 0, 1});
     // Squash and stretch, keeping the volume.
     float const stretch = 1.0f + d_squash;
     float const widen = 1.0f / std::sqrt(stretch);

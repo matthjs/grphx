@@ -4,7 +4,9 @@
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -180,6 +182,21 @@ float Physics::raycast(glm::vec3 from, glm::vec3 to) const
     if (d_system->GetNarrowPhaseQuery().CastRay(ray, hit))
         return hit.mFraction;
     return 1.0f;
+}
+
+std::optional<RayHit> Physics::raycastStatic(glm::vec3 from, glm::vec3 to) const
+{
+    JPH::RRayCast const ray(JPH::RVec3(toJolt(from)), toJolt(to - from));
+    JPH::RayCastResult hit;
+    JPH::SpecifiedObjectLayerFilter const staticOnly(physics_layers::kStatic);
+    if (not d_system->GetNarrowPhaseQuery().CastRay(ray, hit, {}, staticOnly))
+        return std::nullopt;
+    JPH::RVec3 const point = ray.GetPointOnRay(hit.mFraction);
+    JPH::BodyLockRead const lock(d_system->GetBodyLockInterface(), hit.mBodyID);
+    if (not lock.Succeeded())
+        return std::nullopt;
+    JPH::Vec3 const normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
+    return RayHit{toGlm(JPH::Vec3(point)), toGlm(normal)};
 }
 
 } // namespace grphx
