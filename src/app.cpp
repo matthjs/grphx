@@ -290,6 +290,43 @@ class CpuProfile
         }
 };
 
+// Frame pacing: with vsync every frame stays on screen for a whole number of display refreshes,
+// but the CPU loop wakes up at slightly different moments each time. Simulating with that raw
+// time makes motion uneven on a perfectly steady display (Ladavac, "The Elusive Frame Timing"),
+// so the step is rounded to whole refreshes and the rounding error carried into the next frame.
+class FramePacer
+{
+    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+
+    public:
+        // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
+        double step(double rawSeconds, double refreshSeconds);
+};
+
+double FramePacer::step(double rawSeconds, double refreshSeconds)
+{
+    if (refreshSeconds <= 0.0)
+    {
+        d_error = 0.0;
+        return rawSeconds;
+    }
+    double const owed = rawSeconds + d_error;
+    double const paced = std::max(1.0, std::round(owed / refreshSeconds)) * refreshSeconds;
+    d_error = std::clamp(owed - paced, -refreshSeconds, refreshSeconds);
+    return paced;
+}
+
+// The display's refresh interval when frames are tied to it, otherwise 0.
+double refreshSeconds(SDL_Window *window, bool vsync)
+{
+    if (not vsync)
+        return 0.0;
+    SDL_DisplayMode const *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    if (mode == nullptr or mode->refresh_rate <= 0.0f)
+        return 0.0;
+    return 1.0 / static_cast<double>(mode->refresh_rate);
+}
+
 std::filesystem::path screenshotPath()
 {
     auto const now = std::chrono::system_clock::now();
@@ -515,11 +552,13 @@ int run(AppOptions const &options)
         if (options.frameLog)
         {
             frameLog.open(*options.frameLog);
-            frameLog << "frame,frame_ms,update_ms";
+            frameLog << "frame,frame_ms,raw_ms,update_ms";
             for (gfx::PassTiming const &step : renderer.cpuTimings())
                 frameLog << ',' << step.name;
             frameLog << ",gpu_ms\n";
         }
+        FramePacer framePacer;
+        double gameSeconds = 0.0; // paced, so it advances in whole display refreshes
         uint64_t lastTicks = startTicks;
         CpuProfile cpuProfile;
 
@@ -623,10 +662,13 @@ int run(AppOptions const &options)
 
             // --- Time ---
             uint64_t const nowTicks = SDL_GetTicksNS();
-            float const frameSeconds = static_cast<float>(nowTicks - lastTicks) * 1e-9f;
-            float const dt = std::min(frameSeconds, 1.0f / 20.0f); // avoid huge steps after a hitch
+            double const rawSeconds = static_cast<double>(nowTicks - lastTicks) * 1e-9;
             lastTicks = nowTicks;
-            float const time = static_cast<float>(nowTicks - startTicks) * 1e-9f;
+            auto const frameSeconds = static_cast<float>(
+                framePacer.step(rawSeconds, refreshSeconds(window, settings.vsync)));
+            float const dt = std::min(frameSeconds, 1.0f / 20.0f); // avoid huge steps after a hitch
+            gameSeconds += frameSeconds;
+            auto const time = static_cast<float>(gameSeconds);
 
             // --- Input ---
             bool const *keys = SDL_GetKeyboardState(nullptr);
@@ -710,7 +752,7 @@ int run(AppOptions const &options)
                     renderer.requestShaderReload();
             }
 
-            devState.cpuFrameMs = frameSeconds * 1000.0f;
+            devState.frameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devState.passTimings = renderer.passTimings();
             devState.shadersCompiling = renderer.shadersCompiling();
@@ -756,13 +798,14 @@ int run(AppOptions const &options)
             cpuProfile.stop(CpuProfile::Render);
             if (frameLog)
             {
-                frameLog << frame << ',' << frameSeconds * 1000.0f << ',' << updateMs;
+                frameLog << frame << ',' << frameSeconds * 1000.0f << ',' << rawSeconds * 1000.0
+                         << ',' << updateMs;
                 for (gfx::PassTiming const &step : renderer.cpuTimings())
                     frameLog << ',' << step.milliseconds;
                 frameLog << ',' << renderer.gpuFrameMs() << '\n';
             }
             if (frame > 2) // the first frames include waiting for the initial shader compile
-                cpuProfile.addFrame(frameSeconds * 1000.0);
+                cpuProfile.addFrame(rawSeconds * 1000.0);
             cpuProfile.countFrame();
             FrameMark;
 

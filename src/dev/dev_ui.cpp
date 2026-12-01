@@ -70,7 +70,7 @@ bool DevUI::wantsKeyboard() const
 
 void DevUI::build(DevModeState &state)
 {
-    d_frameTimes[d_frameTimeCursor] = state.cpuFrameMs;
+    d_frameTimes[d_frameTimeCursor] = state.frameMs;
     d_frameTimeCursor = (d_frameTimeCursor + 1) % d_frameTimes.size();
 
     d_hasFrame = true;

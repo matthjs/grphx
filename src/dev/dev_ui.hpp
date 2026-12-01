@@ -23,7 +23,7 @@ struct DevModeState
     FlyCamera                        &camera;
     std::string const                &gpuName;
     std::string const                &shaderError;
-    float                             cpuFrameMs = 0.0f;
+    float                             frameMs = 0.0f; // paced: whole display refreshes with vsync
     float                             gpuFrameMs = 0.0f;
     std::span<gfx::PassTiming const>  passTimings;
     bool                              autoReloadShaders = true;
