@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 
 #include <algorithm>
+#include <span>
 
 namespace grphx::gfx
 {
@@ -17,6 +18,30 @@ constexpr std::array<VkDescriptorType, 5> kDescriptorTypes{
     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
     VK_DESCRIPTOR_TYPE_SAMPLER,
 };
+
+// Partially bound: unused slots may stay empty. Update-after-bind: slots can be filled while the
+// set is bound.
+constexpr VkDescriptorBindingFlags kBindingFlag =
+    VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+constexpr std::array<VkDescriptorBindingFlags, kDescriptorTypes.size()> kBindingFlags{
+    kBindingFlag, kBindingFlag, kBindingFlag, kBindingFlag, kBindingFlag};
+constexpr VkDescriptorSetLayoutBindingFlagsCreateInfo kBindingFlagsInfo{
+    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+    .bindingCount = static_cast<uint32_t>(kBindingFlags.size()),
+    .pBindingFlags = kBindingFlags.data()};
+
+// The create info points into `bindings`, which must outlive it.
+VkDescriptorSetLayoutCreateInfo
+layoutCreateInfo(std::span<VkDescriptorSetLayoutBinding const> bindings)
+{
+    VkDescriptorSetLayoutCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    info.pNext = &kBindingFlagsInfo;
+    info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    info.bindingCount = static_cast<uint32_t>(bindings.size());
+    info.pBindings = bindings.data();
+    return info;
+}
 
 } // namespace
 
@@ -46,37 +71,15 @@ Bindless::Bindless(Context &context) :
         std::min(4096u, limits.maxDescriptorSetUpdateAfterBindStorageImages);
     d_slots[static_cast<size_t>(Binding::TextureArrays)].capacity = std::min(1024u, images);
     d_slots[static_cast<size_t>(Binding::ComparisonSamplers)].capacity = std::min(16u, samplers);
+    fitToDevice();
 
-    std::array<VkDescriptorSetLayoutBinding, kBindingCount> bindings{};
-    std::array<VkDescriptorPoolSize, kBindingCount> poolSizes{};
-    std::array<VkDescriptorBindingFlags, kBindingCount> bindingFlags{};
-    for (size_t idx = 0; idx != kBindingCount; ++idx)
-    {
-        bindings[idx] = {
-            static_cast<uint32_t>(idx),
-            kDescriptorTypes[idx],
-            d_slots[idx].capacity,
-            VK_SHADER_STAGE_ALL,
-            nullptr};
-        poolSizes[idx] = {kDescriptorTypes[idx], d_slots[idx].capacity};
-        // Partially bound: unused slots may stay empty. Update-after-bind: slots can be filled
-        // while the set is bound.
-        bindingFlags[idx] =
-            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
-    }
-
-    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
-    flagsInfo.bindingCount = static_cast<uint32_t>(bindingFlags.size());
-    flagsInfo.pBindingFlags = bindingFlags.data();
-
-    VkDescriptorSetLayoutCreateInfo layoutInfo{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    layoutInfo.pNext = &flagsInfo;
-    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
-    layoutInfo.pBindings = bindings.data();
+    std::array<VkDescriptorSetLayoutBinding, kBindingCount> const bindings = layoutBindings();
+    VkDescriptorSetLayoutCreateInfo const layoutInfo = layoutCreateInfo(bindings);
     VK_CHECK(vkCreateDescriptorSetLayout(context.device(), &layoutInfo, nullptr, &d_setLayout));
+
+    std::array<VkDescriptorPoolSize, kBindingCount> poolSizes{};
+    for (size_t idx = 0; idx != kBindingCount; ++idx)
+        poolSizes[idx] = {kDescriptorTypes[idx], d_slots[idx].capacity};
 
     VkDescriptorPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
@@ -101,7 +104,50 @@ Bindless::Bindless(Context &context) :
     VK_CHECK(
         vkCreatePipelineLayout(context.device(), &pipelineLayoutInfo, nullptr, &d_pipelineLayout));
 
-    log::info("Bindless: {} textures, {} samplers", images, samplers);
+    log::info(
+        "Bindless: {} textures, {} samplers",
+        d_slots[static_cast<size_t>(Binding::Textures)].capacity,
+        d_slots[static_cast<size_t>(Binding::Samplers)].capacity);
+}
+
+// Some devices (MoltenVK) cap the total number of descriptors in one set far below the per-type
+// limits: halve the image arrays until the device accepts the layout.
+void Bindless::fitToDevice()
+{
+    std::array<Binding, 3> const imageBindings{
+        Binding::Textures, Binding::StorageImages, Binding::TextureArrays};
+    while (not layoutSupported())
+    {
+        if (d_slots[static_cast<size_t>(Binding::Textures)].capacity <= kMinTextures)
+            fatal("The GPU does not support a large enough bindless descriptor set");
+        for (Binding const binding : imageBindings)
+        {
+            uint32_t &capacity = d_slots[static_cast<size_t>(binding)].capacity;
+            capacity = std::max(1u, capacity / 2);
+        }
+    }
+}
+
+bool Bindless::layoutSupported() const
+{
+    std::array<VkDescriptorSetLayoutBinding, kBindingCount> const bindings = layoutBindings();
+    VkDescriptorSetLayoutCreateInfo const info = layoutCreateInfo(bindings);
+    VkDescriptorSetLayoutSupport support{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
+    vkGetDescriptorSetLayoutSupport(d_context.device(), &info, &support);
+    return support.supported == VK_TRUE;
+}
+
+std::array<VkDescriptorSetLayoutBinding, Bindless::kBindingCount> Bindless::layoutBindings() const
+{
+    std::array<VkDescriptorSetLayoutBinding, kBindingCount> bindings{};
+    for (size_t idx = 0; idx != kBindingCount; ++idx)
+        bindings[idx] = {
+            static_cast<uint32_t>(idx),
+            kDescriptorTypes[idx],
+            d_slots[idx].capacity,
+            VK_SHADER_STAGE_ALL,
+            nullptr};
+    return bindings;
 }
 
 Bindless::~Bindless()

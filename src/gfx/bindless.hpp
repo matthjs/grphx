@@ -30,6 +30,9 @@ class Bindless
         Count,
     };
     static constexpr size_t kBindingCount = static_cast<size_t>(Binding::Count);
+    // Below this many texture slots the renderer can't load its own render targets and
+    // materials.
+    static constexpr uint32_t kMinTextures = 64;
 
     // A range of descriptor slots with a free list.
     struct Slots
@@ -83,6 +86,9 @@ class Bindless
         VkPipelineLayout pipelineLayout() const { return d_pipelineLayout; }
 
     private:
+        void fitToDevice();
+        bool layoutSupported() const;
+        std::array<VkDescriptorSetLayoutBinding, kBindingCount> layoutBindings() const;
         void write(
             Binding binding,
             uint32_t index,
