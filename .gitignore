@@ -3,3 +3,9 @@ build/
 screenshots/
 imgui.ini
 *.spv
+
+# Private assets (models, textures, ...) that must never be pushed to the public repo.
+# Put them in assets/private/, or anywhere with ".private" in the name (hero.private.glb).
+assets/private/*
+!assets/private/README.md
+*.private.*
