@@ -38,6 +38,28 @@ constexpr char const *kControlsHint =
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
     "F1 / Esc dev mode  |  F11 fullscreen  |  F12 screenshot";
 
+// Platform switch: macOS trackpads scroll with two fingers, which we use to turn the camera.
+#ifdef __APPLE__
+constexpr bool kTrackpadLook = true;
+#else
+constexpr bool kTrackpadLook = false;
+#endif
+constexpr float kTrackpadLookScale = 10.0f; // SDL scales trackpad scrolling by 0.1: back to points
+constexpr uint64_t kTrackpadGestureNs = 300'000'000; // events this close belong to one gesture
+
+// Trackpads scroll in fractional steps, mouse wheels in whole notches. A trackpad gesture can
+// contain a whole step too, so events shortly after a fractional one count as trackpad as well.
+bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &wheel)
+{
+    if (not kTrackpadLook)
+        return false;
+    bool const fractional = wheel.x != std::trunc(wheel.x) or wheel.y != std::trunc(wheel.y);
+    if (not fractional and wheel.timestamp - lastTrackpadScroll > kTrackpadGestureNs)
+        return false;
+    lastTrackpadScroll = wheel.timestamp;
+    return true;
+}
+
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
@@ -345,8 +367,9 @@ int run(AppOptions const &options)
         applyWindowMode(window, windowMode);
         FlyCamera flyCamera;
         bool freeCamera = false;
-        bool mouseLook = false;     // right mouse held while dev mode is open
-        bool mouseCaptured = false; // relative mouse mode active
+        bool mouseLook = false;          // right mouse held while dev mode is open
+        bool mouseCaptured = false;      // relative mouse mode active
+        uint64_t lastTrackpadScroll = 0; // timestamp of the last trackpad scroll event
         bool running = true;
         bool screenshotRequested = false;
         uint64_t frame = 0;
@@ -524,8 +547,22 @@ int run(AppOptions const &options)
                             mouseLook = false;
                         break;
                     case SDL_EVENT_MOUSE_WHEEL:
-                        if (not devUI.wantsMouse() and not freeCamera)
+                        if (devUI.wantsMouse() or freeCamera)
+                            break;
+                        if (isTrackpadScroll(lastTrackpadScroll, event.wheel))
+                        {
+                            // Two-finger swipe turns the camera like moving the mouse would.
+                            float const flip =
+                                event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+                            mouseDx += flip * event.wheel.x * kTrackpadLookScale;
+                            mouseDy -= flip * event.wheel.y * kTrackpadLookScale;
+                        }
+                        else
                             playerCamera.zoom(event.wheel.y);
+                        break;
+                    case SDL_EVENT_PINCH_UPDATE:
+                        if (not devUI.wantsMouse() and not freeCamera)
+                            playerCamera.pinch(event.pinch.scale);
                         break;
                     case SDL_EVENT_MOUSE_MOTION:
                         if (mouseCaptured)

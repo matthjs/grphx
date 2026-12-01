@@ -40,6 +40,12 @@ void PlayerCamera::zoom(float notches)
     setDistance(distance);
 }
 
+void PlayerCamera::pinch(float scale)
+{
+    if (scale > 0.0f)
+        zoom(std::log(scale) / -std::log(1.0f - d_settings.zoomStep)); // distance divided by scale
+}
+
 void PlayerCamera::toggleFirstPerson()
 {
     setDistance(d_targetDistance > 0.0f ? 0.0f : d_lastThirdPersonDistance);

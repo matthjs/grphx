@@ -40,6 +40,8 @@ class PlayerCamera
         void turn(float yawDegrees);
         // Scroll wheel: positive zooms in.
         void zoom(float notches);
+        // Trackpad pinch: scale > 1 zooms in, by the same amount the fingers spread.
+        void pinch(float scale);
         void toggleFirstPerson();
         void setDistance(float distance);
         void update(float deltaSeconds, Player const &player, Physics const &physics);
