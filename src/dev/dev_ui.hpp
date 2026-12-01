@@ -34,7 +34,8 @@ struct DevModeState
     char const *controlsHint = "";    // shown in a corner when dev mode is hidden
 };
 
-// Dev mode: toggled with F1. ImGui panels to tweak rendering live.
+// Dev mode: toggled with F1. ImGui panels to tweak rendering live. F2 shows only the frame
+// timings, as a read-only overlay that leaves the game playable.
 class DevUI
 {
     VkFormat               d_colorFormat;
@@ -42,6 +43,7 @@ class DevUI
     size_t                 d_frameTimeCursor = 0;
     bool                   d_hasFrame = false;
     bool                   d_visible = false;
+    bool                   d_fpsVisible = false;
 
     public:
         DevUI(
@@ -60,6 +62,7 @@ class DevUI
         bool visible() const { return d_visible; }
         void show(bool visible) { d_visible = visible; }
         void toggle() { d_visible = not d_visible; }
+        void toggleFps() { d_fpsVisible = not d_fpsVisible; }
 
         // Builds this frame's UI. Call once per frame before rendering.
         void build(DevModeState &state);
@@ -68,6 +71,8 @@ class DevUI
 
     private:
         void frameStatsPanel(DevModeState &state);
+        void fpsOverlay(DevModeState const &state) const;
+        void frameTimings(DevModeState const &state) const;
         void renderingPanel(DevModeState &state);
         void cameraPanel(DevModeState &state);
 };

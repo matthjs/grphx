@@ -36,7 +36,7 @@ namespace
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
-    "F1 / Esc dev mode  |  F11 fullscreen  |  F12 screenshot";
+    "F1 / Esc dev mode  |  F2 FPS  |  F11 fullscreen  |  F12 screenshot";
 
 // Platform switch: macOS trackpads scroll with two fingers, which we use to turn the camera.
 #ifdef __APPLE__
@@ -535,6 +535,8 @@ int run(AppOptions const &options)
                             break;
                         if (event.key.key == SDLK_F1 or event.key.key == SDLK_ESCAPE)
                             devUI.toggle();
+                        else if (event.key.key == SDLK_F2)
+                            devUI.toggleFps();
                         else if (event.key.key == SDLK_F12)
                             screenshotRequested = true;
                         else if (event.key.key == SDLK_F11)

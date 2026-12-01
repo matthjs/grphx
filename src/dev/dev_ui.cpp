@@ -91,6 +91,8 @@ void DevUI::build(DevModeState &state)
                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
         ImGui::TextUnformatted(state.controlsHint);
         ImGui::End();
+        if (d_fpsVisible)
+            fpsOverlay(state);
         ImGui::Render();
         return;
     }
@@ -116,10 +118,35 @@ void DevUI::record(VkCommandBuffer cmd) const
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
 }
 
+void DevUI::fpsOverlay(DevModeState const &state) const
+{
+    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 12}, ImGuiCond_Always, {1, 0});
+    ImGui::SetNextWindowSize({300, 0}, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.5f);
+    ImGui::Begin(
+        "##fps",
+        nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoNav);
+    frameTimings(state);
+    ImGui::End();
+}
+
 void DevUI::frameStatsPanel(DevModeState &state)
 {
     if (not ImGui::CollapsingHeader("Performance", ImGuiTreeNodeFlags_DefaultOpen))
         return;
+    frameTimings(state);
+    ImGui::Checkbox("VSync", &state.settings.vsync);
+    ImGui::SameLine();
+    if (ImGui::Button("Screenshot (F12)"))
+        state.takeScreenshot();
+}
+
+// GPU name, FPS, frame time graph and the GPU time of every render pass.
+void DevUI::frameTimings(DevModeState const &state) const
+{
     float const average = std::accumulate(d_frameTimes.begin(), d_frameTimes.end(), 0.0f) /
         static_cast<float>(d_frameTimes.size());
     ImGui::Text("%s", state.gpuName.c_str());
@@ -139,10 +166,6 @@ void DevUI::frameStatsPanel(DevModeState &state)
         {-1, 50});
     for (gfx::PassTiming const &pass : state.passTimings)
         ImGui::Text("  %-18s %6.3f ms", pass.name, pass.milliseconds);
-    ImGui::Checkbox("VSync", &state.settings.vsync);
-    ImGui::SameLine();
-    if (ImGui::Button("Screenshot (F12)"))
-        state.takeScreenshot();
 }
 
 void DevUI::renderingPanel(DevModeState &state)
