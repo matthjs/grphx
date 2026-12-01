@@ -1,3 +1,5 @@
-// Compiles the stb_image_write implementation (header-only library) exactly once.
+// Compiles the stb_image and stb_image_write implementations (header-only libraries) exactly once.
+#define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image.h>
 #include <stb_image_write.h>

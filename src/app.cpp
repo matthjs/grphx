@@ -2,6 +2,7 @@
 
 #include "anim/animation.hpp"
 #include "anim/mannequin.hpp"
+#include "anim/retarget.hpp"
 #include "core/log.hpp"
 #include "dev/dev_ui.hpp"
 #include "game/player.hpp"
@@ -21,6 +22,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <memory>
 
@@ -34,6 +36,73 @@ constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
     "F1 / Esc dev mode  |  F11 fullscreen  |  F12 screenshot";
+
+// A character the player can be shown as: the mannequin, or a model from the assets folder
+// (assets/private/ for models that stay off the public repository). Like SkinnedModel, it may
+// throw when moved (MSVC's unordered_map); the list is built once at startup.
+// NOLINTNEXTLINE(bugprone-exception-escape)
+struct CharacterOption
+{
+    std::string                 name;
+    std::filesystem::path       path;  // empty for the mannequin
+    std::optional<SkinnedModel> model; // loaded on first use
+    std::optional<Retarget>     retarget;
+    gfx::MeshId                 mesh = 0;
+    std::string                 error; // why it could not be loaded
+};
+
+std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
+{
+    std::vector<CharacterOption> characters;
+    characters.push_back({.name = "Mannequin", .mesh = mannequinMesh});
+    std::filesystem::path const assets = GRPHX_ASSET_DIR;
+    for (auto const &[directory, suffix] :
+         {std::pair{assets, ""}, std::pair{assets / "private", " (private)"}})
+    {
+        std::error_code error;
+        for (auto const &entry : std::filesystem::directory_iterator(directory, error))
+        {
+            std::string const extension = entry.path().extension().string();
+            if (extension == ".glb" or extension == ".gltf" or extension == ".vrm")
+                characters.push_back(
+                    {.name = entry.path().stem().string() + suffix, .path = entry.path()});
+        }
+    }
+    return characters;
+}
+
+// Loads the model, uploads its textures and mesh, and fits the mannequin's animations to it.
+void loadCharacter(
+    CharacterOption &character, gfx::Renderer &renderer, SkinnedModel const &mannequin)
+{
+    if (character.model or not character.error.empty() or character.path.empty())
+        return;
+    std::expected<SkinnedModel, std::string> loaded = loadSkinnedModel(character.path, 1.6f);
+    if (not loaded)
+    {
+        character.error = loaded.error();
+        return;
+    }
+    std::expected<Retarget, std::string> retarget = Retarget::create(mannequin, *loaded);
+    if (not retarget)
+    {
+        character.error = std::format("Cannot animate {}: {}", character.name, retarget.error());
+        return;
+    }
+
+    // Vertices refer to the model's images; point them at the uploaded textures instead.
+    std::vector<uint32_t> textures;
+    for (gfx::ImageData const &image : loaded->images)
+        textures.push_back(renderer.uploadTexture(image));
+    for (gfx::SkinnedVertex &vertex : loaded->mesh.skinnedVertices)
+        if (vertex.texcoord.z > 0.0f)
+            vertex.texcoord.z =
+                static_cast<float>(1 + textures[static_cast<size_t>(vertex.texcoord.z) - 1]);
+    character.mesh = renderer.uploadMesh(loaded->mesh);
+    loaded->images.clear(); // on the GPU now
+    character.model = std::move(*loaded);
+    character.retarget = std::move(*retarget);
+}
 
 void applyWindowMode(SDL_Window *window, WindowMode mode)
 {
@@ -154,6 +223,29 @@ int run(AppOptions const &options)
         SkinnedModel const characterModel = buildMannequin(1.8f);
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
+        std::vector<CharacterOption> characters = findCharacters(characterMesh);
+        size_t activeCharacter = 0;
+        auto const selectCharacter = [&](size_t index)
+        {
+            CharacterOption &character = characters[index];
+            loadCharacter(character, renderer, characterModel);
+            if (not character.error.empty())
+            {
+                log::warn("{}", character.error);
+                return;
+            }
+            activeCharacter = index;
+            bool const custom = character.model.has_value();
+            player.setAppearance(
+                custom ? &*character.model : nullptr, custom ? &*character.retarget : nullptr);
+        };
+        if (options.character)
+            for (size_t idx = 0; idx != characters.size(); ++idx)
+                if (characters[idx].name.starts_with(*options.character))
+                {
+                    selectCharacter(idx);
+                    break;
+                }
         PlayerCamera playerCamera;
         startupStep("Character");
         if (options.startAtLandmark)
@@ -202,6 +294,20 @@ int run(AppOptions const &options)
                         player.sliding() ? "sliding"
                                          : (player.grounded() ? "grounded" : "in the air"));
                     ImGui::Text("Position %.1f, %.1f, %.1f", p.x, p.y, p.z);
+                    if (ImGui::BeginCombo("Character", characters[activeCharacter].name.c_str()))
+                    {
+                        for (size_t idx = 0; idx != characters.size(); ++idx)
+                            if (ImGui::Selectable(
+                                    characters[idx].name.c_str(), idx == activeCharacter))
+                                selectCharacter(idx);
+                        ImGui::EndCombo();
+                    }
+                    for (CharacterOption const &character : characters)
+                        if (not character.error.empty())
+                            ImGui::TextColored(
+                                {1.0f, 0.5f, 0.4f, 1.0f}, "%s", character.error.c_str());
+                    if (characters.size() == 1)
+                        ImGui::TextDisabled("Add .vrm / .glb models to assets/private/");
                     PlayerTuning &t = player.tuning();
                     ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
                     ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
@@ -432,7 +538,7 @@ int run(AppOptions const &options)
             world.collectDraws(draws);
             bool const showPlayer = freeCamera or not playerCamera.firstPerson();
             if (showPlayer)
-                draws.push_back({characterMesh, player.modelMatrix(), 0});
+                draws.push_back({characters[activeCharacter].mesh, player.modelMatrix(), 0});
 
             CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
             VkExtent2D const extent = windowPixelSize(window);

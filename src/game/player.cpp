@@ -335,7 +335,16 @@ void Player::animate(float dt)
         blendPoses(d_poseA, d_poseD, d_slide, d_blended);
     }
 
-    computePalette(d_model, d_blended, d_palette);
+    if (d_shown and d_retarget)
+        computePalette(*d_shown, d_retarget->apply(d_model, *d_shown, d_blended), d_palette);
+    else
+        computePalette(d_model, d_blended, d_palette);
+}
+
+void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget)
+{
+    d_shown = model;
+    d_retarget = retarget;
 }
 
 glm::vec3 Player::position() const
@@ -366,7 +375,8 @@ glm::mat4 Player::modelMatrix() const
     // Squash and stretch, keeping the volume.
     float const stretch = 1.0f + d_squash;
     float const widen = 1.0f / std::sqrt(stretch);
-    return model * glm::scale(glm::mat4(1.0f), {widen, stretch, widen}) * d_model.rootFix;
+    glm::mat4 const &rootFix = d_shown ? d_shown->rootFix : d_model.rootFix;
+    return model * glm::scale(glm::mat4(1.0f), {widen, stretch, widen}) * rootFix;
 }
 
 void Player::teleport(glm::vec3 position)

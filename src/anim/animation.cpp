@@ -8,9 +8,15 @@
 #include <fastgltf/types.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <stb_image.h>
+
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <fstream>
 #include <limits>
+#include <regex>
+#include <span>
 
 namespace grphx
 {
@@ -41,34 +47,202 @@ template <class T> std::vector<T> readAccessor(fastgltf::Asset const &asset, siz
     return result;
 }
 
+// Decodes a PNG / JPEG image embedded in (or loaded alongside) the glTF file.
+std::optional<gfx::ImageData>
+decodeImage(fastgltf::Asset const &asset, fastgltf::Image const &image)
+{
+    std::span<std::byte const> bytes;
+    std::visit(
+        fastgltf::visitor{
+            [&](fastgltf::sources::BufferView const &view)
+            { bytes = fastgltf::DefaultBufferDataAdapter{}(asset, view.bufferViewIndex); },
+            [&](fastgltf::sources::Array const &array)
+            { bytes = {array.bytes.data(), array.bytes.size()}; },
+            [&](fastgltf::sources::Vector const &vector) { bytes = vector.bytes; },
+            [](auto const &) {}},
+        image.data);
+    if (bytes.empty())
+        return std::nullopt;
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    stbi_uc *pixels = stbi_load_from_memory(
+        reinterpret_cast<stbi_uc const *>(bytes.data()),
+        static_cast<int>(bytes.size()),
+        &width,
+        &height,
+        &channels,
+        4);
+    if (not pixels)
+        return std::nullopt;
+    gfx::ImageData result{
+        static_cast<uint32_t>(width),
+        static_cast<uint32_t>(height),
+        std::vector<uint8_t>(pixels, pixels + static_cast<size_t>(width) * height * 4)};
+    stbi_image_free(pixels);
+    return result;
+}
+
+// The glTF JSON text: the first chunk of a binary file, or the whole file.
+std::string readGltfJson(std::filesystem::path const &path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::string content{std::istreambuf_iterator<char>(file), {}};
+    if (content.size() < 20 or not content.starts_with("glTF"))
+        return content;
+    uint32_t length = 0;
+    std::memcpy(&length, content.data() + 12, sizeof(length));
+    return content.substr(20, length);
+}
+
+// The text from `open` up to its matching closing bracket.
+std::string_view bracketed(std::string_view text, size_t open)
+{
+    char const opening = text[open];
+    char const closing = opening == '{' ? '}' : ']';
+    int depth = 0;
+    for (size_t idx = open; idx != text.size(); ++idx)
+        if (text[idx] == opening)
+            ++depth;
+        else if (text[idx] == closing and --depth == 0)
+            return text.substr(open, idx - open + 1);
+    return {};
+}
+
+// VRM files list their humanoid bones: VRM 1.0 as {"hips": {"node": 3}, ...}, VRM 0.x as
+// [{"bone": "hips", "node": 3, ...}, ...].
+std::unordered_map<std::string, int> vrmHumanBones(std::string const &json)
+{
+    std::unordered_map<std::string, int> bones;
+    size_t const key = json.find("\"humanBones\"");
+    if (key == std::string::npos)
+        return bones;
+    size_t const open = json.find_first_of("{[", key);
+    if (open == std::string::npos)
+        return bones;
+    std::string const region(bracketed(json, open));
+
+    std::regex const vrm1(R"re("(\w+)"\s*:\s*\{\s*"node"\s*:\s*(\d+))re");
+    std::regex const vrm0Entry(R"re(\{[^{}]*\})re");
+    std::regex const vrm0Bone(R"re("bone"\s*:\s*"(\w+)")re");
+    std::regex const vrm0Node(R"re("node"\s*:\s*(\d+))re");
+    if (region.front() == '{')
+        for (std::sregex_iterator it(region.begin(), region.end(), vrm1), end; it != end; ++it)
+            bones[(*it)[1].str()] = std::stoi((*it)[2].str());
+    else
+        for (std::sregex_iterator it(region.begin(), region.end(), vrm0Entry), end; it != end; ++it)
+        {
+            std::string const entry = it->str();
+            std::smatch bone;
+            std::smatch node;
+            if (std::regex_search(entry, bone, vrm0Bone) and
+                std::regex_search(entry, node, vrm0Node))
+                bones[bone[1].str()] = std::stoi(node[1].str());
+        }
+    return bones;
+}
+
+// Without a VRM table, recognise the usual bone names (VRoid, Mixamo, Blender rigify-style).
+std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> const &names)
+{
+    struct Alias
+    {
+        char const *bone;
+        std::initializer_list<char const *> names;
+    };
+    static Alias const aliases[] = {
+        {"hips", {"hips", "pelvis", "chips"}},
+        {"spine", {"spine", "cspine"}},
+        {"head", {"head", "chead"}},
+        {"leftUpperArm", {"leftupperarm", "leftarm", "lupperarm", "upperarml"}},
+        {"leftLowerArm", {"leftlowerarm", "leftforearm", "llowerarm", "forearml", "lowerarml"}},
+        {"leftHand", {"lefthand", "lhand", "handl"}},
+        {"rightUpperArm", {"rightupperarm", "rightarm", "rupperarm", "upperarmr"}},
+        {"rightLowerArm", {"rightlowerarm", "rightforearm", "rlowerarm", "forearmr", "lowerarmr"}},
+        {"rightHand", {"righthand", "rhand", "handr"}},
+        {"leftUpperLeg", {"leftupperleg", "leftupleg", "lupperleg", "thighl", "upperlegl"}},
+        {"leftLowerLeg", {"leftlowerleg", "leftleg", "llowerleg", "shinl", "lowerlegl"}},
+        {"leftFoot", {"leftfoot", "lfoot", "footl"}},
+        {"rightUpperLeg", {"rightupperleg", "rightupleg", "rupperleg", "thighr", "upperlegr"}},
+        {"rightLowerLeg", {"rightlowerleg", "rightleg", "rlowerleg", "shinr", "lowerlegr"}},
+        {"rightFoot", {"rightfoot", "rfoot", "footr"}},
+    };
+    // "mixamorig:LeftArm" -> "leftarm", "J_Bip_L_UpperArm" -> "lupperarm", "upper_arm.L" ->
+    // "upperarml".
+    auto const normalize = [](std::string name)
+    {
+        for (char const *prefix : {"mixamorig:", "mixamorig_", "J_Bip_", "j_bip_", "DEF-"})
+            if (name.starts_with(prefix))
+                name.erase(0, std::strlen(prefix));
+        std::string result;
+        for (char const ch : name)
+            if (std::isalnum(static_cast<unsigned char>(ch)))
+                result += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return result;
+    };
+
+    std::unordered_map<std::string, int> bones;
+    for (size_t idx = 0; idx != names.size(); ++idx)
+    {
+        std::string const name = normalize(names[idx]);
+        for (Alias const &alias : aliases)
+            for (char const *candidate : alias.names)
+                if (name == candidate and not bones.contains(alias.bone))
+                    bones[alias.bone] = static_cast<int>(idx);
+    }
+    return bones;
+}
+
 } // namespace
 
-SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
+std::expected<SkinnedModel, std::string>
+loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
 {
     auto data = fastgltf::GltfDataBuffer::FromPath(path);
     if (data.error() != fastgltf::Error::None)
-        fatal(std::format("Cannot read {}", path.string()));
+        return std::unexpected(std::format("Cannot read {}", path.string()));
 
-    fastgltf::Parser parser;
+    // Extensions VRM files commonly declare; the parser refuses files that require unknown ones.
+    fastgltf::Parser parser(
+        fastgltf::Extensions::KHR_texture_transform | fastgltf::Extensions::KHR_materials_unlit |
+        fastgltf::Extensions::KHR_mesh_quantization |
+        fastgltf::Extensions::KHR_materials_emissive_strength);
     auto loaded = parser.loadGltf(
         data.get(),
         path.parent_path(),
-        fastgltf::Options::LoadExternalBuffers | fastgltf::Options::DecomposeNodeMatrices);
+        fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadExternalImages |
+            fastgltf::Options::DecomposeNodeMatrices);
     if (loaded.error() != fastgltf::Error::None)
-        fatal(
+        return std::unexpected(
             std::format(
-                "Cannot parse {}: {}", path.string(), fastgltf::getErrorMessage(loaded.error())));
+                "Cannot parse {}: {}",
+                path.filename().string(),
+                fastgltf::getErrorMessage(loaded.error())));
     fastgltf::Asset const &asset = loaded.get();
 
     SkinnedModel model;
+
+    // --- Textures ---
+    std::vector<int> imageSlot(asset.images.size(), -1); // image -> index in model.images
+    for (size_t idx = 0; idx != asset.images.size(); ++idx)
+    {
+        std::optional<gfx::ImageData> image = decodeImage(asset, asset.images[idx]);
+        if (not image)
+            continue;
+        imageSlot[idx] = static_cast<int>(model.images.size());
+        model.images.push_back(std::move(*image));
+    }
 
     // --- Node hierarchy and rest pose ---
     size_t const nodeCount = asset.nodes.size();
     model.parents.assign(nodeCount, -1);
     model.restPose.resize(nodeCount);
+    std::vector<std::string> nodeNames;
     for (size_t idx = 0; idx < nodeCount; ++idx)
     {
         auto const &node = asset.nodes[idx];
+        nodeNames.emplace_back(node.name);
         for (size_t child : node.children)
             model.parents[child] = static_cast<int>(idx);
         if (auto const *trs = std::get_if<fastgltf::TRS>(&node.transform))
@@ -121,6 +295,7 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
             auto normalAttr = primitive.findAttribute("NORMAL");
             auto jointsAttr = primitive.findAttribute("JOINTS_0");
             auto weightsAttr = primitive.findAttribute("WEIGHTS_0");
+            auto uvAttr = primitive.findAttribute("TEXCOORD_0");
             if (positionAttr == primitive.attributes.end())
                 continue;
 
@@ -129,12 +304,28 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
             if (normalAttr != primitive.attributes.end())
                 normals = readAccessor<glm::vec3>(asset, normalAttr->accessorIndex);
 
+            std::vector<glm::vec2> uvs(positions.size(), glm::vec2(0.0f));
+            if (uvAttr != primitive.attributes.end())
+                uvs = readAccessor<glm::vec2>(asset, uvAttr->accessorIndex);
+
+            // Material: base colour factor and texture; masked and blended parts (hair, lashes)
+            // are alpha tested.
             glm::vec4 color(0.8f, 0.8f, 0.8f, 1.0f);
+            float texture = 0.0f; // 1 + index in model.images
+            float cutoff = 0.0f;
             if (primitive.materialIndex)
             {
-                auto const &factor =
-                    asset.materials[*primitive.materialIndex].pbrData.baseColorFactor;
+                auto const &material = asset.materials[*primitive.materialIndex];
+                auto const &factor = material.pbrData.baseColorFactor;
                 color = {factor[0], factor[1], factor[2], factor[3]};
+                if (auto const &info = material.pbrData.baseColorTexture)
+                    if (auto const imageIndex = asset.textures[info->textureIndex].imageIndex)
+                        if (imageSlot[*imageIndex] >= 0)
+                            texture = static_cast<float>(imageSlot[*imageIndex] + 1);
+                if (material.alphaMode == fastgltf::AlphaMode::Mask)
+                    cutoff = material.alphaCutoff;
+                else if (material.alphaMode == fastgltf::AlphaMode::Blend)
+                    cutoff = 0.5f;
             }
 
             bool const skinned = node.skinIndex and jointsAttr != primitive.attributes.end() and
@@ -169,7 +360,8 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
                      glm::vec4(normals[idx], 0.0f),
                      color,
                      joints[idx],
-                     weights[idx]});
+                     weights[idx],
+                     glm::vec4(uvs[idx], texture, cutoff)});
             }
             if (primitive.indicesAccessor)
                 for (uint32_t index : readAccessor<uint32_t>(asset, *primitive.indicesAccessor))
@@ -231,13 +423,21 @@ SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHei
         model.clips.push_back(std::move(clip));
     }
 
+    model.humanBones = vrmHumanBones(readGltfJson(path));
+    if (model.humanBones.empty())
+        model.humanBones = humanBonesByName(nodeNames);
+
+    if (model.mesh.skinnedVertices.empty())
+        return std::unexpected(std::format("{} contains no meshes", path.filename().string()));
     fitToHeight(model, targetHeight);
 
     log::info(
-        "Loaded {}: {} vertices, {} joints, {} clips",
+        "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",
         path.filename().string(),
         model.mesh.skinnedVertices.size(),
         model.palette.size(),
+        model.images.size(),
+        model.humanBones.size(),
         model.clips.size());
     return model;
 }

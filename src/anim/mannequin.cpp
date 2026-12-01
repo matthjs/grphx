@@ -76,7 +76,8 @@ void addCapsule(
                  glm::vec4(normal, 0.0f),
                  glm::vec4(color, 1.0f),
                  glm::uvec4(joint, 0, 0, 0),
-                 glm::vec4(1.0f, 0.0f, 0.0f, 0.0f)});
+                 glm::vec4(1.0f, 0.0f, 0.0f, 0.0f),
+                 glm::vec4(0.0f)});
         }
     }
 
@@ -120,6 +121,19 @@ void buildSkeleton(SkinnedModel &model)
         {Bone::ShinR, Bone::ThighR, {0.0f, -0.44f, 0.0f}},
     };
 
+    model.humanBones = {
+        {"hips", static_cast<int>(Bone::Pelvis)},
+        {"spine", static_cast<int>(Bone::Chest)},
+        {"head", static_cast<int>(Bone::Head)},
+        {"leftUpperArm", static_cast<int>(Bone::UpperArmL)},
+        {"leftLowerArm", static_cast<int>(Bone::LowerArmL)},
+        {"rightUpperArm", static_cast<int>(Bone::UpperArmR)},
+        {"rightLowerArm", static_cast<int>(Bone::LowerArmR)},
+        {"leftUpperLeg", static_cast<int>(Bone::ThighL)},
+        {"leftLowerLeg", static_cast<int>(Bone::ShinL)},
+        {"rightUpperLeg", static_cast<int>(Bone::ThighR)},
+        {"rightLowerLeg", static_cast<int>(Bone::ShinR)},
+    };
     model.parents.resize(kBoneCount);
     model.restPose.resize(kBoneCount);
     for (BoneSetup const &setup : bones)

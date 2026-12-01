@@ -88,6 +88,7 @@ struct SkinnedPush
     VkDeviceAddress padding; // model starts at 32
     glm::mat4       model;
     uint32_t        cascade; // shadow pass only
+    uint32_t        sampler; // for the model's textures
 };
 
 struct GrassPush
@@ -406,6 +407,13 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_linearSampler));
     d_linearSamplerIndex = d_bindless.addSampler(d_linearSampler);
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    samplerInfo.anisotropyEnable = VK_TRUE;
+    samplerInfo.maxAnisotropy = 8.0f;
+    VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_materialSampler));
+    d_materialSamplerIndex = d_bindless.addSampler(d_materialSampler);
 
     createShadowMap();
     createSkyResources();
@@ -452,6 +460,9 @@ Renderer::~Renderer()
     d_context.destroyBuffer(d_grassHeights);
     d_context.destroyBuffer(d_captureBuffer);
     vkDestroySampler(d_context.device(), d_linearSampler, nullptr);
+    vkDestroySampler(d_context.device(), d_materialSampler, nullptr);
+    for (Image &texture : d_textures)
+        d_context.destroyImage(texture);
     vkDestroySampler(d_context.device(), d_shadowSampler, nullptr);
     vkDestroyQueryPool(d_context.device(), d_timestampPool, nullptr);
     vkDestroySemaphore(d_context.device(), d_frameTimeline, nullptr);
@@ -653,6 +664,15 @@ MeshId Renderer::uploadMesh(MeshData const &data)
 
     d_meshes.push_back(mesh);
     return static_cast<MeshId>(d_meshes.size() - 1);
+}
+
+uint32_t Renderer::uploadTexture(ImageData const &image)
+{
+    Image texture = d_context.createMipmappedTexture(
+        {image.width, image.height}, VK_FORMAT_R8G8B8A8_SRGB, image.rgba.data());
+    uint32_t const index = d_bindless.addTexture(texture.view);
+    d_textures.push_back(texture);
+    return index;
 }
 
 void Renderer::setGrassField(GrassField const &field)
@@ -1208,7 +1228,8 @@ uint32_t Renderer::recordDraws(
                 frame.joints.address + draw.jointOffset * sizeof(glm::mat4),
                 0,
                 draw.model,
-                cascade};
+                cascade,
+                d_materialSamplerIndex};
             vkCmdPushConstants(
                 cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         }

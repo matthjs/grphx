@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anim/animation.hpp"
+#include "anim/retarget.hpp"
 #include "physics/physics.hpp"
 #include "scene/camera.hpp"
 
@@ -56,7 +57,9 @@ struct PlayerTuning
 class Player
 {
     Physics                         &d_physics;
-    SkinnedModel const              &d_model;
+    SkinnedModel const              &d_model; // the mannequin: animations are made for it
+    SkinnedModel const              *d_shown = nullptr; // another character shown instead
+    Retarget const                  *d_retarget = nullptr; // mannequin poses -> d_shown
     JPH::Ref<JPH::CharacterVirtual>  d_character;
     PlayerTuning                     d_tuning;
 
@@ -103,6 +106,8 @@ class Player
         // Advances animations and computes this frame's skinning matrices.
         void animate(float deltaSeconds);
         void teleport(glm::vec3 position);
+        // Shows another character, animated through `retarget`; nullptr shows the mannequin.
+        void setAppearance(SkinnedModel const *model, Retarget const *retarget);
 
         glm::vec3 position() const;
         glm::vec3 velocity() const;

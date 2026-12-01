@@ -187,6 +187,10 @@ class Renderer
 
     VkSampler d_linearSampler = VK_NULL_HANDLE;
     uint32_t  d_linearSamplerIndex = 0;
+    // Model textures: repeating, mipmapped, anisotropic.
+    VkSampler          d_materialSampler = VK_NULL_HANDLE;
+    uint32_t           d_materialSamplerIndex = 0;
+    std::vector<Image> d_textures;
 
     Buffer    d_grassHeights;
     glm::vec4 d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
@@ -239,6 +243,8 @@ class Renderer
 
         // Uploads a mesh to the GPU once; draw it by passing the returned id in a DrawItem.
         MeshId uploadMesh(MeshData const &mesh);
+        // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
+        uint32_t uploadTexture(ImageData const &image);
         void setGrassField(GrassField const &field);
 
         // Recompiles all shaders and rebuilds the pipelines on a background thread; they are

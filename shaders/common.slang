@@ -54,6 +54,7 @@ public struct SkinnedVertex
     public float4 color;
     public uint4 joints;
     public float4 weights;
+    public float4 texcoord; // xy: uv, z: 1 + bindless texture index (0 = untextured), w: alpha cutoff
 };
 
 // Fullscreen triangle from the vertex index alone: covers the screen with 3 vertices and no buffers.

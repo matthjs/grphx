@@ -9,6 +9,7 @@ struct SkinnedPush
     float4x4* joints; // this draw's skinning matrices
     float4x4 model;
     uint cascade; // shadow pass only
+    uint sampler; // for the model's textures
 };
 [[vk::push_constant]] ConstantBuffer<SkinnedPush> push;
 
@@ -17,7 +18,10 @@ struct VSOut
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
     float3 normal : NORMAL0;
-    float3 color : COLOR0;
+    float4 color : COLOR0;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint texture : TEXCOORD1; // 1 + bindless index, 0 = untextured
+    nointerpolation float cutoff : TEXCOORD2; // alpha below this is cut out (hair, lashes)
 };
 
 float4x4 skinMatrix(SkinnedVertex v)
@@ -43,7 +47,10 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
     output.normal = mul(world, float4(v.normal.xyz, 0.0)).xyz;
-    output.color = v.color.rgb;
+    output.color = v.color;
+    output.uv = v.texcoord.xy;
+    output.texture = uint(v.texcoord.z);
+    output.cutoff = v.texcoord.w;
     return output;
 }
 
@@ -51,7 +58,18 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     SceneData scene = push.scene[0];
-    return float4(shadeSurface(scene, input.color, input.normal, input.worldPos), 1.0);
+    float4 albedo = input.color;
+    if (input.texture > 0)
+    {
+        albedo *= gTextures[NonUniformResourceIndex(input.texture - 1)].Sample(gSamplers[push.sampler], input.uv);
+        if (albedo.a < input.cutoff)
+            discard;
+    }
+    // Thin, two-sided parts (hair, clothing): light the side that faces the camera.
+    float3 normal = input.normal;
+    if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
+        normal = -normal;
+    return float4(shadeSurface(scene, albedo.rgb, normal, input.worldPos), 1.0);
 }
 
 // Shadow map: depth only, from the sun's point of view.

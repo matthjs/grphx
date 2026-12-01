@@ -5,8 +5,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <expected>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace grphx
@@ -53,6 +55,8 @@ struct PaletteEntry
 // An animated character: mesh + node hierarchy + animation clips.
 // Rigid parts attached to nodes are treated as skinned with a single joint, so one shader handles
 // both.
+// MSVC's unordered_map may throw when moved; models are only moved while loading.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 struct SkinnedModel
 {
     gfx::MeshData              mesh;
@@ -63,11 +67,17 @@ struct SkinnedModel
     std::vector<AnimationClip> clips;
     // scales/offsets the model to stand on y=0 with a sensible height
     glm::mat4 rootFix{1.0f};
+    // Textures; a vertex's texcoord.z holds 1 + its index here until the model is uploaded.
+    std::vector<gfx::ImageData> images;
+    // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
+    std::unordered_map<std::string, int> humanBones;
 
     int findClip(std::string_view name) const;
 };
 
-SkinnedModel loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
+// Loads a glTF / GLB / VRM character with its textures and humanoid bones.
+std::expected<SkinnedModel, std::string>
+loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
 // Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).
 void fitToHeight(SkinnedModel &model, float targetHeight);
 

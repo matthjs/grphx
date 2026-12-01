@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace grphx
 {
@@ -30,6 +31,8 @@ struct AppOptions
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).
     std::optional<float> cameraDistance;
+    // Initial character: the first whose name starts with this (see the dev panel's list).
+    std::optional<std::string> character;
     // Initial debug view (see gfx::DebugView).
     std::optional<int> debugView;
 };

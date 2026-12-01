@@ -4,6 +4,8 @@
 
 #include <SDL3/SDL_vulkan.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace grphx::gfx
@@ -57,6 +59,7 @@ Context::Context(SDL_Window *window, bool enableValidation)
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     features13.dynamicRendering = VK_TRUE; // render without VkRenderPass/VkFramebuffer
     features13.synchronization2 = VK_TRUE; // modern barriers and submits
+    features13.shaderDemoteToHelperInvocation = VK_TRUE; // `discard` (alpha-tested hair, lashes)
 
     VkPhysicalDeviceVulkan12Features features12{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -267,6 +270,116 @@ Image Context::createTextureWithData(
                 VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
+    destroyBuffer(staging);
+    return image;
+}
+
+Image Context::createMipmappedTexture(VkExtent2D extent, VkFormat format, void const *data)
+{
+    auto const mipLevels =
+        static_cast<uint32_t>(std::floor(std::log2(std::max(extent.width, extent.height)))) + 1;
+    Image image = createImage(
+        extent,
+        format,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        1,
+        mipLevels);
+    VkDeviceSize const size = VkDeviceSize{extent.width} * extent.height * 4;
+    Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+    std::memcpy(staging.mapped, data, size);
+    flush(staging);
+
+    // One mip level's layout transition.
+    auto const transition = [&](VkCommandBuffer cmd,
+                                uint32_t level,
+                                VkImageLayout from,
+                                VkImageLayout to,
+                                VkPipelineStageFlags2 srcStage,
+                                VkAccessFlags2 srcAccess,
+                                VkPipelineStageFlags2 dstStage,
+                                VkAccessFlags2 dstAccess)
+    {
+        VkImageMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        barrier.srcStageMask = srcStage;
+        barrier.srcAccessMask = srcAccess;
+        barrier.dstStageMask = dstStage;
+        barrier.dstAccessMask = dstAccess;
+        barrier.oldLayout = from;
+        barrier.newLayout = to;
+        barrier.image = image.image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+        VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.imageMemoryBarrierCount = 1;
+        dependency.pImageMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cmd, &dependency);
+    };
+
+    submitNow(
+        [&](VkCommandBuffer cmd)
+        {
+            for (uint32_t level = 0; level != mipLevels; ++level)
+                transition(
+                    cmd,
+                    level,
+                    VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_NONE,
+                    VK_ACCESS_2_NONE,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {extent.width, extent.height, 1};
+            vkCmdCopyBufferToImage(
+                cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+            // Each level is the previous one scaled down by half (linear filtering).
+            auto width = static_cast<int32_t>(extent.width);
+            auto height = static_cast<int32_t>(extent.height);
+            for (uint32_t level = 1; level != mipLevels; ++level)
+            {
+                transition(
+                    cmd,
+                    level - 1,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_READ_BIT);
+                int32_t const nextWidth = std::max(width / 2, 1);
+                int32_t const nextHeight = std::max(height / 2, 1);
+                VkImageBlit blit{};
+                blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+                blit.srcOffsets[1] = {width, height, 1};
+                blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+                blit.dstOffsets[1] = {nextWidth, nextHeight, 1};
+                vkCmdBlitImage(
+                    cmd,
+                    image.image,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    image.image,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    1,
+                    &blit,
+                    VK_FILTER_LINEAR);
+                width = nextWidth;
+                height = nextHeight;
+            }
+            for (uint32_t level = 0; level != mipLevels; ++level)
+                transition(
+                    cmd,
+                    level,
+                    level + 1 == mipLevels ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                                           : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT,
+                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         });
     destroyBuffer(staging);
     return image;

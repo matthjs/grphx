@@ -78,6 +78,8 @@ class Context
             uint32_t layers,
             void const *data,
             VkDeviceSize size);
+        // Sampled RGBA8 texture with a full mip chain, generated on the GPU by downscaling.
+        Image createMipmappedTexture(VkExtent2D extent, VkFormat format, void const *data);
         // Records commands into a one-off command buffer and waits for the GPU (load time only).
         void submitNow(std::function<void(VkCommandBuffer)> const &record);
         void flush(Buffer const &buffer);      // make CPU writes visible to the GPU

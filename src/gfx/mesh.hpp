@@ -22,8 +22,17 @@ struct SkinnedVertex
     glm::vec4  position;
     glm::vec4  normal;
     glm::vec4  color;
-    glm::uvec4 joints; // indices into the model's joint palette
+    glm::uvec4 joints;   // indices into the model's joint palette
     glm::vec4  weights;
+    glm::vec4  texcoord; // xy: uv, z: 1 + texture index (0 = untextured), w: alpha cutoff
+};
+
+// Decoded image: tightly packed RGBA8 texels (sRGB colour).
+struct ImageData
+{
+    uint32_t             width = 0;
+    uint32_t             height = 0;
+    std::vector<uint8_t> rgba;
 };
 
 // CPU-side mesh, uploaded once with Renderer::uploadMesh. Either `vertices` or `skinnedVertices` is

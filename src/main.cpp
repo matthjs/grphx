@@ -25,6 +25,7 @@ void printUsage()
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion\n"
         "  --start-at-landmark   start next to the tea table\n"
         "  --no-vsync            render as fast as possible (for measuring)\n"
+        "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
         "  --fullscreen          start in exclusive fullscreen");
 }
@@ -70,6 +71,8 @@ int main(int argc, char **argv)
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
             options.cameraDistance = std::stof(std::string(argv[++idx]));
+        else if (arg == "--character" and hasValue)
+            options.character = argv[++idx];
         else if (arg == "--capture" and hasValue)
             options.capturePath = argv[++idx];
         else
