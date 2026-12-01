@@ -91,6 +91,7 @@ struct RenderSettings
     ShadingStyle shadingStyle = ShadingStyle::Pbr;
     bool         charactersMatchShading = true; // or use characterShadingStyle
     ShadingStyle characterShadingStyle = ShadingStyle::Soft;
+    bool         eonDiffuse = true; // PBR: energy-preserving Oren-Nayar instead of Lambert diffuse
     DebugView    debugView = DebugView::Lit;
     Tonemapper   tonemapper = Tonemapper::AgX;
     float        exposure = 1.0f;

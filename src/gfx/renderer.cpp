@@ -1144,7 +1144,8 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.skyIrradiance = d_skyIrradianceTexture;
     scene.brdfLut = d_brdfLutTexture;
     // Bit 2: sky light goes to its own targets for the AO pass (not in the mirror, see below).
-    scene.skyLighting = (settings.skyIrradiance ? 1 : 0) | (settings.skyReflections ? 2 : 0) | 4;
+    scene.skyLighting = (settings.skyIrradiance ? 1 : 0) | (settings.skyReflections ? 2 : 0) | 4 |
+        (settings.eonDiffuse ? 8 : 0);
     scene.debugView = static_cast<int>(settings.debugView);
 
     Cascades const cascades = computeCascades(

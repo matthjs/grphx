@@ -42,7 +42,7 @@ public struct SceneData
     public uint environmentMap;       // bindless: octahedral sky + ground, a GGX-blurred mip per roughness
     public uint skyIrradiance;        // bindless: 9 x 1 spherical-harmonic coefficients
     public uint brdfLut;              // bindless: split-sum scale and bias per (n.v, roughness)
-    public int skyLighting; // bits: 0 SH sky irradiance, 1 sky reflections, 2 split sky light
+    public int skyLighting; // bits: 0 SH sky irradiance, 1 sky reflections, 2 split sky light, 3 EON
 };
 
 public struct Vertex

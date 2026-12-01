@@ -16,6 +16,7 @@ public struct ShadingInput
     public float roughness; // PBR only: 0 = mirror-smooth, 1 = fully rough
     public float metallic;  // PBR only: 0 = dielectric, 1 = metal
     public float3 energyCompensation; // PBR only: see multipleScattering
+    public bool eonDiffuse;           // PBR only: EON instead of Lambert diffuse
 };
 
 public interface IShadingModel
@@ -81,8 +82,55 @@ public float3 multipleScattering(ShadingInput s, float2 scaleBias)
     return 1.0 + baseReflectance(s) * (1.0 / max(scaleBias.x + scaleBias.y, 1e-3) - 1.0);
 }
 
-// Physically based: Lambert diffuse plus a Cook-Torrance specular lobe
-//   f = (1 - F)(1 - metallic) albedo / pi + D F V
+// --- EON: energy-preserving Oren-Nayar diffuse (Portsmouth, Kutz and Hill 2024; OpenPBR) ---
+// Rough matte surfaces aren't Lambertian: their microfacets face the light more when lit and seen
+// from the same side, so they brighten towards backscatter and look flatter. EON is Fujii's
+// Oren-Nayar (FON) for single scattering, plus a lobe for the light that scatters between facets
+// more than once, so it neither loses nor creates energy. Roughness r is in [0, 1].
+
+static const float kFonConstant1 = 0.5 - 2.0 / (3.0 * kPi);
+static const float kFonConstant2 = 2.0 / 3.0 - 28.0 / (15.0 * kPi);
+
+// FON's directional albedo for cosine mu: a polynomial fit of the exact expression.
+float fonAlbedo(float mu, float r)
+{
+    float m = 1.0 - mu;
+    float gOverPi = m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)));
+    return (1.0 + r * gOverPi) / (1.0 + kFonConstant1 * r);
+}
+
+// The albedo of the multiple-scattering lobe.
+float3 eonMultipleAlbedo(float3 rho, float averageFon)
+{
+    return rho * rho * averageFon / (1.0 - rho * (1.0 - averageFon));
+}
+
+// The EON BRDF times pi (our light carries Lambert's 1/pi). n.l and n.v must be positive.
+float3 eonBrdf(float3 rho, float r, float3 n, float3 l, float3 v)
+{
+    float muI = dot(n, l);
+    float muO = max(dot(n, v), 1e-4);
+    float s = dot(l, v) - muI * muO;
+    float sOverT = s > 0.0 ? s / max(muI, muO) : s;
+    float a = 1.0 / (1.0 + kFonConstant1 * r);
+    float3 single = rho * a * (1.0 + r * sOverT);
+    float averageFon = a * (1.0 + kFonConstant2 * r);
+    float lostO = max(1e-7, 1.0 - fonAlbedo(muO, r));
+    float lostI = max(1e-7, 1.0 - fonAlbedo(muI, r));
+    float3 multiple = eonMultipleAlbedo(rho, averageFon) * lostO * lostI / max(1e-7, 1.0 - averageFon);
+    return single + multiple;
+}
+
+// EON's directional albedo: the share of uniform light it reflects towards v (for sky light).
+float3 eonAlbedo(float3 rho, float r, float nv)
+{
+    float a = 1.0 / (1.0 + kFonConstant1 * r);
+    float fon = fonAlbedo(nv, r);
+    return rho * fon + eonMultipleAlbedo(rho, a * (1.0 + kFonConstant2 * r)) * (1.0 - fon);
+}
+
+// Physically based: EON (or Lambert) diffuse plus a Cook-Torrance specular lobe
+//   f = (1 - F)(1 - metallic) f_diffuse + D F V
 // with GGX distribution D, Schlick Fresnel F and the height-correlated Smith visibility
 // V = G / (4 (n.l)(n.v)) (Heitz 2014), scaled up for multiple scattering.
 public struct PbrShading : IShadingModel
@@ -109,7 +157,8 @@ public struct PbrShading : IShadingModel
         // Times pi: the diffuse term's 1/pi lives in the sun's irradiance, so the specular term
         // must be scaled by the same factor to keep the two in proportion.
         float3 specular = kPi * d * visibility * f * s.energyCompensation;
-        float3 diffuse = (1.0 - f) * (1.0 - s.metallic) * s.albedo;
+        float3 diffuseBrdf = s.eonDiffuse ? eonBrdf(s.albedo, s.roughness, s.n, s.l, s.v) : s.albedo;
+        float3 diffuse = (1.0 - f) * (1.0 - s.metallic) * diffuseBrdf;
         return (diffuse + specular) * nl;
     }
 
@@ -120,7 +169,8 @@ public struct PbrShading : IShadingModel
         float3 f0 = baseReflectance(s);
         float nv = saturate(dot(s.n, s.v));
         float3 f = f0 + (max(float3(1.0 - s.roughness), f0) - f0) * pow(1.0 - nv, 5.0);
-        return (1.0 - f) * (1.0 - s.metallic) * s.albedo;
+        float3 albedo = s.eonDiffuse ? eonAlbedo(s.albedo, s.roughness, max(nv, 1e-4)) : s.albedo;
+        return (1.0 - f) * (1.0 - s.metallic) * albedo;
     }
 }
 

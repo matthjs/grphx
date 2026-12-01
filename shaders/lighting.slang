@@ -11,6 +11,7 @@ static const float kEnvironmentMaxLod = 5.0; // Renderer::kEnvironmentMips - 1
 static const int kSkyIrradianceBit = 1;      // SceneData::skyLighting
 static const int kSkyReflectionsBit = 2;
 static const int kSplitIndirectBit = 4;
+static const int kEonDiffuseBit = 8;
 
 // What the scene pass writes. Sky light goes to its own targets so a later pass can apply
 // ambient occlusion to it alone: occlusion blocks light from the sky, not from the sun.
@@ -158,6 +159,7 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     input.v = normalize(scene.cameraPos.xyz - worldPos);
     input.roughness = roughness;
     input.metallic = surface.metallic;
+    input.eonDiffuse = (scene.skyLighting & kEonDiffuseBit) != 0;
     float nv = saturate(dot(n, input.v));
     float2 scaleBias = gTextures[scene.brdfLut]
         .SampleLevel(gSamplers[scene.linearSampler], float2(nv, roughness), 0.0)

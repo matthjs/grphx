@@ -205,6 +205,7 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::Checkbox("Sky irradiance (SH)", &s.skyIrradiance);
         ImGui::SameLine();
         ImGui::Checkbox("Sky reflections", &s.skyReflections);
+        ImGui::Checkbox("EON diffuse (PBR)", &s.eonDiffuse);
 
         char const *views[] = {
             "Lit", "Normals", "Distance", "Shadows", "Ambient occlusion", "Cloud shadows"};
