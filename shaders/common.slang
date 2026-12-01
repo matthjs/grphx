@@ -42,7 +42,7 @@ public struct SceneData
     public uint environmentMap;       // bindless: octahedral sky + ground, a GGX-blurred mip per roughness
     public uint skyIrradiance;        // bindless: 9 x 1 spherical-harmonic coefficients
     public uint brdfLut;              // bindless: split-sum scale and bias per (n.v, roughness)
-    public int skyLighting;           // bit 0: SH sky irradiance, bit 1: sky reflections (PBR)
+    public int skyLighting; // bits: 0 SH sky irradiance, 1 sky reflections, 2 split sky light
 };
 
 public struct Vertex
@@ -67,4 +67,17 @@ public float4 fullscreenTriangle(uint vertexId, out float2 uv)
 {
     uv = float2((vertexId << 1) & 2, vertexId & 2);
     return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// Half-resolution ambient occlusion with a small blur: four bilinear taps cover a 4x4 pixel area.
+public float blurredAo(Texture2D ao, SamplerState linear, float2 uv)
+{
+    float width;
+    float height;
+    ao.GetDimensions(width, height);
+    float2 texel = 1.0 / float2(width, height);
+    return 0.25 * (ao.SampleLevel(linear, uv + texel * float2(-1.0, -1.0), 0.0).r
+                   + ao.SampleLevel(linear, uv + texel * float2(1.0, -1.0), 0.0).r
+                   + ao.SampleLevel(linear, uv + texel * float2(-1.0, 1.0), 0.0).r
+                   + ao.SampleLevel(linear, uv + texel * float2(1.0, 1.0), 0.0).r);
 }

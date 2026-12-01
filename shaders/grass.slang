@@ -265,16 +265,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 }
 
 [shader("fragment")]
-float4 fragmentMain(VSOut input) : SV_Target
+SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
     float3 n = normalize(input.normal);
     float3 l = normalize(scene.sunDir.xyz);
     float shadow = sunShadow(scene, input.worldPos, float3(0.0, 1.0, 0.0));
     if (scene.debugView == 3)
-        return float4((0.2 + 0.8 * shadow).xxx, 1.0);
+        return unlitOutput((0.2 + 0.8 * shadow).xxx);
     if (scene.debugView == 5)
-        return float4(cloudShadow(scene, input.worldPos).xxx, 1.0);
+        return unlitOutput(cloudShadow(scene, input.worldPos).xxx);
 
     // Lit as part of the hill (soft wrap), plus light shining through the thin tips when looking
     // towards the sun. The root-to-tip gradient is in the colour already.
@@ -282,6 +282,12 @@ float4 fragmentMain(VSOut input) : SV_Target
     float diffuse = saturate((dot(n, l) + 0.3) / 1.3);
     float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.35 * (1.0 - input.flower);
     float3 direct = sunLight(scene) * (diffuse + translucency) * shadow;
-    float3 color = input.color * (direct + ambientLight(scene, n));
-    return float4(applyFog(scene, color, input.worldPos), 1.0);
+    float fog = fogAmount(scene, input.worldPos);
+    LitSurface lit;
+    lit.direct = lerp(input.color * direct, fogColor(scene, input.worldPos), fog);
+    lit.diffuse = input.color * ambientLight(scene, n) * (1.0 - fog);
+    lit.specular = float3(0.0);
+    lit.nv = saturate(dot(n, toCamera));
+    lit.roughness = 1.0;
+    return sceneOutput(scene, lit);
 }

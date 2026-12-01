@@ -144,7 +144,7 @@ void brdfLutMain(uint3 id : SV_DispatchThreadID)
     float nv = (float(id.x) + 0.5) / float(push.size);
     float roughness = (float(id.y) + 0.5) / float(push.size);
     float alpha = roughness * roughness;
-    float k = alpha * 0.5; // matches the direct light's Smith-Schlick term
+    float alpha2 = alpha * alpha;
     float3 n = float3(0.0, 0.0, 1.0);
     float3 v = float3(sqrt(1.0 - nv * nv), 0.0, nv);
     const uint kSamples = 256;
@@ -159,8 +159,11 @@ void brdfLutMain(uint3 id : SV_DispatchThreadID)
         float vh = saturate(dot(v, h));
         if (nl <= 0.0)
             continue;
-        float g = nl / (nl * (1.0 - k) + k) * nv / (nv * (1.0 - k) + k);
-        float visibility = g * vh / (nh * nv); // pdf of the sampled l folded in
+        // Height-correlated Smith, as in the direct light; V = G / (4 n.l n.v), and dividing by
+        // the pdf of the sampled l leaves G v.h / (n.h n.v) = 4 V n.l v.h / n.h.
+        float smithV = 0.5
+            / (nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
+        float visibility = 4.0 * smithV * nl * vh / nh;
         float fresnel = pow(1.0 - vh, 5.0);
         a += (1.0 - fresnel) * visibility;
         b += fresnel * visibility;

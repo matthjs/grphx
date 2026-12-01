@@ -10,7 +10,7 @@ struct PresentPush
     int encodeSrgb;
     float saturation;
     uint aoTexture;
-    int aoMode; // 0: off, 1: applied, 2: show AO only
+    int aoMode; // 2: show AO only (it is applied to the sky light by indirect.slang)
     uint bloomTexture;
     float bloomStrength; // 0: off
     float warmth;
@@ -85,29 +85,12 @@ float3 linearToSrgb(float3 c)
     return select(c <= 0.0031308, low, high);
 }
 
-// Ambient occlusion with a small blur: four bilinear taps cover a 4x4 pixel area.
-float ambientOcclusion(float2 uv)
-{
-    Texture2D ao = gTextures[push.aoTexture];
-    SamplerState linear = gSamplers[push.sampler];
-    float width;
-    float height;
-    ao.GetDimensions(width, height);
-    float2 texel = 1.0 / float2(width, height);
-    return 0.25 * (ao.Sample(linear, uv + texel * float2(-1.0, -1.0)).r
-                   + ao.Sample(linear, uv + texel * float2(1.0, -1.0)).r
-                   + ao.Sample(linear, uv + texel * float2(-1.0, 1.0)).r
-                   + ao.Sample(linear, uv + texel * float2(1.0, 1.0)).r);
-}
-
 [shader("fragment")]
 float4 fragmentMain(VSOut input) : SV_Target
 {
     float3 hdr = gTextures[push.hdrTexture].Sample(gSamplers[push.sampler], input.uv).rgb * push.exposure;
     if (push.aoMode == 2)
-        return float4(ambientOcclusion(input.uv).xxx, 1.0);
-    if (push.aoMode == 1)
-        hdr *= ambientOcclusion(input.uv);
+        return float4(blurredAo(gTextures[push.aoTexture], gSamplers[push.sampler], input.uv).xxx, 1.0);
     if (push.bloomStrength > 0.0)
     {
         // Mip 0 holds the sum of all bloom mips: average it, then mix it in.

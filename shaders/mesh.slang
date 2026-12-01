@@ -38,15 +38,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 }
 
 [shader("fragment")]
-float4 fragmentMain(VSOut input) : SV_Target
+SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
     // The glass quad stores its reflection UV in red and green.
     if (input.color.a > 1.5)
     {
         if (scene.mirrorTexture == 0xffffffffu)
-            return float4(0.10, 0.14, 0.16, 1.0);
-        return gTextures[scene.mirrorTexture].Sample(gSamplers[scene.linearSampler], input.color.rg);
+            return unlitOutput(float3(0.10, 0.14, 0.16));
+        return unlitOutput(
+            gTextures[scene.mirrorTexture].Sample(gSamplers[scene.linearSampler], input.color.rg).rgb);
     }
     float3 albedo = input.color.rgb;
     // Alpha 0 marks meadow ground (the terrain): coloured by the shared meadow field, darker where
@@ -58,7 +59,7 @@ float4 fragmentMain(VSOut input) : SV_Target
         albedo = lerp(ground, float3(0.22, 0.20, 0.11), input.color.r);
     }
     Surface surface = {albedo, input.normal, input.worldPos, input.material.x, input.material.y};
-    return float4(shadeSurface(scene, surface, scene.shadingStyle), 1.0);
+    return shadeSurface(scene, surface, scene.shadingStyle);
 }
 
 // Shadow map: depth only, from the sun's point of view.

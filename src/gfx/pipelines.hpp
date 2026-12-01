@@ -15,6 +15,7 @@ struct GraphicsPipelineDesc
     char const  *fragmentEntry = "fragmentMain";
 
     VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+    uint32_t colorAttachments = 1; // all with colorFormat (the scene pass writes three)
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 
     bool        depthTest = false;

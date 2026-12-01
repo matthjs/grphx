@@ -1,6 +1,7 @@
 // Sky: a fullscreen triangle that computes the view ray per pixel.
 import common;
 import atmosphere;
+import lighting;
 
 struct SkyPush
 {
@@ -25,7 +26,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 }
 
 [shader("fragment")]
-float4 fragmentMain(VSOut input) : SV_Target
+SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
     // Un-project the pixel to a world-space point, then build a ray from the camera.
@@ -34,7 +35,7 @@ float4 fragmentMain(VSOut input) : SV_Target
 
     float3 sky = skyLuminance(scene, direction) + sunDisk(scene, direction);
     if (scene.clouds == 0xffffffffu)
-        return float4(sky, 1.0);
+        return unlitOutput(sky);
     // Clouds were rendered at half resolution: rgb = their light, a = how much sky shows through.
     float2 uv = input.ndc * 0.5 + 0.5;
     // A small tent filter hides the raymarch dither.
@@ -48,5 +49,5 @@ float4 fragmentMain(VSOut input) : SV_Target
                             + cloudImage.SampleLevel(linear, uv + float2(texel.x, -texel.y), 0.0)
                             + cloudImage.SampleLevel(linear, uv + float2(-texel.x, texel.y), 0.0)
                             + cloudImage.SampleLevel(linear, uv + float2(texel.x, texel.y), 0.0));
-    return float4(sky * clouds.a + clouds.rgb, 1.0);
+    return unlitOutput(sky * clouds.a + clouds.rgb);
 }

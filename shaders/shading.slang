@@ -15,6 +15,7 @@ public struct ShadingInput
     public float3 v;        // unit vector towards the camera
     public float roughness; // PBR only: 0 = mirror-smooth, 1 = fully rough
     public float metallic;  // PBR only: 0 = dielectric, 1 = metal
+    public float3 energyCompensation; // PBR only: see multipleScattering
 };
 
 public interface IShadingModel
@@ -72,9 +73,18 @@ public float3 baseReflectance(ShadingInput s)
     return lerp(float3(0.04), s.albedo, s.metallic);
 }
 
+// A single-scattering GGX lobe loses the light that bounces between microfacets more than once,
+// up to half on rough metals. Scale it back up (Fdez-Aguera 2019, as in Filament): with
+// E = A + B the lobe's total reflectance for F0 = 1, the factor is 1 + F0 (1 / E - 1).
+public float3 multipleScattering(ShadingInput s, float2 scaleBias)
+{
+    return 1.0 + baseReflectance(s) * (1.0 / max(scaleBias.x + scaleBias.y, 1e-3) - 1.0);
+}
+
 // Physically based: Lambert diffuse plus a Cook-Torrance specular lobe
-//   f = (1 - F)(1 - metallic) albedo / pi + D F G / (4 (n.l)(n.v))
-// with GGX distribution D, Schlick Fresnel F and Smith-Schlick shadowing G.
+//   f = (1 - F)(1 - metallic) albedo / pi + D F V
+// with GGX distribution D, Schlick Fresnel F and the height-correlated Smith visibility
+// V = G / (4 (n.l)(n.v)) (Heitz 2014), scaled up for multiple scattering.
 public struct PbrShading : IShadingModel
 {
     public float3 direct(ShadingInput s)
@@ -91,14 +101,14 @@ public struct PbrShading : IShadingModel
         float alpha2 = alpha * alpha;
         float lobe = nh * nh * (alpha2 - 1.0) + 1.0;
         float d = alpha2 / (kPi * lobe * lobe);
-        float k = alpha * 0.5;
-        float g = nl / (nl * (1.0 - k) + k) * nv / (nv * (1.0 - k) + k);
+        float visibility = 0.5
+            / (nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2) + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
         float3 f0 = baseReflectance(s);
         float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
 
         // Times pi: the diffuse term's 1/pi lives in the sun's irradiance, so the specular term
         // must be scaled by the same factor to keep the two in proportion.
-        float3 specular = kPi * d * f * g / (4.0 * nl * nv);
+        float3 specular = kPi * d * visibility * f * s.energyCompensation;
         float3 diffuse = (1.0 - f) * (1.0 - s.metallic) * s.albedo;
         return (diffuse + specular) * nl;
     }

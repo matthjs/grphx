@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 
+#include <algorithm>
 #include <array>
 
 namespace grphx::gfx
@@ -9,6 +10,8 @@ namespace grphx::gfx
 
 namespace
 {
+
+constexpr uint32_t kMaxColorAttachments = 4;
 
 VkShaderModule createModule(VkDevice device, Spirv const &spirv)
 {
@@ -89,10 +92,19 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
         blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     bool const hasColor = desc.colorFormat != VK_FORMAT_UNDEFINED;
+    uint32_t const colorCount =
+        hasColor ? std::min(desc.colorAttachments, kMaxColorAttachments) : 0u;
+    std::array<VkPipelineColorBlendAttachmentState, kMaxColorAttachments> blendAttachments{};
+    std::array<VkFormat, kMaxColorAttachments> colorFormats{};
+    for (size_t idx = 0; idx != colorCount; ++idx)
+    {
+        blendAttachments[idx] = blendAttachment;
+        colorFormats[idx] = desc.colorFormat;
+    }
     VkPipelineColorBlendStateCreateInfo blend{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .attachmentCount = hasColor ? 1u : 0u,
-        .pAttachments = &blendAttachment};
+        .attachmentCount = colorCount,
+        .pAttachments = blendAttachments.data()};
 
     std::array<VkDynamicState, 2> const dynamicStates{
         VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
@@ -104,8 +116,8 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
     // Dynamic rendering: the pipeline only needs to know the attachment formats.
     VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-    rendering.colorAttachmentCount = hasColor ? 1u : 0u;
-    rendering.pColorAttachmentFormats = &desc.colorFormat;
+    rendering.colorAttachmentCount = colorCount;
+    rendering.pColorAttachmentFormats = colorFormats.data();
     rendering.depthAttachmentFormat = desc.depthFormat;
 
     VkGraphicsPipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};

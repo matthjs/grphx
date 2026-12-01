@@ -130,6 +130,7 @@ class Renderer
         VkPipeline environmentPrefilter = VK_NULL_HANDLE;
         VkPipeline skyIrradiance = VK_NULL_HANDLE;
         VkPipeline brdfLut = VK_NULL_HANDLE;
+        VkPipeline indirect = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -157,6 +158,7 @@ class Renderer
     static constexpr VkExtent2D kMirrorSize{512, 768};
     Image                       d_mirrorColor;
     Image                       d_mirrorDepth;
+    std::array<Image, 2>        d_mirrorDiscard; // the scene shaders' sky light outputs, unused
     uint32_t                    d_mirrorTexture = kInvalidIndex;
     MeshId                      d_mirrorMesh = kInvalidIndex;
     glm::vec3                   d_mirrorCenter{0.0f};
@@ -172,6 +174,12 @@ class Renderer
     uint32_t d_depthTextureIndex = kInvalidIndex;
     uint32_t d_aoTextureIndex = kInvalidIndex;
     uint32_t d_aoStorageIndex = kInvalidIndex;
+    uint32_t d_hdrStorageIndex = kInvalidIndex;
+    // Sky light, kept apart until ambient occlusion is known (shaders/indirect.slang).
+    Image    d_indirectDiffuse;  // rgb: diffuse sky light, a: n.v
+    Image    d_indirectSpecular; // rgb: sky reflection, a: roughness
+    uint32_t d_indirectDiffuseIndex = kInvalidIndex;
+    uint32_t d_indirectSpecularIndex = kInvalidIndex;
 
     // Bloom: a half-resolution chain of mips, each half the size of the previous one.
     Image                               d_bloom;
@@ -254,7 +262,7 @@ class Renderer
         {"Grass culling", 0.0f},
         {"Scene", 0.0f},
         {"Grass", 0.0f},
-        {"Ambient occlusion", 0.0f},
+        {"AO + sky light", 0.0f},
         {"Bloom", 0.0f},
         {"Present + UI", 0.0f},
     }};
@@ -325,6 +333,7 @@ class Renderer
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);
         void createEnvironmentResources();
+        void recordIndirect(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);
         void recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void markPassEnd(VkCommandBuffer cmd, Pass pass);

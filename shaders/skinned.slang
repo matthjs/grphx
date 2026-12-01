@@ -55,7 +55,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 }
 
 [shader("fragment")]
-float4 fragmentMain(VSOut input) : SV_Target
+SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
     float4 albedo = input.color;
@@ -71,7 +71,7 @@ float4 fragmentMain(VSOut input) : SV_Target
         normal = -normal;
     // Character models don't carry PBR parameters yet: a matte, non-metallic default.
     Surface surface = {albedo.rgb, normal, input.worldPos, 0.6, 0.0};
-    return float4(shadeSurface(scene, surface, scene.characterShadingStyle), 1.0);
+    return shadeSurface(scene, surface, scene.characterShadingStyle);
 }
 
 // Shadow map: depth only, from the sun's point of view.
