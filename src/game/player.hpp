@@ -17,20 +17,32 @@ struct PlayerInput
     bool      sprint = false;
     bool      slide = false;       // held
     bool      jumpPressed = false; // true only on the frame the button went down
+    bool      jumpHeld = false;    // still held: releasing early makes a shorter jump
 };
 
 // Gameplay feel. All of it is tweakable live in dev mode.
 struct PlayerTuning
 {
-    float runSpeed = 6.5f;
-    float sprintSpeed = 11.0f;
-    float maxSpeed = 30.0f;
-    float groundAcceleration = 14.0f; // how quickly velocity reaches the target (1/s)
-    float groundDeceleration = 2.5f;  // how quickly extra speed (after a slide) bleeds off (1/s)
-    float airControl = 6.0f;          // steering in the air (m/s^2); never brakes the speed
-    float jumpSpeed = 7.0f;
-    float gravityScale = 1.8f;        // > 1 makes jumps feel snappier
-    float turnSpeed = 12.0f;          // how fast the character rotates to face its movement
+    float runSpeed = 8.0f;
+    float sprintSpeed = 13.0f;
+    float maxSpeed = 32.0f;
+    float groundAcceleration = 18.0f; // how quickly speed reaches the target (1/s)
+    float groundDeceleration = 2.0f;  // how quickly extra speed (after a slide) bleeds off (1/s)
+    float groundBraking = 12.0f;      // how quickly the player stops without input (1/s)
+    float turnGrip = 12.0f;           // how quickly running turns; turning keeps the speed (1/s)
+    float airControl = 16.0f;         // steering in the air (m/s^2); never brakes the speed
+    float turnSpeed = 14.0f;          // how fast the character rotates to face its movement
+
+    float jumpSpeed = 9.5f;
+    float gravityScale = 2.4f;   // > 1 makes jumps snappier
+    float fallGravity = 1.5f;    // extra gravity while falling: quick up, quicker down
+    float apexGravity = 0.55f;   // gravity near the top of a held jump: a little hang time
+    float jumpCut = 0.45f;       // vertical speed kept when jump is released while rising
+    float doubleJumpSpeed = 9.0f;
+    int   airJumps = 1;          // jumps allowed in the air
+    float coyoteTime = 0.12f;    // a jump still counts this long after running off a ledge
+    float jumpBuffer = 0.12f;    // a jump pressed this long before landing still happens
+    float slideJumpBoost = 2.0f; // extra forward speed when jumping out of a slide
 
     float slideMinSpeed = 4.0f;  // needed to start a slide
     float slideBoost = 2.5f;     // extra speed when a slide starts (at most once per second)
@@ -52,6 +64,15 @@ class Player
     float d_jumpTime = 100.0f;
     bool  d_sliding = false;
     float d_slideCooldown = 0.0f; // time until a slide can boost again
+    float d_coyote = 0.0f;        // time left to jump after leaving the ground
+    float d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
+    int   d_airJumpsLeft = 0;
+    bool  d_jumpRising = false;   // rising from a jump that is still held
+    float d_flipTime = 100.0f;    // time since the double jump started (it flips the model)
+    float d_squash = 0.0f;        // squash (< 0) and stretch (> 0) of the model, a spring
+    float d_squashVelocity = 0.0f;
+    bool  d_wasGrounded = true;
+    float d_fallSpeed = 0.0f;     // downward speed before landing
 
     int                    d_idleClip = -1;
     int                    d_walkClip = -1;
@@ -102,6 +123,15 @@ class Player
         glm::vec3 slideVelocity(
             glm::vec3 horizontal, glm::vec3 wish, glm::vec3 slopeAcceleration, float dt) const;
         glm::vec3 airVelocity(glm::vec3 horizontal, glm::vec3 desired, float dt) const;
+        // Jumps, double jumps and gravity. `velocity` is relative to the ground under the player.
+        glm::vec3 jumpVelocity(
+            glm::vec3 velocity,
+            glm::vec3 wish,
+            glm::vec3 desired,
+            PlayerInput const &input,
+            bool standing,
+            float dt);
+        void updateSquash(bool onGround, float verticalSpeed, float dt);
 };
 
 } // namespace grphx

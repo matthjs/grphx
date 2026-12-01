@@ -31,8 +31,25 @@ namespace
 {
 
 constexpr char const *kControlsHint =
-    "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump  |  Mouse look  |  Wheel zoom\n"
-    "V first person  |  R respawn  |  F1 / Esc dev mode  |  Tab free camera  |  F12 screenshot";
+    "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
+    "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
+    "F1 / Esc dev mode  |  F11 fullscreen  |  F12 screenshot";
+
+void applyWindowMode(SDL_Window *window, WindowMode mode)
+{
+    if (mode == WindowMode::Windowed)
+    {
+        SDL_SetWindowFullscreen(window, false);
+        return;
+    }
+    // No display mode means borderless ("desktop") fullscreen; the desktop's mode means exclusive.
+    SDL_DisplayMode const *exclusive = mode == WindowMode::Fullscreen
+        ? SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window))
+        : nullptr;
+    if (not SDL_SetWindowFullscreenMode(window, exclusive) or
+        not SDL_SetWindowFullscreen(window, true))
+        log::warn("Could not change the window mode: {}", SDL_GetError());
+}
 
 VkExtent2D windowPixelSize(SDL_Window *window)
 {
@@ -148,6 +165,8 @@ int run(AppOptions const &options)
         settings.vsync = options.vsync;
         if (options.debugView)
             settings.debugView = static_cast<gfx::DebugView>(*options.debugView);
+        WindowMode windowMode = options.windowMode;
+        applyWindowMode(window, windowMode);
         FlyCamera flyCamera;
         bool freeCamera = false;
         bool mouseLook = false;     // right mouse held while dev mode is open
@@ -196,13 +215,34 @@ int run(AppOptions const &options)
                     ImGui::SliderFloat("Slope gravity", &t.slideGravity, 0.0f, 4.0f);
                     ImGui::SliderFloat("Steering", &t.slideSteering, 0.0f, 8.0f);
                     ImGui::SliderFloat("Max speed", &t.maxSpeed, 10.0f, 60.0f);
+                    ImGui::SliderFloat("Ground braking", &t.groundBraking, 1.0f, 40.0f);
+                    ImGui::SliderFloat("Turn grip", &t.turnGrip, 1.0f, 40.0f);
+                    ImGui::SeparatorText("Jump");
                     ImGui::SliderFloat("Jump speed", &t.jumpSpeed, 2.0f, 20.0f);
+                    ImGui::SliderFloat("Double jump speed", &t.doubleJumpSpeed, 0.0f, 20.0f);
+                    ImGui::SliderInt("Air jumps", &t.airJumps, 0, 3);
                     ImGui::SliderFloat("Gravity scale", &t.gravityScale, 0.3f, 4.0f);
+                    ImGui::SliderFloat("Fall gravity", &t.fallGravity, 1.0f, 3.0f);
+                    ImGui::SliderFloat("Apex gravity", &t.apexGravity, 0.2f, 1.0f);
+                    ImGui::SliderFloat("Short-hop cut", &t.jumpCut, 0.1f, 1.0f);
+                    ImGui::SliderFloat("Coyote time", &t.coyoteTime, 0.0f, 0.3f);
+                    ImGui::SliderFloat("Jump buffer", &t.jumpBuffer, 0.0f, 0.3f);
+                    ImGui::SliderFloat("Slide jump boost", &t.slideJumpBoost, 0.0f, 8.0f);
                     if (ImGui::Button("Respawn (R)"))
                         respawn();
                     ImGui::SameLine();
                     if (ImGui::Button("Teleport to tea table"))
                         player.teleport(world.landmark() + glm::vec3(0, 2, 0));
+                }
+                if (ImGui::CollapsingHeader("Display"))
+                {
+                    char const *modes[] = {"Windowed", "Borderless fullscreen", "Fullscreen"};
+                    int mode = static_cast<int>(windowMode);
+                    if (ImGui::Combo("Window (F11)", &mode, modes, IM_ARRAYSIZE(modes)))
+                    {
+                        windowMode = static_cast<WindowMode>(mode);
+                        applyWindowMode(window, windowMode);
+                    }
                 }
                 if (ImGui::CollapsingHeader("Player camera"))
                 {
@@ -248,6 +288,12 @@ int run(AppOptions const &options)
                             devUI.toggle();
                         else if (event.key.key == SDLK_F12)
                             screenshotRequested = true;
+                        else if (event.key.key == SDLK_F11)
+                        {
+                            windowMode = windowMode == WindowMode::Windowed ? WindowMode::Borderless
+                                                                            : WindowMode::Windowed;
+                            applyWindowMode(window, windowMode);
+                        }
                         else if (devUI.wantsKeyboard())
                             break;
                         else if (event.key.key == SDLK_TAB)
@@ -328,17 +374,20 @@ int run(AppOptions const &options)
                     input.sprint = keys[SDL_SCANCODE_LSHIFT];
                     input.slide = keys[SDL_SCANCODE_LCTRL] or keys[SDL_SCANCODE_C];
                     input.jumpPressed = jumpPressed;
+                    input.jumpHeld = keys[SDL_SCANCODE_SPACE];
                 }
             }
             if (options.autopilot)
             {
-                // A 6 second cycle: run, jump, sprint, slide, jump out of the slide.
+                // A 6 second cycle: run, jump + double jump, sprint, slide, jump out of the slide.
                 float const cycle = std::fmod(time, 6.0f);
+                auto const pressedAt = [&](float moment)
+                { return std::abs(cycle - moment) < dt * 0.5f; };
                 input.move = {0.0f, 1.0f};
                 input.sprint = cycle > 2.5f;
                 input.slide = cycle > 4.0f and cycle < 5.3f;
-                input.jumpPressed =
-                    std::abs(cycle - 1.5f) < dt * 0.5f or std::abs(cycle - 5.1f) < dt * 0.5f;
+                input.jumpPressed = pressedAt(1.5f) or pressedAt(1.95f) or pressedAt(5.1f);
+                input.jumpHeld = (cycle > 1.5f and cycle < 2.3f) or (cycle > 5.1f and cycle < 5.5f);
                 playerCamera.turn(12.0f * dt);
             }
 

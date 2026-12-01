@@ -24,7 +24,9 @@ void printUsage()
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion\n"
         "  --start-at-landmark   start next to the tea table\n"
-        "  --no-vsync            render as fast as possible (for measuring)");
+        "  --no-vsync            render as fast as possible (for measuring)\n"
+        "  --borderless          start in borderless fullscreen\n"
+        "  --fullscreen          start in exclusive fullscreen");
 }
 
 } // namespace
@@ -56,6 +58,10 @@ int main(int argc, char **argv)
             options.devModeVisible = true;
         else if (arg == "--no-vsync")
             options.vsync = false;
+        else if (arg == "--borderless")
+            options.windowMode = grphx::WindowMode::Borderless;
+        else if (arg == "--fullscreen")
+            options.windowMode = grphx::WindowMode::Fullscreen;
         else if (arg == "--start-at-landmark")
             options.startAtLandmark = true;
         else if (arg == "--autopilot")
