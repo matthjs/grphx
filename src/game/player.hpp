@@ -33,7 +33,7 @@ struct PlayerTuning
     float airControl = 16.0f;         // steering in the air (m/s^2); never brakes the speed
     float turnSpeed = 14.0f;          // how fast the character rotates to face its movement
 
-    float jumpSpeed = 9.5f;
+    float jumpSpeed = 10.5f;
     float gravityScale = 2.4f;   // > 1 makes jumps snappier
     float fallGravity = 1.5f;    // extra gravity while falling: quick up, quicker down
     float apexGravity = 0.55f;   // gravity near the top of a held jump: a little hang time
@@ -68,7 +68,6 @@ class Player
     float d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
     int   d_airJumpsLeft = 0;
     bool  d_jumpRising = false;   // rising from a jump that is still held
-    float d_flipTime = 100.0f;    // time since the double jump started (it flips the model)
     float d_squash = 0.0f;        // squash (< 0) and stretch (> 0) of the model, a spring
     float d_squashVelocity = 0.0f;
     bool  d_wasGrounded = true;

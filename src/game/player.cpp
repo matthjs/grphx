@@ -19,8 +19,7 @@ namespace
 
 constexpr float kCapsuleRadius = 0.35f;
 constexpr float kCapsuleHalfHeight =
-    0.55f;                             // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
-constexpr float kFlipDuration = 0.45f; // the double jump's somersault
+    0.55f; // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
 
 float wrapAngle(float a)
 {
@@ -150,7 +149,6 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
 
     updateSquash(onGround, current.GetY(), dt);
     d_jumpTime += dt;
-    d_flipTime += dt;
 }
 
 glm::vec3 Player::jumpVelocity(
@@ -197,7 +195,6 @@ glm::vec3 Player::jumpVelocity(
         d_jumpBuffered = 0.0f;
         d_jumpTime = 0.0f;
         d_jumpRising = true;
-        d_flipTime = 0.0f;
         d_squashVelocity += 3.0f;
     }
 
@@ -364,17 +361,8 @@ bool Player::grounded() const
 
 glm::mat4 Player::modelMatrix() const
 {
-    glm::mat4 model = glm::translate(glm::mat4(1.0f), position()) *
+    glm::mat4 const model = glm::translate(glm::mat4(1.0f), position()) *
         glm::rotate(glm::mat4(1.0f), d_facingYaw, {0, 1, 0});
-    // Double jump: a forward somersault around the hips, fast at first.
-    if (d_flipTime < kFlipDuration)
-    {
-        float const remaining = 1.0f - d_flipTime / kFlipDuration;
-        float const angle = (1.0f - remaining * remaining * remaining) * glm::two_pi<float>();
-        glm::vec3 const hips(0.0f, 0.9f, 0.0f);
-        model = model * glm::translate(glm::mat4(1.0f), hips) *
-            glm::rotate(glm::mat4(1.0f), angle, {1, 0, 0}) * glm::translate(glm::mat4(1.0f), -hips);
-    }
     // Squash and stretch, keeping the volume.
     float const stretch = 1.0f + d_squash;
     float const widen = 1.0f / std::sqrt(stretch);
