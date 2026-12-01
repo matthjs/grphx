@@ -251,6 +251,8 @@ float4 fragmentMain(VSOut input) : SV_Target
     float shadow = sunShadow(scene, input.worldPos, float3(0.0, 1.0, 0.0));
     if (scene.debugView == 3)
         return float4((0.2 + 0.8 * shadow).xxx, 1.0);
+    if (scene.debugView == 5)
+        return float4(cloudShadow(scene, input.worldPos).xxx, 1.0);
 
     // Grass is thin: light passes through when looking towards the sun.
     float3 toCamera = normalize(scene.cameraPos.xyz - input.worldPos);

@@ -163,3 +163,36 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     result = float4(light * fade, lerp(1.0, transmittance, fade));
     gStorageImages[push.target][id.xy] = result;
 }
+
+// Top-down cloud shadow map: from the ground under each texel, march towards the sun through the
+// cloud layer and store how much sunlight gets through.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void shadowMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= push.width || id.y >= push.height)
+        return;
+    SceneData scene = push.scene[0];
+    float2 uv = (float2(id.xy) + 0.5) / float2(push.width, push.height);
+    float2 ground = scene.cloudShadow.xy + (uv - 0.5) * scene.cloudShadow.z;
+
+    float3 sunDirection = normalize(scene.sunDir.xyz);
+    float lit = 1.0;
+    if (sunDirection.y > 0.02)
+    {
+        float bottom = push.shape.y;
+        float top = bottom + push.shape.z;
+        float enter = bottom / sunDirection.y;
+        float exit = top / sunDirection.y;
+        const uint kSteps = 8;
+        float step = (exit - enter) / float(kSteps);
+        float depth = 0.0;
+        for (uint idx = 0; idx < kSteps; ++idx)
+        {
+            float3 position = float3(ground.x, 0.0, ground.y) + sunDirection * (enter + (float(idx) + 0.5) * step);
+            depth += density(position, scene.time, false) * step;
+        }
+        lit = exp(-depth * 0.012 * 0.35); // softened: light also scatters in from around the cloud
+    }
+    gStorageImages[push.target][id.xy] = float4(lit, lit, lit, 1.0);
+}

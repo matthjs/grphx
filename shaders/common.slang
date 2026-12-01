@@ -34,9 +34,10 @@ public struct SceneData
     public uint skyViewLut;
     public uint clouds;
     public uint linearSampler;
-    public uint padding0;
-    public uint padding1;
+    public uint cloudShadowMap; // bindless texture: sunlight let through by the clouds, top-down
+    public uint padding;
     public float4 atmosphere; // x: stylization (0 realistic, 1 anime), y: sky brightness, z: sky saturation
+    public float4 cloudShadow; // xy: center of the covered area (x, z), z: its size, w: strength
 };
 
 public struct Vertex

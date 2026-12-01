@@ -46,6 +46,8 @@ public float3 shadeSurface(SceneData scene, float3 albedo, float3 normal, float3
         float3 tints[4] = {float3(1, 0.6, 0.6), float3(0.6, 1, 0.6), float3(0.6, 0.6, 1), float3(1, 1, 0.6)};
         return tints[shadowCascade(scene, viewDepth(scene, worldPos))] * (0.2 + 0.8 * shadow);
     }
+    if (scene.debugView == 5) // cloud shadows
+        return cloudShadow(scene, worldPos).xxx;
 
     float3 direct = sunLight(scene) * diffuseStyled(scene.shadingStyle, n, l) * shadow;
     return applyFog(scene, albedo * (direct + ambientLight(scene, n)), worldPos);

@@ -26,7 +26,8 @@ enum class DebugView : int
     Normals = 1,
     Distance = 2,
     Shadows = 3, // shadow factor, tinted per cascade
-    AmbientOcclusion = 4
+    AmbientOcclusion = 4,
+    CloudShadows = 5 // sunlight let through by the clouds
 };
 
 // Everything the dev mode can tweak live. Defaults: a bright, clear, dreamlike meadow.
@@ -55,6 +56,7 @@ struct RenderSettings
     float cloudThickness = 1800.0f; // metres
     float cloudDensity = 1.0f;
     float cloudSpeed = 1.0f;
+    float cloudShadows = 0.6f;      // how dark cloud shadows on the ground are (0 = off)
 
     // Shadows: cascaded shadow maps from the sun
     bool  shadows = true;

@@ -73,6 +73,8 @@ class Renderer
     static constexpr VkExtent2D kTransmittanceSize{256, 64};
     static constexpr VkExtent2D kSkyViewSize{192, 108};
     static constexpr uint32_t   kCloudNoiseSize = 64;
+    static constexpr VkExtent2D kCloudShadowSize{512, 512};
+    static constexpr float      kCloudShadowArea = 6000.0f; // metres covered around the camera
     static constexpr uint32_t   kInvalidIndex = ~0u;
 
     // Render passes in recording order; a timestamp is written after each.
@@ -119,6 +121,7 @@ class Renderer
         VkPipeline transmittanceLut = VK_NULL_HANDLE;
         VkPipeline skyViewLut = VK_NULL_HANDLE;
         VkPipeline clouds = VK_NULL_HANDLE;
+        VkPipeline cloudShadow = VK_NULL_HANDLE;
         VkPipeline present = VK_NULL_HANDLE;
     };
 
@@ -162,6 +165,7 @@ class Renderer
     Image     d_skyViewLut;
     Image     d_cloudTarget; // half resolution, resized with the screen
     Image     d_cloudNoise;  // tileable 3D noise as a texture array
+    Image     d_cloudShadow; // top-down: sunlight let through by the clouds
     uint32_t  d_transmittanceTexture = kInvalidIndex;
     uint32_t  d_transmittanceStorage = kInvalidIndex;
     uint32_t  d_skyViewTexture = kInvalidIndex;
@@ -169,6 +173,8 @@ class Renderer
     uint32_t  d_cloudTexture = kInvalidIndex;
     uint32_t  d_cloudStorage = kInvalidIndex;
     uint32_t  d_cloudNoiseIndex = kInvalidIndex;
+    uint32_t  d_cloudShadowTexture = kInvalidIndex;
+    uint32_t  d_cloudShadowStorage = kInvalidIndex;
     VkSampler d_repeatSampler = VK_NULL_HANDLE;
     uint32_t  d_repeatSamplerIndex = 0;
 

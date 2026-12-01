@@ -20,8 +20,27 @@ public uint shadowCascade(SceneData scene, float depth)
     return cascade;
 }
 
-// 1 = fully lit, 0 = fully in shadow. `normal` offsets the lookup to avoid self-shadowing.
+// Sunlight let through by the clouds above this point (from the top-down cloud shadow map).
+public float cloudShadow(SceneData scene, float3 worldPos)
+{
+    float strength = scene.cloudShadow.w;
+    if (strength <= 0.0)
+        return 1.0;
+    float2 uv = (worldPos.xz - scene.cloudShadow.xy) / scene.cloudShadow.z + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0))
+        return 1.0;
+    float lit = gTextures[scene.cloudShadowMap].SampleLevel(gSamplers[scene.linearSampler], uv, 0.0).r;
+    return lerp(1.0, lit, strength);
+}
+
+// 1 = fully lit, 0 = fully in shadow: objects (cascaded shadow maps) and clouds.
+// `normal` offsets the lookup to avoid self-shadowing.
 public float sunShadow(SceneData scene, float3 worldPos, float3 normal)
+{
+    return objectShadow(scene, worldPos, normal) * cloudShadow(scene, worldPos);
+}
+
+float objectShadow(SceneData scene, float3 worldPos, float3 normal)
 {
     if (scene.shadowParams.x < 0.5)
         return 1.0;

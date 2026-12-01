@@ -174,7 +174,8 @@ void DevUI::renderingPanel(DevModeState &state)
         if (ImGui::Combo("Shading", &style, styles, IM_ARRAYSIZE(styles)))
             s.shadingStyle = static_cast<gfx::ShadingStyle>(style);
 
-        char const *views[] = {"Lit", "Normals", "Distance", "Shadows", "Ambient occlusion"};
+        char const *views[] = {
+            "Lit", "Normals", "Distance", "Shadows", "Ambient occlusion", "Cloud shadows"};
         int view = static_cast<int>(s.debugView);
         if (ImGui::Combo("Debug view", &view, views, IM_ARRAYSIZE(views)))
             s.debugView = static_cast<gfx::DebugView>(view);
@@ -208,6 +209,7 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Cloud thickness", &s.cloudThickness, 200.0f, 4000.0f);
         ImGui::SliderFloat("Cloud density", &s.cloudDensity, 0.1f, 3.0f);
         ImGui::SliderFloat("Cloud speed", &s.cloudSpeed, 0.0f, 5.0f);
+        ImGui::SliderFloat("Cloud shadows", &s.cloudShadows, 0.0f, 1.0f);
     }
 
     if (ImGui::CollapsingHeader("Shadows, AO & grass", ImGuiTreeNodeFlags_DefaultOpen))

@@ -60,9 +60,10 @@ struct alignas(16) SceneData
     uint32_t  skyViewLut;
     uint32_t  clouds;
     uint32_t  linearSampler;
-    uint32_t  padding0;
-    uint32_t  padding1;
+    uint32_t  cloudShadowMap;   // top-down sunlight let through by the clouds
+    uint32_t  padding;
     glm::vec4 atmosphere;       // x: stylization, y: sky brightness, z: sky saturation
+    glm::vec4 cloudShadow;      // xy: area center (x, z), z: area size, w: strength
 };
 
 // Push constants per shader (max 128 bytes). Matrices are 16-byte aligned on the GPU.
@@ -440,6 +441,7 @@ Renderer::~Renderer()
     d_context.destroyImage(d_shadowMap);
     d_context.destroyImage(d_transmittanceLut);
     d_context.destroyImage(d_skyViewLut);
+    d_context.destroyImage(d_cloudShadow);
     d_context.destroyImage(d_cloudNoise);
     vkDestroySampler(d_context.device(), d_repeatSampler, nullptr);
     for (GpuMesh &mesh : d_meshes)
@@ -503,6 +505,10 @@ void Renderer::createSkyResources()
     d_transmittanceStorage = d_bindless.addStorageImage(d_transmittanceLut.view);
     d_skyViewTexture = d_bindless.addTexture(d_skyViewLut.view, VK_IMAGE_LAYOUT_GENERAL);
     d_skyViewStorage = d_bindless.addStorageImage(d_skyViewLut.view);
+    d_cloudShadow =
+        d_context.createImage(kCloudShadowSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+    d_cloudShadowTexture = d_bindless.addTexture(d_cloudShadow.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_cloudShadowStorage = d_bindless.addStorageImage(d_cloudShadow.view);
 
     std::vector<uint8_t> const noise = generateCloudNoise(kCloudNoiseSize);
     d_cloudNoise = d_context.createTextureWithData(
@@ -677,9 +683,10 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
 
     // All modules compile in parallel.
     static constexpr char const *kLutStages[] = {"transmittanceMain", "skyViewMain"};
+    static constexpr char const *kCloudStages[] = {"computeMain", "shadowMain"};
     std::array<ShaderRequest, 9> const requests{{
         {"sky_luts", kLutStages},
-        {"clouds", kCompute},
+        {"clouds", kCloudStages},
         {"sky", kStages},
         {"mesh", kStagesWithShadow},
         {"skinned", kStagesWithShadow},
@@ -751,6 +758,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     fresh.transmittanceLut = createComputePipeline(device, layout, (*luts)[0], "transmittanceMain");
     fresh.skyViewLut = createComputePipeline(device, layout, (*luts)[1], "skyViewMain");
     fresh.clouds = createComputePipeline(device, layout, (*clouds)[0], "computeMain");
+    fresh.cloudShadow = createComputePipeline(device, layout, (*clouds)[1], "shadowMain");
     fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "computeMain");
     fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
     fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
@@ -826,6 +834,7 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.transmittanceLut,
           pipelines.skyViewLut,
           pipelines.clouds,
+          pipelines.cloudShadow,
           pipelines.present})
         if (pipeline)
             vkDestroyPipeline(d_context.device(), pipeline, nullptr);
@@ -997,6 +1006,15 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.clouds = d_cloudTexture;
     scene.linearSampler = d_linearSamplerIndex;
     scene.atmosphere = {settings.stylization, settings.skyBrightness, settings.skySaturation, 0.0f};
+    // The cloud shadow map covers an area around the camera, snapped to whole texels so the
+    // shadows don't shimmer as it follows.
+    float const texel = kCloudShadowArea / static_cast<float>(kCloudShadowSize.width);
+    scene.cloudShadowMap = d_cloudShadowTexture;
+    scene.cloudShadow = {
+        std::floor(input.cameraPosition.x / texel) * texel,
+        std::floor(input.cameraPosition.z / texel) * texel,
+        kCloudShadowArea,
+        settings.cloudShadows};
 
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     d_context.flush(frame.sceneData);
@@ -1386,7 +1404,8 @@ void Renderer::readPassTimings(uint32_t slot)
 void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
-    for (VkImage image : {d_transmittanceLut.image, d_skyViewLut.image, d_cloudTarget.image})
+    for (VkImage image :
+         {d_transmittanceLut.image, d_skyViewLut.image, d_cloudTarget.image, d_cloudShadow.image})
         imageBarrier(
             cmd,
             image,
@@ -1415,25 +1434,31 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
     lut(d_pipelines.skyViewLut, d_skyViewStorage, kSkyViewSize);
     computeBarrier(cmd, d_skyViewLut.image, readers);
 
-    CloudPush const push{
-        frame.sceneData.address,
-        d_cloudStorage,
-        d_cloudNoiseIndex,
-        d_repeatSamplerIndex,
-        d_cloudTarget.extent.width,
-        d_cloudTarget.extent.height,
-        0,
-        {settings.cloudCoverage,
-         settings.cloudAltitude,
-         settings.cloudThickness,
-         settings.cloudDensity},
-        {settings.cloudSpeed, 0.0f, 0.0f, 0.0f}};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.clouds);
-    vkCmdPushConstants(
-        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-    vkCmdDispatch(
-        cmd, (d_cloudTarget.extent.width + 7) / 8, (d_cloudTarget.extent.height + 7) / 8, 1);
+    // The clouds themselves, and the shadow they cast on the ground.
+    auto const clouds = [&](VkPipeline pipeline, uint32_t target, VkExtent2D size)
+    {
+        CloudPush const push{
+            frame.sceneData.address,
+            target,
+            d_cloudNoiseIndex,
+            d_repeatSamplerIndex,
+            size.width,
+            size.height,
+            0,
+            {settings.cloudCoverage,
+             settings.cloudAltitude,
+             settings.cloudThickness,
+             settings.cloudDensity},
+            {settings.cloudSpeed, 0.0f, 0.0f, 0.0f}};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+    };
+    clouds(d_pipelines.clouds, d_cloudStorage, d_cloudTarget.extent);
     computeBarrier(cmd, d_cloudTarget.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    clouds(d_pipelines.cloudShadow, d_cloudShadowStorage, kCloudShadowSize);
+    computeBarrier(cmd, d_cloudShadow.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
 void Renderer::recordBloom(VkCommandBuffer cmd)
