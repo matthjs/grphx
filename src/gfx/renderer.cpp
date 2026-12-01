@@ -32,47 +32,6 @@ float lap(std::chrono::steady_clock::time_point &start)
     return ms;
 }
 
-// --- Data shared with shaders. Must match shaders/common.slang exactly. ---
-
-struct alignas(16) SceneData
-{
-    glm::mat4 viewProj;
-    glm::mat4 invViewProj;
-    glm::vec4 cameraPos;
-    glm::vec4 sunDir;   // xyz: direction towards the sun
-    glm::vec4 sunColor; // rgb: color * intensity
-    glm::vec4 groundColor;
-    glm::vec4 player;   // xyz: player position, w: grass interaction radius
-    glm::vec4
-        lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
-    float time;
-    float fogDensity;
-    int   shadingStyle;
-    int   debugView;
-
-    glm::mat4 shadowViewProj[4];
-    glm::vec4 cascadeSplits;    // view depth where each cascade ends
-    glm::vec4 cascadeTexels;    // world-space size of one shadow texel per cascade
-    glm::vec4 shadowParams;     // x: enabled, y: filter radius in texels, z: 1 / resolution
-    uint32_t  shadowMap;
-    uint32_t  shadowSampler;
-    uint32_t  transmittanceLut; // bindless textures, see shaders/atmosphere.slang
-    uint32_t  skyViewLut;
-    uint32_t  clouds;
-    uint32_t  linearSampler;
-    uint32_t  cloudShadowMap;   // top-down sunlight let through by the clouds
-    uint32_t  mirrorTexture;
-    glm::vec4 atmosphere;       // x: stylization, y: sky brightness, z: sky saturation
-    glm::vec4 cloudShadow;      // xy: area center (x, z), z: area size, w: strength
-    int       characterShadingStyle;
-    uint32_t  environmentMap;   // see shaders/environment.slang
-    uint32_t  skyIrradiance;
-    uint32_t  brdfLut;
-    int       skyLighting;      // bits: see shaders/lighting.slang
-    int padding[3];     // mirrorUv starts on 16 bytes
-    glm::vec4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
-};
-
 // Push constants per shader (max 128 bytes). Matrices are 16-byte aligned on the GPU.
 struct SkyPush
 {
@@ -193,7 +152,19 @@ struct BloomPush
     uint32_t height;
 };
 
+struct WaterPush
+{
+    VkDeviceAddress scene;
+    VkDeviceAddress heights;    // terrain heightmap
+    glm::vec4       terrain;    // origin x, origin z, sample spacing, samples per side
+    glm::vec4       grid;       // origin x, origin z, cell size, cells per side
+    glm::vec4       screen;     // xy: size in pixels, zw: 1 / size
+    uint32_t        sceneColor; // bindless textures
+    uint32_t        sceneDepth;
+};
+
 static_assert(offsetof(MeshPush, model) == 16 and offsetof(SkinnedPush, model) == 32);
+static_assert(sizeof(WaterPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(SkinnedPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(GrassPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(PresentPush) <= Bindless::kPushConstantSize);
@@ -356,6 +327,45 @@ mirrorRenderSize(glm::mat4 const &viewProj, VkExtent2D screen, glm::vec3 center,
     return {height * kMaxWidth / kMaxHeight, height};
 }
 
+// The camera of the water's planar reflection: the main camera mirrored below the surface
+// y = level, looking up through it. Its near plane is tilted onto the surface (Lengyel's oblique
+// frustum, here for reverse-Z with an infinite far plane), so nothing below the water shows.
+struct ReflectionCamera
+{
+    glm::mat4 viewProj;
+    glm::vec3 position;
+};
+
+ReflectionCamera
+waterReflectionCamera(glm::mat4 const &view, glm::mat4 const &projection, float level)
+{
+    glm::mat4 const cameraToWorld = glm::inverse(view);
+    auto const mirror = [level](glm::vec3 v, float w)
+    { return glm::vec3(v.x, w * 2.0f * level - v.y, v.z); };
+    glm::vec3 const position = mirror(glm::vec3(cameraToWorld[3]), 1.0f);
+    glm::vec3 const forward = mirror(-glm::vec3(cameraToWorld[2]), 0.0f);
+    glm::vec3 const up = mirror(glm::vec3(cameraToWorld[1]), 0.0f);
+    glm::mat4 const mirroredView = glm::lookAt(position, position + forward, up);
+
+    // The clip plane in view space, facing up out of the water (a little below the surface, so
+    // nothing is missing right at the waterline).
+    glm::vec4 const plane =
+        glm::transpose(glm::inverse(mirroredView)) * glm::vec4(0.0f, 1.0f, 0.0f, 0.03f - level);
+    // Reverse-Z clips at z = w (near) and z = 0 (far). Rewriting z as w - a (plane . p) turns the
+    // near plane into the clip plane; a is chosen so z stays >= 0 for everything in view, out to
+    // infinity along each corner of the frustum.
+    float const tanX = 1.0f / projection[0][0];
+    float const tanY = -1.0f / projection[1][1];
+    float largest = 1e-4f;
+    for (float const x : {-tanX, tanX})
+        for (float const y : {-tanY, tanY})
+            largest = std::max(largest, glm::dot(glm::vec3(plane), glm::vec3(x, y, -1.0f)));
+    glm::mat4 oblique = projection;
+    for (glm::length_t column = 0; column != 4; ++column)
+        oblique[column][2] = projection[column][3] - plane[column] / largest;
+    return {oblique * mirroredView, position};
+}
+
 // Frustum planes (xyz: normal pointing inwards, w: distance) of a view-projection matrix, in the
 // order left, right, bottom, top, near, far.
 std::array<glm::vec4, 6> frustumPlanes(glm::mat4 const &m)
@@ -381,6 +391,110 @@ bool sphereVisible(
         if (glm::dot(glm::vec3(planes[idx]), center) + planes[idx].w < -radius)
             return false;
     return true;
+}
+
+// Layout transition of some mip levels of a colour image.
+void mipTransition(
+    VkCommandBuffer cmd,
+    VkImage image,
+    uint32_t firstMip,
+    uint32_t mipCount,
+    VkImageLayout oldLayout,
+    VkImageLayout newLayout,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess)
+{
+    VkImageMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    barrier.oldLayout = oldLayout;
+    barrier.newLayout = newLayout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, firstMip, mipCount, 0, 1};
+    VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.imageMemoryBarrierCount = 1;
+    dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dependency);
+}
+
+// Fills the mip chain of a just-rendered image (mip 0 in the colour attachment layout) by
+// halving it step by step, and leaves all of it ready for fragment shaders to sample.
+void generateMips(VkCommandBuffer cmd, Image const &image)
+{
+    mipTransition(
+        cmd,
+        image.image,
+        0,
+        1,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_BLIT_BIT,
+        VK_ACCESS_2_TRANSFER_READ_BIT);
+    auto const size = [&](uint32_t mip)
+    {
+        return VkOffset3D{
+            std::max(1, static_cast<int32_t>(image.extent.width >> mip)),
+            std::max(1, static_cast<int32_t>(image.extent.height >> mip)),
+            1};
+    };
+    for (uint32_t mip = 1; mip != image.mipLevels; ++mip)
+    {
+        mipTransition(
+            cmd,
+            image.image,
+            mip,
+            1,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // last frame's reads
+            VK_ACCESS_2_NONE,
+            VK_PIPELINE_STAGE_2_BLIT_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, 1};
+        blit.srcOffsets[1] = size(mip - 1);
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
+        blit.dstOffsets[1] = size(mip);
+        vkCmdBlitImage(
+            cmd,
+            image.image,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            image.image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &blit,
+            VK_FILTER_LINEAR);
+        mipTransition(
+            cmd,
+            image.image,
+            mip,
+            1,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_2_BLIT_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_BLIT_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT);
+    }
+    mipTransition(
+        cmd,
+        image.image,
+        0,
+        image.mipLevels,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_BLIT_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 VkRenderingAttachmentInfo depthAttachment(VkImageView view, VkAttachmentStoreOp store, float clear)
@@ -410,10 +524,69 @@ void setViewport(VkCommandBuffer cmd, VkExtent2D extent)
 
 } // namespace
 
+// Per-frame constants shared with shaders. Must match shaders/common.slang exactly.
+
+struct alignas(16) SceneData
+{
+    glm::mat4 viewProj;
+    glm::mat4 invViewProj;
+    glm::vec4 cameraPos;
+    glm::vec4 sunDir;   // xyz: direction towards the sun
+    glm::vec4 sunColor; // rgb: color * intensity
+    glm::vec4 groundColor;
+    glm::vec4 player;   // xyz: player position, w: grass interaction radius
+    glm::vec4
+        lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
+    float time;
+    float fogDensity;
+    int   shadingStyle;
+    int   debugView;
+
+    glm::mat4 shadowViewProj[4];
+    glm::vec4 cascadeSplits;    // view depth where each cascade ends
+    glm::vec4 cascadeTexels;    // world-space size of one shadow texel per cascade
+    glm::vec4 shadowParams;     // x: enabled, y: filter radius in texels, z: 1 / resolution
+    uint32_t  shadowMap;
+    uint32_t  shadowSampler;
+    uint32_t  transmittanceLut; // bindless textures, see shaders/atmosphere.slang
+    uint32_t  skyViewLut;
+    uint32_t  clouds;
+    uint32_t  linearSampler;
+    uint32_t  cloudShadowMap;   // top-down sunlight let through by the clouds
+    uint32_t  mirrorTexture;
+    glm::vec4 atmosphere;       // x: stylization, y: sky brightness, z: sky saturation
+    glm::vec4 cloudShadow;      // xy: area center (x, z), z: area size, w: strength
+    int       characterShadingStyle;
+    uint32_t  environmentMap;   // see shaders/environment.slang
+    uint32_t  skyIrradiance;
+    uint32_t  brdfLut;
+    int       skyLighting;      // bits: see shaders/lighting.slang
+    int padding[3];     // mirrorUv starts on 16 bytes
+    glm::vec4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
+    // Water (see shaders/water.slang and gfx/wave_simulation.hpp)
+    glm::mat4 reflectionViewProj;   // the water reflection's camera
+    glm::mat4 reflectionInvViewProj;
+    glm::vec4 water;                // x: level, y: choppiness, z: foam, w: 1 = there is water
+    glm::vec4 waveScales;           // xyz: 1 / tile size of each wave cascade, w: refraction
+    glm::vec4 waterAbsorption;      // rgb: per metre
+    glm::vec4 waterScattering;      // rgb: per metre
+    glm::vec4 ripples;              // xy: corner of the ripple area (x, z), z: its size, w: layer
+    uint32_t  waveDisplacement;     // bindless texture arrays, one layer per cascade
+    uint32_t  waveDerivatives;
+    uint32_t  waveMoments;
+    uint32_t  waterReflection;      // bindless texture (~0u: none, use the environment map)
+    uint32_t  rippleTexture;        // bindless texture array
+    uint32_t  waveSampler;          // repeating, anisotropic
+    uint32_t  waterReflectionDepth; // bindless texture
+    uint32_t  padding3;
+    glm::vec4 lake;                 // xy: centre (x, z), z: half the side of its square
+};
+
 Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_context(context),
     d_bindless(context),
-    d_shaders(GRPHX_SHADER_DIR)
+    d_shaders(GRPHX_SHADER_DIR),
+    d_waves(context, d_bindless)
 {
     d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);
 
@@ -438,6 +611,7 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
             vkCreateSemaphore(context.device(), &semaphoreInfo, nullptr, &frame.imageAvailable));
 
         frame.mirrorScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
+        frame.waterScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.sceneData = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.joints = context.createBuffer(kMaxJoints * sizeof(glm::mat4), 0, MemoryUsage::Upload);
     }
@@ -474,6 +648,9 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     samplerInfo.maxAnisotropy = 8.0f;
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_materialSampler));
     d_materialSamplerIndex = d_bindless.addSampler(d_materialSampler);
+    samplerInfo.maxAnisotropy = 2.0f;
+    VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_waveSampler));
+    d_waveSamplerIndex = d_bindless.addSampler(d_waveSampler);
 
     createShadowMap();
     createSkyResources();
@@ -507,10 +684,8 @@ Renderer::~Renderer()
     destroyRenderTargets();
     for (VkImageView view : d_shadowLayerViews)
         vkDestroyImageView(d_context.device(), view, nullptr);
-    d_context.destroyImage(d_mirrorDepth);
-    for (Image &image : d_mirrorDiscard)
-        d_context.destroyImage(image);
-    d_context.destroyImage(d_mirrorColor);
+    destroyReflectionTargets(d_mirror);
+    d_context.destroyBuffer(d_waterIndices);
     d_context.destroyImage(d_shadowMap);
     d_context.destroyImage(d_transmittanceLut);
     d_context.destroyImage(d_skyViewLut);
@@ -532,6 +707,7 @@ Renderer::~Renderer()
     d_context.destroyBuffer(d_captureBuffer);
     vkDestroySampler(d_context.device(), d_linearSampler, nullptr);
     vkDestroySampler(d_context.device(), d_materialSampler, nullptr);
+    vkDestroySampler(d_context.device(), d_waveSampler, nullptr);
     for (Image &texture : d_textures)
         d_context.destroyImage(texture);
     vkDestroySampler(d_context.device(), d_shadowSampler, nullptr);
@@ -542,6 +718,7 @@ Renderer::~Renderer()
         vkDestroySemaphore(d_context.device(), frame.imageAvailable, nullptr);
         vkDestroyCommandPool(d_context.device(), frame.commandPool, nullptr);
         d_context.destroyBuffer(frame.mirrorScene);
+        d_context.destroyBuffer(frame.waterScene);
         d_context.destroyBuffer(frame.sceneData);
         d_context.destroyBuffer(frame.joints);
         d_context.destroyBuffer(frame.grassBlades);
@@ -557,24 +734,66 @@ void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
     d_mirrorHalfSize = halfSize;
     if (d_mirrorTexture != kInvalidIndex)
         return;
-    d_mirrorColor = d_context.createImage(
-        kMirrorMaxSize,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    for (Image &image : d_mirrorDiscard)
-        image = d_context.createImage(
-            kMirrorMaxSize,
-            kHdrFormat,
-            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT);
-    d_mirrorDepth = d_context.createImage(
-        kMirrorMaxSize,
-        kDepthFormat,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
+    d_mirror = createReflectionTargets(kMirrorMaxSize, 1);
     d_mirrorTexture =
-        d_bindless.addTexture(d_mirrorColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        d_bindless.addTexture(d_mirror.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
+Renderer::ReflectionTargets Renderer::createReflectionTargets(VkExtent2D extent, uint32_t mips)
+{
+    ReflectionTargets targets;
+    VkImageUsageFlags const blit =
+        mips > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
+    targets.color = d_context.createImage(
+        extent,
+        kHdrFormat,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | blit,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        1,
+        mips);
+    targets.colorTarget = d_context.createMipView(targets.color, VK_IMAGE_ASPECT_COLOR_BIT, 0);
+    for (Image &image : targets.discard)
+        image = d_context.createImage(
+            extent, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    // The water reads its reflection's depth to find what each distorted ray hits.
+    targets.depth = d_context.createImage(
+        extent,
+        kDepthFormat,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT);
+    return targets;
+}
+
+void Renderer::destroyReflectionTargets(ReflectionTargets &targets)
+{
+    if (targets.colorTarget)
+        vkDestroyImageView(d_context.device(), targets.colorTarget, nullptr);
+    targets.colorTarget = VK_NULL_HANDLE;
+    d_context.destroyImage(targets.color);
+    for (Image &image : targets.discard)
+        d_context.destroyImage(image);
+    d_context.destroyImage(targets.depth);
+}
+
+void Renderer::setLake(Lake const &lake)
+{
+    d_lake = lake;
+    d_hasLake = true;
+    // A square grid; water.slang places each vertex from its index.
+    std::vector<uint32_t> indices;
+    uint32_t const row = kWaterCells + 1;
+    for (uint32_t z = 0; z != kWaterCells; ++z)
+    {
+        for (uint32_t x = 0; x != kWaterCells; ++x)
+        {
+            uint32_t const i = z * row + x;
+            indices.insert(indices.end(), {i, i + row, i + 1, i + 1, i + row, i + row + 1});
+        }
+    }
+    d_context.destroyBuffer(d_waterIndices);
+    d_waterIndices = d_context.createBufferWithData(
+        indices.data(), indices.size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    d_waterIndexCount = static_cast<uint32_t>(indices.size());
 }
 
 void Renderer::createShadowMap()
@@ -681,7 +900,7 @@ void Renderer::createRenderTargets(VkExtent2D extent)
         extent,
         kHdrFormat,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-            VK_IMAGE_USAGE_STORAGE_BIT,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, // copied for the water
         VK_IMAGE_ASPECT_COLOR_BIT);
     d_indirectDiffuse = d_context.createImage(
         extent,
@@ -765,6 +984,41 @@ void Renderer::createRenderTargets(VkExtent2D extent)
         d_bindless.updateTexture(d_bloomTextures[mip], d_bloomViews[mip], VK_IMAGE_LAYOUT_GENERAL);
         d_bindless.updateStorageImage(d_bloomStorage[mip], d_bloomViews[mip]);
     }
+    createWaterTargets(extent);
+}
+
+// The water's screen-sized images: its reflection (half resolution), the clouds for that
+// reflection (half of that again, like the main clouds) and the copy of the scene it refracts.
+void Renderer::createWaterTargets(VkExtent2D extent)
+{
+    VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
+    d_waterReflection = createReflectionTargets(half, kWaterReflectionMips);
+    d_reflectionClouds = d_context.createImage(
+        {std::max(1u, half.width / 2), std::max(1u, half.height / 2)},
+        kHdrFormat,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT);
+    d_sceneCopy = d_context.createImage(
+        extent,
+        kHdrFormat,
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT);
+    if (d_sceneCopyTexture == kInvalidIndex)
+    {
+        d_waterReflectionTexture = d_bindless.addTexture(d_waterReflection.color.view);
+        d_waterReflectionDepthTexture = d_bindless.addTexture(d_waterReflection.depth.view);
+        d_reflectionCloudTexture =
+            d_bindless.addTexture(d_reflectionClouds.view, VK_IMAGE_LAYOUT_GENERAL);
+        d_reflectionCloudStorage = d_bindless.addStorageImage(d_reflectionClouds.view);
+        d_sceneCopyTexture = d_bindless.addTexture(d_sceneCopy.view);
+        return;
+    }
+    d_bindless.updateTexture(d_waterReflectionTexture, d_waterReflection.color.view);
+    d_bindless.updateTexture(d_waterReflectionDepthTexture, d_waterReflection.depth.view);
+    d_bindless.updateTexture(
+        d_reflectionCloudTexture, d_reflectionClouds.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_bindless.updateStorageImage(d_reflectionCloudStorage, d_reflectionClouds.view);
+    d_bindless.updateTexture(d_sceneCopyTexture, d_sceneCopy.view);
 }
 
 void Renderer::destroyRenderTargets()
@@ -779,6 +1033,9 @@ void Renderer::destroyRenderTargets()
         vkDestroyImageView(d_context.device(), view, nullptr);
     d_bloomViews = {};
     d_context.destroyImage(d_bloom);
+    destroyReflectionTargets(d_waterReflection);
+    d_context.destroyImage(d_reflectionClouds);
+    d_context.destroyImage(d_sceneCopy);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -858,7 +1115,11 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     static constexpr char const *kCloudStages[] = {"computeMain", "shadowMain", "environmentMain"};
     static constexpr char const *kEnvironmentStages[] = {
         "captureMain", "prefilterMain", "irradianceMain", "brdfLutMain"};
-    std::array<ShaderRequest, 11> const requests{{
+    static constexpr char const *kWaterStages[] = {
+        "vertexMain", "fragmentMain", "underwaterVertex", "underwaterFragment"};
+    static constexpr char const *kWaveStages[] = {
+        "initialMain", "spectrumMain", "fftMain", "assembleMain", "rippleMain"};
+    std::array<ShaderRequest, 13> const requests{{
         {"sky_luts", kLutStages},
         {"clouds", kCloudStages},
         {"sky", kStages},
@@ -870,6 +1131,8 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         {"present", kStages},
         {"environment", kEnvironmentStages},
         {"indirect", kCompute},
+        {"water", kWaterStages},
+        {"waves", kWaveStages},
     }};
     std::vector<ShaderResult> const compiled = d_shaders.compileAll(requests);
     for (ShaderResult const &result : compiled)
@@ -886,6 +1149,8 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     auto const &present = compiled[8];
     auto const &environment = compiled[9];
     auto const &indirect = compiled[10];
+    auto const &water = compiled[11];
+    auto const &waves = compiled[12];
 
     Pipelines fresh;
     VkDevice const device = d_context.device();
@@ -950,6 +1215,24 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         createComputePipeline(device, layout, (*environment)[2], "irradianceMain");
     fresh.brdfLut = createComputePipeline(device, layout, (*environment)[3], "brdfLutMain");
     fresh.indirect = createComputePipeline(device, layout, (*indirect)[0], "computeMain");
+    fresh.waves.initial = createComputePipeline(device, layout, (*waves)[0], "initialMain");
+    fresh.waves.spectrum = createComputePipeline(device, layout, (*waves)[1], "spectrumMain");
+    fresh.waves.fft = createComputePipeline(device, layout, (*waves)[2], "fftMain");
+    fresh.waves.assemble = createComputePipeline(device, layout, (*waves)[3], "assembleMain");
+    fresh.waves.ripples = createComputePipeline(device, layout, (*waves)[4], "rippleMain");
+
+    // Water: drawn over the finished scene, which it samples (no depth attachment: it tests
+    // against the scene's depth itself).
+    GraphicsPipelineDesc waterDesc{};
+    waterDesc.vertex = &(*water)[0];
+    waterDesc.fragment = &(*water)[1];
+    waterDesc.colorFormat = kHdrFormat;
+    fresh.water = createGraphicsPipeline(device, layout, waterDesc);
+    waterDesc.vertex = &(*water)[2];
+    waterDesc.fragment = &(*water)[3];
+    waterDesc.vertexEntry = "underwaterVertex";
+    waterDesc.fragmentEntry = "underwaterFragment";
+    fresh.underwater = createGraphicsPipeline(device, layout, waterDesc);
 
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
@@ -1030,6 +1313,13 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.skyIrradiance,
           pipelines.brdfLut,
           pipelines.indirect,
+          pipelines.water,
+          pipelines.underwater,
+          pipelines.waves.initial,
+          pipelines.waves.spectrum,
+          pipelines.waves.fft,
+          pipelines.waves.assemble,
+          pipelines.waves.ripples,
           pipelines.present})
         if (pipeline)
             vkDestroyPipeline(d_context.device(), pipeline, nullptr);
@@ -1130,12 +1420,33 @@ void Renderer::render(FrameInput const &input)
         recordGrassCulling(cmd, frame, settings);
     markPassEnd(cmd, Pass::GrassCulling);
     if (d_mirrorVisible)
-        recordMirror(cmd, frame, input);
+    {
+        Frame mirrored = frame;
+        mirrored.sceneData = frame.mirrorScene;
+        recordReflection(cmd, mirrored, input, d_mirror, d_mirrorExtent, d_mirrorViewProj, false);
+    }
+    if (d_waterReflectionVisible)
+    {
+        Frame mirrored = frame;
+        mirrored.sceneData = frame.waterScene;
+        recordReflection(
+            cmd,
+            mirrored,
+            input,
+            d_waterReflection,
+            d_waterReflection.color.extent,
+            d_waterViewProj,
+            drawGrass);
+    }
+    markPassEnd(cmd, Pass::Reflections);
     recordScenePass(cmd, frame, input); // marks Scene and Grass itself
     if (settings.ambientOcclusion)
         recordAmbientOcclusion(cmd, frame, settings);
     recordIndirect(cmd, settings);
     markPassEnd(cmd, Pass::AmbientOcclusion);
+    if (d_hasLake and settings.water)
+        recordWater(cmd, frame);
+    markPassEnd(cmd, Pass::Water);
     if (settings.bloom)
         recordBloom(cmd);
     markPassEnd(cmd, Pass::Bloom);
@@ -1234,8 +1545,27 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         static_cast<float>(d_mirrorExtent.height) / static_cast<float>(kMirrorMaxSize.height),
         0.5f / static_cast<float>(kMirrorMaxSize.width),
         0.5f / static_cast<float>(kMirrorMaxSize.height)};
+    updateWaterData(scene, input);
     std::memcpy(frame.sceneData.mapped, &scene, sizeof(scene));
     d_context.flush(frame.sceneData);
+
+    if (d_waterReflectionVisible)
+    {
+        SceneData reflected = scene;
+        reflected.viewProj = d_waterViewProj;
+        reflected.invViewProj = glm::inverse(d_waterViewProj);
+        reflected.cameraPos = glm::vec4(
+            input.cameraPosition.x,
+            2.0f * d_lake.level - input.cameraPosition.y,
+            input.cameraPosition.z,
+            1.0f);
+        reflected.clouds = d_reflectionCloudTexture;
+        reflected.mirrorTexture = kInvalidIndex;
+        // No ambient occlusion pass, and no sun disk: the water draws its own sun highlight.
+        reflected.skyLighting = (reflected.skyLighting & ~4) | 16;
+        std::memcpy(frame.waterScene.mapped, &reflected, sizeof(reflected));
+        d_context.flush(frame.waterScene);
+    }
 
     if (d_mirrorVisible)
     {
@@ -1265,6 +1595,53 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         return;
     std::memcpy(frame.joints.mapped, input.joints.data(), jointCount * sizeof(glm::mat4));
     d_context.flush(frame.joints);
+}
+
+// The lake's part of the frame constants, its visibility and its reflection camera.
+void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
+{
+    RenderSettings const &settings = *input.settings;
+    bool const water = d_hasLake and settings.water;
+    d_waterVisible = false;
+    d_waterReflectionVisible = false;
+    d_cameraUnderwater = false;
+    scene.water = {d_lake.level, settings.waveChoppiness, settings.waterFoam, water ? 1.0f : 0.0f};
+    scene.lake = {d_lake.center, d_lake.halfSize, 0.0f};
+    scene.waterReflection = kInvalidIndex;
+    if (not water)
+        return;
+
+    d_waves.update(settings, input.time, glm::vec3(input.player), input.waterBodies, d_lake.level);
+    WaveTextures const &waves = d_waves.textures();
+    scene.waveScales = glm::vec4(waves.scales, settings.refraction);
+    scene.waterAbsorption = glm::vec4(settings.waterAbsorption, 0.0f);
+    scene.waterScattering = glm::vec4(settings.waterScattering, 0.0f);
+    scene.ripples = waves.rippleArea;
+    scene.waveDisplacement = waves.displacement;
+    scene.waveDerivatives = waves.derivatives;
+    scene.waveMoments = waves.moments;
+    scene.rippleTexture = waves.ripples;
+    scene.waveSampler = d_waveSamplerIndex;
+
+    // The debug views other than normals show the scene's own data: no water.
+    bool const view =
+        settings.debugView == DebugView::Lit or settings.debugView == DebugView::Normals;
+    glm::vec3 const center{d_lake.center.x, d_lake.level, d_lake.center.y};
+    d_waterVisible =
+        view and sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f);
+    glm::vec2 const fromCenter =
+        glm::abs(glm::vec2(input.cameraPosition.x, input.cameraPosition.z) - d_lake.center);
+    d_cameraUnderwater = view and input.cameraPosition.y < d_lake.level and
+        fromCenter.x < d_lake.halfSize and fromCenter.y < d_lake.halfSize;
+    d_waterReflectionVisible = d_waterVisible and settings.waterReflections and
+        input.cameraPosition.y > d_lake.level + 0.05f;
+    if (not d_waterReflectionVisible)
+        return;
+    d_waterViewProj = waterReflectionCamera(input.view, input.projection, d_lake.level).viewProj;
+    scene.reflectionViewProj = d_waterViewProj;
+    scene.reflectionInvViewProj = glm::inverse(d_waterViewProj);
+    scene.waterReflection = d_waterReflectionTexture;
+    scene.waterReflectionDepth = d_waterReflectionDepthTexture;
 }
 
 void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
@@ -1316,12 +1693,22 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-void Renderer::recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
+// A planar reflection: the scene from a mirrored camera (whose constants are in
+// frame.sceneData), into `targets`. The mirror glass itself is left out, and so is the water.
+void Renderer::recordReflection(
+    VkCommandBuffer cmd,
+    Frame const &frame,
+    FrameInput const &input,
+    ReflectionTargets const &targets,
+    VkExtent2D extent,
+    glm::mat4 const &viewProj,
+    bool grass)
 {
-    for (VkImage image : {d_mirrorColor.image, d_mirrorDiscard[0].image, d_mirrorDiscard[1].image})
+    ZoneScoped;
+    for (Image const *image : {&targets.color, &targets.discard[0], &targets.discard[1]})
         imageBarrier(
             cmd,
-            image,
+            image->image,
             VK_IMAGE_ASPECT_COLOR_BIT,
             VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -1334,56 +1721,68 @@ void Renderer::recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput 
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     imageBarrier(
         cmd,
-        d_mirrorDepth.image,
+        targets.depth.image,
         VK_IMAGE_ASPECT_DEPTH_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        kDepthStages,
+        kDepthStages | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // and last frame's water
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
         kDepthStages,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    color.imageView = d_mirrorColor.view;
+    color.imageView = targets.colorTarget;
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingAttachmentInfo const depth =
-        depthAttachment(d_mirrorDepth.view, VK_ATTACHMENT_STORE_OP_DONT_CARE, 0.0f);
+    bool const blurred = targets.color.mipLevels > 1; // the water's: its depth is read too
+    VkRenderingAttachmentInfo const depth = depthAttachment(
+        targets.depth.view,
+        blurred ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        0.0f);
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
-    rendering.renderArea = {{0, 0}, d_mirrorExtent};
+    rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
-    // The scene pipelines have three colour outputs; the mirror keeps only the first (its shaders
-    // put all light there) and discards the others.
     std::array<VkRenderingAttachmentInfo, 3> colors{color, color, color};
     for (size_t idx = 1; idx != colors.size(); ++idx)
     {
-        colors[idx].imageView = d_mirrorDiscard[idx - 1].view;
+        colors[idx].imageView = targets.discard[idx - 1].view;
         colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     }
     rendering.colorAttachmentCount = static_cast<uint32_t>(colors.size());
     rendering.pColorAttachments = colors.data();
     rendering.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &rendering);
-    setViewport(cmd, d_mirrorExtent);
-    SkyPush const sky{frame.mirrorScene.address};
+    setViewport(cmd, extent);
+    SkyPush const sky{frame.sceneData.address};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
     vkCmdPushConstants(cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(sky), &sky);
     vkCmdDraw(cmd, 3, 1, 0, 0);
-    Frame reflected = frame;
-    reflected.sceneData = frame.mirrorScene;
     recordDraws(
-        cmd,
-        reflected,
-        input,
-        d_pipelines.mesh,
-        d_pipelines.skinned,
-        d_mirrorViewProj,
-        kCascadeCount + 1);
+        cmd, frame, input, d_pipelines.mesh, d_pipelines.skinned, viewProj, kCascadeCount + 1);
+    // The blades the main camera kept: the reflection mostly shows the same shore, further away
+    // than the nearest, densest ring (half the cost of the reflection).
+    if (grass and frame.grassCommands.buffer)
+        recordGrass(cmd, frame, *input.settings, 1);
     vkCmdEndRendering(cmd);
+    if (blurred)
+    {
+        generateMips(cmd, targets.color);
+        imageBarrier(
+            cmd,
+            targets.depth.image,
+            VK_IMAGE_ASPECT_DEPTH_BIT,
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        return;
+    }
     imageBarrier(
         cmd,
-        d_mirrorColor.image,
+        targets.color.image,
         VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1641,7 +2040,8 @@ void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSetti
         VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
-void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+void Renderer::recordGrass(
+    VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings, size_t firstRing)
 {
     ZoneScoped;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.grass);
@@ -1652,10 +2052,14 @@ void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettin
     {
         GrassRing const &ring = kGrassRings[idx];
         GrassRingLayout const layout = grassRingLayout(ring, settings.grassDensity);
+        VkDeviceSize const ringOffset = offset;
+        offset += VkDeviceSize{layout.cells} * layout.cells;
+        if (idx < firstRing)
+            continue;
         GrassPush const push{
             frame.sceneData.address,
             d_grassHeights.address,
-            frame.grassBlades.address + offset * kBladeSize,
+            frame.grassBlades.address + ringOffset * kBladeSize,
             frame.grassCommands.address + idx * sizeof(VkDrawIndirectCommand),
             d_grassTerrain,
             {ring.inner, ring.outer, layout.cellSize, static_cast<float>(layout.cells)},
@@ -1670,7 +2074,6 @@ void Renderer::recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettin
             idx * sizeof(VkDrawIndirectCommand),
             1,
             sizeof(VkDrawIndirectCommand));
-        offset += VkDeviceSize{layout.cells} * layout.cells;
     }
 }
 
@@ -1737,6 +2140,127 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
         cmd,
         d_hdrTarget.image,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+}
+
+// The lake: this frame's waves, then the water surface over a copy of the finished scene (it
+// refracts what lies below, so it can't render into the image it reads).
+void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
+{
+    ZoneScoped;
+    d_waves.record(cmd, d_pipelines.waves);
+    if (not d_waterVisible and not d_cameraUnderwater)
+        return;
+
+    VkExtent2D const extent = d_hdrTarget.extent;
+    imageBarrier(
+        cmd,
+        d_hdrTarget.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_READ_BIT);
+    imageBarrier(
+        cmd,
+        d_sceneCopy.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // last frame's water
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageCopy region{};
+    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.extent = {extent.width, extent.height, 1};
+    vkCmdCopyImage(
+        cmd,
+        d_hdrTarget.image,
+        VK_IMAGE_LAYOUT_GENERAL,
+        d_sceneCopy.image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1,
+        &region);
+    imageBarrier(
+        cmd,
+        d_sceneCopy.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    imageBarrier(
+        cmd,
+        d_hdrTarget.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+
+    VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = d_hdrTarget.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, extent};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    setViewport(cmd, extent);
+
+    float const cell = 2.0f * d_lake.halfSize / static_cast<float>(kWaterCells);
+    WaterPush const push{
+        frame.sceneData.address,
+        d_grassHeights.address,
+        d_grassTerrain,
+        {d_lake.center.x - d_lake.halfSize,
+         d_lake.center.y - d_lake.halfSize,
+         cell,
+         static_cast<float>(kWaterCells)},
+        {static_cast<float>(extent.width),
+         static_cast<float>(extent.height),
+         1.0f / static_cast<float>(extent.width),
+         1.0f / static_cast<float>(extent.height)},
+        d_sceneCopyTexture,
+        d_depthTextureIndex};
+    if (d_cameraUnderwater) // first the water in front of everything, then the surface on top
+    {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.underwater);
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+    if (d_waterVisible)
+    {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.water);
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdBindIndexBuffer(cmd, d_waterIndices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, d_waterIndexCount, 1, 0, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+
+    // Back to how bloom and the present pass read it.
+    imageBarrier(
+        cmd,
+        d_hdrTarget.image,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
 void Renderer::markPassEnd(VkCommandBuffer cmd, Pass pass)
@@ -1832,6 +2356,38 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
     computeBarrier(cmd, d_cloudShadow.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     clouds(d_pipelines.cloudEnvironment, d_cloudEnvironmentStorage, kCloudEnvironmentSize);
     computeBarrier(cmd, d_cloudEnvironment.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    if (d_waterReflectionVisible) // the clouds once more, as the water reflection's camera sees
+                                  // them
+    {
+        imageBarrier(
+            cmd,
+            d_reflectionClouds.image,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_NONE,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        CloudPush push{
+            frame.waterScene.address,
+            d_reflectionCloudStorage,
+            d_cloudNoiseIndex,
+            d_repeatSamplerIndex,
+            d_reflectionClouds.extent.width,
+            d_reflectionClouds.extent.height,
+            0,
+            {settings.cloudCoverage,
+             settings.cloudAltitude,
+             settings.cloudThickness,
+             settings.cloudDensity},
+            {settings.cloudSpeed, 0.0f, 0.0f, 0.0f}};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.clouds);
+        vkCmdPushConstants(
+            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (push.width + 7) / 8, (push.height + 7) / 8, 1);
+        computeBarrier(cmd, d_reflectionClouds.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    }
     recordEnvironment(cmd, frame); // needs the sky view and the clouds
 }
 

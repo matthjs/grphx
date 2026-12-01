@@ -47,7 +47,31 @@ public struct SceneData
     public int padding1;
     public int padding2;
     public float4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
+    // Water (see water.slang and waves.slang)
+    public float4x4 reflectionViewProj; // the water reflection's camera
+    public float4x4 reflectionInvViewProj;
+    public float4 water;           // x: level, y: choppiness, z: foam, w: 1 = there is water
+    public float4 waveScales;      // xyz: 1 / tile size of each wave cascade, w: refraction
+    public float4 waterAbsorption; // rgb: per metre
+    public float4 waterScattering; // rgb: per metre
+    public float4 ripples;         // xy: corner of the ripple area (x, z), z: its size, w: layer
+    public uint waveDisplacement;  // bindless texture arrays, one layer per cascade
+    public uint waveDerivatives;
+    public uint waveMoments;
+    public uint waterReflection;   // bindless texture (0xffffffff: none, use the environment map)
+    public uint rippleTexture;     // bindless texture array
+    public uint waveSampler;       // repeating, anisotropic
+    public uint waterReflectionDepth; // bindless texture
+    public uint padding3;
+    public float4 lake;            // xy: centre (x, z), z: half the side of its square
 };
+
+// Is this point within the lake's square, where the ground below the water level is lake bed?
+// (Elsewhere hollows may dip below the water level too, but hold no water.)
+public bool inLake(SceneData scene, float3 worldPos)
+{
+    return scene.water.w > 0.5 && all(abs(worldPos.xz - scene.lake.xy) < scene.lake.z);
+}
 
 public struct Vertex
 {

@@ -6,6 +6,7 @@
 #include "gfx/render_settings.hpp"
 #include "gfx/shader_compiler.hpp"
 #include "gfx/swapchain.hpp"
+#include "gfx/wave_simulation.hpp"
 
 #include <glm/glm.hpp>
 
@@ -24,6 +25,8 @@
 namespace grphx::gfx
 {
 
+struct SceneData; // per-frame constants, defined in renderer.cpp
+
 struct FrameInput
 {
     glm::mat4                   view{1.0f};
@@ -34,6 +37,7 @@ struct FrameInput
     RenderSettings const       *settings = nullptr;
     std::span<DrawItem const>   draws;
     std::span<glm::mat4 const>  joints; // skinning matrices referenced by DrawItem::jointOffset
+    std::span<WaterBody const>  waterBodies; // what makes ripples (same order every frame)
     // xyz: player position (grass bends away from it), w: interaction radius (0 = no player).
     glm::vec4 player{0.0f};
     // Draws on top of the final image (used by the dev mode UI).
@@ -51,6 +55,15 @@ struct GrassField
     glm::vec2          origin{0.0f}; // world x/z of sample (0, 0)
     glm::vec2          bareCenter{0.0f};
     glm::vec2          bareHalfSize{0.0f};
+};
+
+// A lake: still water at `level`, drawn over a square around `center`. The terrain must hide the
+// water wherever the square reaches beyond the shore.
+struct Lake
+{
+    glm::vec2 center{0.0f}; // world x, z
+    float     halfSize = 0.0f;
+    float     level = 0.0f;
 };
 
 // GPU time of one render pass, measured with timestamp queries.
@@ -87,9 +100,11 @@ class Renderer
         Sky,
         Shadows,
         GrassCulling,
+        Reflections,
         Scene,
         Grass,
         AmbientOcclusion,
+        Water,
         Bloom,
         Present,
         Count,
@@ -103,7 +118,8 @@ class Renderer
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         VkSemaphore     imageAvailable = VK_NULL_HANDLE;
         Buffer          sceneData;     // per-frame constants, read by shaders through a GPU pointer
-        Buffer          mirrorScene;
+        Buffer          mirrorScene;   // the same, seen by the mirror's camera
+        Buffer          waterScene;    // and by the water reflection's camera
         Buffer          joints;        // per-frame skinning matrices
         Buffer          grassBlades;   // visible blades, written by grass culling
         Buffer          grassCommands; // one indirect draw per grass ring
@@ -111,29 +127,43 @@ class Renderer
 
     struct Pipelines
     {
-        VkPipeline sky = VK_NULL_HANDLE;
-        VkPipeline mesh = VK_NULL_HANDLE;
-        VkPipeline meshWireframe = VK_NULL_HANDLE;
-        VkPipeline skinned = VK_NULL_HANDLE;
-        VkPipeline skinnedWireframe = VK_NULL_HANDLE;
-        VkPipeline grass = VK_NULL_HANDLE;
-        VkPipeline grassCulling = VK_NULL_HANDLE;
-        VkPipeline shadowMesh = VK_NULL_HANDLE;
-        VkPipeline shadowSkinned = VK_NULL_HANDLE;
-        VkPipeline ambientOcclusion = VK_NULL_HANDLE;
-        VkPipeline bloomDownsample = VK_NULL_HANDLE;
-        VkPipeline bloomUpsample = VK_NULL_HANDLE;
-        VkPipeline transmittanceLut = VK_NULL_HANDLE;
-        VkPipeline skyViewLut = VK_NULL_HANDLE;
-        VkPipeline clouds = VK_NULL_HANDLE;
-        VkPipeline cloudShadow = VK_NULL_HANDLE;
-        VkPipeline cloudEnvironment = VK_NULL_HANDLE;
-        VkPipeline environmentCapture = VK_NULL_HANDLE;
-        VkPipeline environmentPrefilter = VK_NULL_HANDLE;
-        VkPipeline skyIrradiance = VK_NULL_HANDLE;
-        VkPipeline brdfLut = VK_NULL_HANDLE;
-        VkPipeline indirect = VK_NULL_HANDLE;
-        VkPipeline present = VK_NULL_HANDLE;
+        VkPipeline    sky = VK_NULL_HANDLE;
+        VkPipeline    mesh = VK_NULL_HANDLE;
+        VkPipeline    meshWireframe = VK_NULL_HANDLE;
+        VkPipeline    skinned = VK_NULL_HANDLE;
+        VkPipeline    skinnedWireframe = VK_NULL_HANDLE;
+        VkPipeline    grass = VK_NULL_HANDLE;
+        VkPipeline    grassCulling = VK_NULL_HANDLE;
+        VkPipeline    shadowMesh = VK_NULL_HANDLE;
+        VkPipeline    shadowSkinned = VK_NULL_HANDLE;
+        VkPipeline    ambientOcclusion = VK_NULL_HANDLE;
+        VkPipeline    bloomDownsample = VK_NULL_HANDLE;
+        VkPipeline    bloomUpsample = VK_NULL_HANDLE;
+        VkPipeline    transmittanceLut = VK_NULL_HANDLE;
+        VkPipeline    skyViewLut = VK_NULL_HANDLE;
+        VkPipeline    clouds = VK_NULL_HANDLE;
+        VkPipeline    cloudShadow = VK_NULL_HANDLE;
+        VkPipeline    cloudEnvironment = VK_NULL_HANDLE;
+        VkPipeline    environmentCapture = VK_NULL_HANDLE;
+        VkPipeline    environmentPrefilter = VK_NULL_HANDLE;
+        VkPipeline    skyIrradiance = VK_NULL_HANDLE;
+        VkPipeline    brdfLut = VK_NULL_HANDLE;
+        VkPipeline    indirect = VK_NULL_HANDLE;
+        VkPipeline    water = VK_NULL_HANDLE;
+        VkPipeline    underwater = VK_NULL_HANDLE;
+        VkPipeline    present = VK_NULL_HANDLE;
+        WavePipelines waves;
+    };
+
+    // Where a planar reflection is rendered. The scene shaders write three colour outputs; a
+    // reflection keeps only the first and discards the others (its shaders put all light
+    // there).
+    struct ReflectionTargets
+    {
+        Image                color; // with a mip chain if blurred for rough surfaces
+        VkImageView          colorTarget = VK_NULL_HANDLE; // its mip 0, rendered into
+        std::array<Image, 2> discard;
+        Image                depth;
     };
 
     struct GpuMesh
@@ -150,6 +180,7 @@ class Renderer
     Bindless                    d_bindless;
     ShaderCompiler              d_shaders;
     std::unique_ptr<Swapchain>  d_swapchain;
+    WaveSimulation              d_waves;
 
     std::array<Frame, kFramesInFlight> d_frames{};
     // value N = frame N finished on the GPU
@@ -159,9 +190,7 @@ class Renderer
     // Fixed-size planar reflection, independent of the window resolution.
     // The reflection is rendered at about the size the mirror covers on screen, up to this.
     static constexpr VkExtent2D kMirrorMaxSize{1024, 1536};
-    Image                       d_mirrorColor;
-    Image                       d_mirrorDepth;
-    std::array<Image, 2>        d_mirrorDiscard; // the scene shaders' sky light outputs, unused
+    ReflectionTargets           d_mirror;
     uint32_t                    d_mirrorTexture = kInvalidIndex;
     MeshId                      d_mirrorMesh = kInvalidIndex;
     glm::vec3                   d_mirrorCenter{0.0f};
@@ -169,6 +198,27 @@ class Renderer
     glm::mat4                   d_mirrorViewProj{1.0f};
     bool                        d_mirrorVisible = false;
     VkExtent2D                  d_mirrorExtent{256, 384}; // the part of the textures in use
+
+    // The lake (shaders/water.slang): a grid over its square, waves from d_waves, a planar
+    // reflection at half the screen resolution, and a copy of the scene to refract.
+    static constexpr uint32_t kWaterCells = 288; // grid cells per side
+    static constexpr uint32_t kWaterReflectionMips = 7; // blurred copies for rough water
+    Lake                      d_lake;
+    bool                      d_hasLake = false;
+    Buffer                    d_waterIndices;
+    uint32_t                  d_waterIndexCount = 0;
+    bool                      d_waterVisible = false;
+    bool                      d_waterReflectionVisible = false;
+    bool                      d_cameraUnderwater = false;
+    glm::mat4                 d_waterViewProj{1.0f};
+    ReflectionTargets         d_waterReflection;
+    Image                     d_reflectionClouds; // the clouds as the reflection camera sees them
+    Image                     d_sceneCopy;
+    uint32_t                  d_waterReflectionTexture = kInvalidIndex;
+    uint32_t                  d_waterReflectionDepthTexture = kInvalidIndex;
+    uint32_t                  d_reflectionCloudTexture = kInvalidIndex;
+    uint32_t                  d_reflectionCloudStorage = kInvalidIndex;
+    uint32_t                  d_sceneCopyTexture = kInvalidIndex;
 
     // Screen-sized targets, recreated on resize; bindless slots stay the same.
     Image    d_hdrTarget;
@@ -237,8 +287,12 @@ class Renderer
     VkSampler d_linearSampler = VK_NULL_HANDLE;
     uint32_t  d_linearSamplerIndex = 0;
     // Model textures: repeating, mipmapped, anisotropic.
-    VkSampler          d_materialSampler = VK_NULL_HANDLE;
-    uint32_t           d_materialSamplerIndex = 0;
+    VkSampler d_materialSampler = VK_NULL_HANDLE;
+    uint32_t  d_materialSamplerIndex = 0;
+    // The wave textures: repeating, mipmapped, a little anisotropic (LEAN mapping turns what
+    // the filtering averages away into roughness, so little anisotropy is needed).
+    VkSampler          d_waveSampler = VK_NULL_HANDLE;
+    uint32_t           d_waveSamplerIndex = 0;
     std::vector<Image> d_textures;
 
     Buffer    d_grassHeights;
@@ -267,9 +321,11 @@ class Renderer
         {"Sky + clouds", 0.0f},
         {"Shadows", 0.0f},
         {"Grass culling", 0.0f},
+        {"Reflections", 0.0f},
         {"Scene", 0.0f},
         {"Grass", 0.0f},
         {"AO + sky light", 0.0f},
+        {"Water", 0.0f},
         {"Bloom", 0.0f},
         {"Present + UI", 0.0f},
     }};
@@ -296,6 +352,7 @@ class Renderer
         uint32_t uploadTexture(ImageData const &image);
         void setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize);
         void setGrassField(GrassField const &field);
+        void setLake(Lake const &lake);
 
         // Recompiles all shaders and rebuilds the pipelines on a background thread; they are
         // swapped in when ready. On failure the old pipelines stay active.
@@ -323,8 +380,20 @@ class Renderer
         void recreateSwapchain(VkExtent2D extent, bool vsync);
 
         void updateSceneData(Frame &frame, FrameInput const &input);
+        void updateWaterData(SceneData &scene, FrameInput const &input);
         void recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
-        void recordMirror(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
+        void recordReflection(
+            VkCommandBuffer cmd,
+            Frame const &frame,
+            FrameInput const &input,
+            ReflectionTargets const &targets,
+            VkExtent2D extent,
+            glm::mat4 const &viewProj,
+            bool grass);
+        void recordWater(VkCommandBuffer cmd, Frame const &frame);
+        void createWaterTargets(VkExtent2D extent);
+        ReflectionTargets createReflectionTargets(VkExtent2D extent, uint32_t mips);
+        void destroyReflectionTargets(ReflectionTargets &targets);
         void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         uint32_t recordDraws(
             VkCommandBuffer cmd,
@@ -335,7 +404,11 @@ class Renderer
             glm::mat4 const &viewProj,
             uint32_t cascade);
         void recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSettings const &settings);
-        void recordGrass(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordGrass(
+            VkCommandBuffer cmd,
+            Frame const &frame,
+            RenderSettings const &settings,
+            size_t firstRing = 0);
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd);

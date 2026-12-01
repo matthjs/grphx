@@ -382,6 +382,7 @@ int run(AppOptions const &options)
         World world(renderer, physics, 1337);
         startupStep("World");
         renderer.setGrassField(world.grassField());
+        renderer.setLake(world.lake());
         SkinnedModel const characterModel = buildMannequin(1.8f);
         gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
         Player player(physics, characterModel, world.spawnPoint());
@@ -418,6 +419,14 @@ int run(AppOptions const &options)
             player.teleport(world.landmark() + glm::vec3(-3.0f, 0.5f, -1.5f));
         if (options.startAtTestBed)
             player.teleport(world.testBed() + glm::vec3(0.0f, 0.5f, -3.5f));
+        if (options.startAtLake)
+        {
+            // On the north shore, looking south across the water towards the sun and the tea hill.
+            gfx::Lake const lake = world.lake();
+            glm::vec2 const shore = lake.center + glm::vec2(0.0f, lake.halfSize * 0.95f);
+            player.teleport({shore.x, world.terrain().heightAt(shore.x, shore.y) + 0.5f, shore.y});
+            playerCamera.turn(-playerCamera.yawDegrees());
+        }
         if (options.cameraDistance)
             playerCamera.setDistance(*options.cameraDistance);
         if (options.cameraYaw)
@@ -441,6 +450,7 @@ int run(AppOptions const &options)
         uint64_t frame = 0;
         float shaderPollTimer = 0.0f;
         std::vector<gfx::DrawItem> draws;
+        std::vector<gfx::WaterBody> waterBodies;
 
         auto respawn = [&]
         {
@@ -773,6 +783,7 @@ int run(AppOptions const &options)
                     playerCamera.yawDegrees(),
                     playerCamera.firstPerson() and not freeCamera);
                 cpuProfile.stop(CpuProfile::PlayerUpdate);
+                world.applyWaterForces(dt);
                 physics.step(dt);
                 cpuProfile.stop(CpuProfile::Physics);
                 player.animate(dt);
@@ -824,6 +835,11 @@ int run(AppOptions const &options)
             frameInput.draws = draws;
             frameInput.joints = player.jointMatrices();
             frameInput.player = glm::vec4(player.position(), 1.2f); // grass bends within 1.2 m
+            // The player first (a capsule from the feet up), then the balls.
+            waterBodies.clear();
+            waterBodies.push_back({player.position(), 1.8f, 0.3f});
+            world.collectWaterBodies(waterBodies);
+            frameInput.waterBodies = waterBodies;
             frameInput.overlay = [&](VkCommandBuffer cmd) { devUI.record(cmd); };
             if (screenshotRequested)
                 frameInput.capturePath = screenshotPath();

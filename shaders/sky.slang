@@ -33,9 +33,13 @@ SceneOutput fragmentMain(VSOut input)
         return unlitOutput(float3(1.0));
     // Un-project the pixel to a world-space point, then build a ray from the camera.
     float4 world = mul(scene.invViewProj, float4(input.ndc, 0.5, 1.0));
-    float3 direction = normalize(world.xyz / world.w - scene.cameraPos.xyz);
+    // A negative w: the point lies behind the camera (the water reflection's tilted near plane
+    // puts depth 0.5 there for some rays), so the ray points the other way.
+    float3 direction = normalize((world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w));
 
-    float3 sky = skyLuminance(scene, direction) + sunDisk(scene, direction);
+    float3 sky = skyLuminance(scene, direction);
+    if ((scene.skyLighting & kNoSunDiskBit) == 0)
+        sky += sunDisk(scene, direction);
     if (scene.clouds == 0xffffffffu)
         return unlitOutput(sky);
     // Clouds were rendered at half resolution: rgb = their light, a = how much sky shows through.

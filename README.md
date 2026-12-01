@@ -49,6 +49,12 @@ build/windows-release/grphx.exe --validation --start-at-mirror --camera-distance
 The reflection includes characters, objects, terrain and atmospheric sky. Grass blades and
 volumetric clouds are currently omitted from the reflection pass.
 
+A lake lies in the meadow north of the tea hill; `--start-at-lake` starts on its shore. Its
+waves are simulated on the GPU every frame (an FFT of a wind-wave spectrum in three cascades,
+plus ripples where the player wades), and it reflects the scene through a planar reflection,
+refracts and absorbs what lies below, and foams on breaking crests and along the shore. Wind,
+waves and the water's colour are in the dev mode's Water section.
+
 ## License
 
 [Mozilla Public License 2.0](LICENSE)

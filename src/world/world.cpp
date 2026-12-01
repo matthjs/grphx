@@ -38,6 +38,8 @@ constexpr Material kPlastic{.roughness = 0.35f};
 constexpr Material kBrass{.roughness = 0.35f, .metallic = 1.0f};
 constexpr glm::vec3 kAluminium{0.913f, 0.922f, 0.924f}; // linear reflectance at normal incidence
 
+constexpr float kBallRadius = 0.7f; // the balls to kick around
+
 // Material test bed: rows of spheres this far apart, starting behind the tea hill.
 constexpr float kTestBedZ = 9.0f;
 constexpr float kTestBedSpacing = 1.4f; // between spheres in a row
@@ -126,6 +128,8 @@ bool World::findSpot(
             continue;
         if (1.0f - d_terrain.normalAt(x, z).y > maxSlope)
             continue;
+        if (d_terrain.heightAt(x, z) < d_terrain.waterLevel() + 0.5f)
+            continue; // not in the lake
         out = {x, d_terrain.heightAt(x, z), z};
         return true;
     }
@@ -409,12 +413,12 @@ void World::buildDynamicObjects(gfx::Renderer &renderer)
     // A few big balls to kick around near the spawn.
     glm::vec3 const ballColors[] = {
         {0.85f, 0.35f, 0.3f}, {0.3f, 0.5f, 0.85f}, {0.95f, 0.8f, 0.3f}, {0.9f, 0.9f, 0.92f}};
-    JPH::ShapeRefC const ballShape = createShape(JPH::SphereShapeSettings(0.7f));
+    JPH::ShapeRefC const ballShape = createShape(JPH::SphereShapeSettings(kBallRadius));
     for (size_t idx = 0; idx < 4; ++idx)
     {
         MeshBuilder b;
         b.setMaterial(kPlastic);
-        b.blob({0, 0, 0}, 0.7f, 2, ballColors[idx]);
+        b.blob({0, 0, 0}, kBallRadius, 2, ballColors[idx]);
         float const x = 3.0f + static_cast<float>(idx) * 1.6f;
         float const z = -1.5f;
         glm::vec3 const position = {x, d_terrain.heightAt(x, z) + 1.0f, z};
@@ -436,6 +440,51 @@ gfx::GrassField World::grassField() const
         {origin.x, origin.z},
         {0.0f, 0.0f},
         {0.0f, 0.0f}};
+}
+
+gfx::Lake World::lake() const
+{
+    return {d_terrain.lakeCenter(), d_terrain.lakeHalfSize(), d_terrain.waterLevel()};
+}
+
+void World::collectWaterBodies(std::vector<gfx::WaterBody> &out) const
+{
+    for (auto const &d : d_dynamics)
+    {
+        glm::vec3 const center(d_physics.bodyTransform(d.body)[3]);
+        out.push_back(
+            {center - glm::vec3(0.0f, kBallRadius, 0.0f), 2.0f * kBallRadius, kBallRadius});
+    }
+}
+
+void World::applyWaterForces(float deltaSeconds)
+{
+    constexpr float kBuoyancy = 2.5f;     // Jolt's factor: 1 hovers, more floats higher (a ball
+                                          // full of air rides with 1 / 2.5 of it under water)
+    constexpr float kLinearDrag = 0.6f;   // water slows what moves through it...
+    constexpr float kAngularDrag = 0.05f; // ...and what spins in it
+    glm::vec2 const center = d_terrain.lakeCenter();
+    float const reach = d_terrain.lakeHalfSize();
+    JPH::BodyInterface &bodies = d_physics.bodies();
+    JPH::Vec3 const gravity = d_physics.system().GetGravity();
+    for (auto const &d : d_dynamics)
+    {
+        JPH::RVec3 const position = bodies.GetCenterOfMassPosition(d.body);
+        glm::vec2 const offset = glm::abs(glm::vec2(position.GetX(), position.GetZ()) - center);
+        if (offset.x > reach or offset.y > reach)
+            continue;
+        JPH::RVec3 const surface(position.GetX(), d_terrain.waterLevel(), position.GetZ());
+        bodies.ApplyBuoyancyImpulse(
+            d.body,
+            surface,
+            JPH::Vec3::sAxisY(),
+            kBuoyancy,
+            kLinearDrag,
+            kAngularDrag,
+            JPH::Vec3::sZero(),
+            gravity,
+            deltaSeconds);
+    }
 }
 
 void World::collectDraws(std::vector<gfx::DrawItem> &out) const

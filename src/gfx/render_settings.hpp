@@ -93,6 +93,19 @@ struct RenderSettings
     // Flowers among the grass: share of blades that flower (more inside flower patches)
     float flowerDensity = 0.04f;
 
+    // Water: FFT waves from a wind-driven spectrum, planar reflection, refraction and
+    // absorption
+    bool      water = true;
+    bool      waterReflections = true; // planar reflection; off: the sky's environment map
+    float     windSpeed = 2.5f; // m/s, 10 m above the water
+    float     windDirectionDegrees = 19.3f; // the meadow's wind (meadow.slang), from the x axis
+    float     waveFetch = 600.0f; // metres of water the wind has blown over: bigger waves
+    float     waveChoppiness = 0.8f; // sideways motion: sharper crests, flatter troughs
+    float     waterFoam = 1.0f;
+    glm::vec3 waterAbsorption{0.40f, 0.11f, 0.075f}; // per metre: red fades first
+    glm::vec3 waterScattering{0.006f, 0.016f, 0.016f}; // per metre: the water's own teal glow
+    float     refraction = 0.04f; // how far waves bend the view into the water
+
     // Post-processing
     bool  bloom = true;
     float bloomIntensity = 0.05f; // how much of the blurred image is mixed in

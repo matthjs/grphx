@@ -59,6 +59,11 @@ class World
         glm::vec3 testBed() const { return d_testBed; }
         // Where grass grows.
         gfx::GrassField grassField() const;
+        gfx::Lake lake() const;
+        // The dynamic objects, as shapes that make ripples (appended, in a fixed order).
+        void collectWaterBodies(std::vector<gfx::WaterBody> &out) const;
+        // Lets the dynamic objects in the lake float: buoyancy and water drag for the next step.
+        void applyWaterForces(float deltaSeconds);
 
     private:
         void buildRocks(gfx::Renderer &renderer, uint32_t seed);

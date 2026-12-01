@@ -292,6 +292,23 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Flowers", &s.flowerDensity, 0.0f, 0.3f);
     }
 
+    if (ImGui::CollapsingHeader("Water", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        ImGui::Checkbox("Water", &s.water);
+        ImGui::SameLine();
+        ImGui::Checkbox("Reflections", &s.waterReflections);
+        ImGui::SliderFloat("Wind speed", &s.windSpeed, 0.5f, 20.0f, "%.1f m/s");
+        ImGui::SliderFloat("Wind direction", &s.windDirectionDegrees, -180.0f, 180.0f, "%.0f deg");
+        ImGui::SliderFloat(
+            "Fetch", &s.waveFetch, 10.0f, 100000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
+        ImGui::SetItemTooltip("Distance the wind has blown over open water: longer, bigger waves");
+        ImGui::SliderFloat("Choppiness", &s.waveChoppiness, 0.0f, 2.0f);
+        ImGui::SliderFloat("Foam", &s.waterFoam, 0.0f, 2.0f);
+        ImGui::SliderFloat("Refraction", &s.refraction, 0.0f, 0.15f);
+        ImGui::ColorEdit3("Absorption /m", &s.waterAbsorption.x, ImGuiColorEditFlags_Float);
+        ImGui::ColorEdit3("Scattering /m", &s.waterScattering.x, ImGuiColorEditFlags_Float);
+    }
+
     if (ImGui::CollapsingHeader("Post-processing", ImGuiTreeNodeFlags_DefaultOpen))
     {
         ImGui::Checkbox("Bloom", &s.bloom);

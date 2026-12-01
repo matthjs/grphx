@@ -159,7 +159,7 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     SceneData scene = push.scene[0];
     float2 uv = (float2(id.xy) + 0.5) / float2(push.width, push.height);
     float4 world = mul(scene.invViewProj, float4(uv * 2.0 - 1.0, 0.5, 1.0));
-    float3 direction = normalize(world.xyz / world.w - scene.cameraPos.xyz);
+    float3 direction = normalize((world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w));
     float jitter = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
     gStorageImages[push.target][id.xy] = marchClouds(scene, direction, 64, jitter);
 }

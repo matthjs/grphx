@@ -14,6 +14,7 @@ static const int kSkyIrradianceBit = 1;      // SceneData::skyLighting
 static const int kSkyReflectionsBit = 2;
 static const int kSplitIndirectBit = 4;
 static const int kEonDiffuseBit = 8;
+public static const int kNoSunDiskBit = 16; // the water reflection: the water draws its own sun
 
 // What the scene pass writes. Sky light goes to its own targets so a later pass can apply
 // ambient occlusion to it alone: occlusion blocks light from the sky, not from the sun.
@@ -113,7 +114,7 @@ public struct Surface
 static const int kFurnaceView = 6; // DebugView::Furnace
 
 // The prefiltered sky in direction r, blurred for the given roughness (one mip per roughness step).
-float3 prefilteredSky(SceneData scene, float3 r, float roughness)
+public float3 prefilteredSky(SceneData scene, float3 r, float roughness)
 {
     return gTextures[scene.environmentMap]
         .SampleLevel(gSamplers[scene.linearSampler], octahedralEncode(r), roughness * kEnvironmentMaxLod)
@@ -122,7 +123,7 @@ float3 prefilteredSky(SceneData scene, float3 r, float roughness)
 
 // The BRDF table (environment.slang) for n.v and a roughness: x, y the specular scale and bias,
 // z the sheen's directional albedo.
-float3 brdfTable(SceneData scene, float nv, float roughness)
+public float3 brdfTable(SceneData scene, float nv, float roughness)
 {
     return gTextures[scene.brdfLut].SampleLevel(gSamplers[scene.linearSampler], float2(nv, roughness), 0.0).rgb;
 }
@@ -184,7 +185,7 @@ float3 furnaceReflectance(ShadingInput input, int style)
 
 // Specular anti-aliasing (Tokuyoshi and Kaplanyan): where the normal changes within a pixel, the
 // highlight would flicker; widen the lobe by the normal's screen-space variance instead.
-float antiAliasedRoughness(float3 n, float roughness)
+public float antiAliasedRoughness(float3 n, float roughness)
 {
     float3 du = ddx(n);
     float3 dv = ddy(n);

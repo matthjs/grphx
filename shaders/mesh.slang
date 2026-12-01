@@ -69,8 +69,18 @@ SceneOutput fragmentMain(VSOut input)
         float3 ground = meadowColor(input.worldPos.xz) * lerp(0.62, 0.82, smoothstep(60.0, 170.0, distance));
         albedo = lerp(ground, float3(0.22, 0.20, 0.11), input.color.r);
     }
+    float roughness = input.material.x;
+    if (input.color.a < 0.5 && inLake(scene, input.worldPos))
+    {
+        // The lake: sand along the shore and on the bed, darker and glossier where it's wet.
+        float above = input.worldPos.y - scene.water.x;
+        albedo = lerp(albedo, float3(0.34, 0.30, 0.21), 1.0 - smoothstep(0.1, 0.6, above));
+        float wet = 1.0 - smoothstep(-0.05, 0.2, above);
+        albedo *= lerp(1.0, 0.6, wet);
+        roughness = lerp(roughness, 0.4, wet);
+    }
     Surface surface = {
-        albedo, input.normal, input.worldPos, input.material.x, input.material.y, input.layers};
+        albedo, input.normal, input.worldPos, roughness, input.material.y, input.layers};
     return shadeSurface(scene, surface, scene.shadingStyle);
 }
 

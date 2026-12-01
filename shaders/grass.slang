@@ -147,6 +147,8 @@ void cullMain(uint3 id : SV_DispatchThreadID)
         return; // past the edge of the terrain: nothing to grow on
 
     float3 root = float3(rootXZ.x, terrainHeight(rootXZ), rootXZ.y);
+    if (inLake(scene, root) && root.y < scene.water.x + 0.15)
+        return; // under water, or on the wet shore
     float4 rootClip = mul(scene.viewProj, float4(root + float3(0.0, 0.3, 0.0), 1.0));
     float margin = rootClip.w * 1.1 + 0.8;
     if (rootClip.w < -1.0 || abs(rootClip.x) > margin || abs(rootClip.y) > margin)

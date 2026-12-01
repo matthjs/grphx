@@ -3,7 +3,11 @@
 #include "core/parallel.hpp"
 #include "world/perlin_noise.hpp"
 
+#include <glm/gtc/constants.hpp>
+
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace grphx
 {
@@ -12,6 +16,16 @@ namespace
 {
 
 constexpr float kGroundRoughness = 0.9f; // PBR shading: grassy soil has no visible sheen
+constexpr float kShoreWobble = 0.22f;    // how far the shore wanders, as a share of the lake radius
+constexpr float kBankSlope = 0.35f;      // rise of the ground beyond the shore, metres per metre
+
+// Smooth minimum: like min(a, b), but blends over a range of `k` so the carved lake bed meets the
+// hills without a crease.
+float smoothMin(float a, float b, float k)
+{
+    float const h = std::max(k - std::abs(a - b), 0.0f) / k;
+    return std::min(a, b) - h * h * k * 0.25f;
+}
 
 } // namespace
 
@@ -64,6 +78,65 @@ Terrain::Terrain(TerrainSettings const &settings) :
                 }
             }
         });
+    carveLake(noise);
+}
+
+// Distance from the lake centre to its shore in the direction of `offset`.
+float Terrain::shoreRadius(PerlinNoise const &noise, glm::vec2 offset) const
+{
+    float const angle = std::atan2(offset.y, offset.x);
+    float const wobble = std::clamp(
+        noise.noise(std::cos(angle) * 1.4f + 7.3f, std::sin(angle) * 1.4f + 3.1f, 0.5f) * 1.6f,
+        -1.0f,
+        1.0f);
+    return d_settings.lakeRadius * (1.0f + kShoreWobble * wobble);
+}
+
+// Digs a bowl for the lake and picks its water level just below the lowest ground around it, so
+// the water never spills: every point of the water's square that lies outside the shore stays
+// above the surface.
+void Terrain::carveLake(PerlinNoise const &noise)
+{
+    glm::vec2 const center = d_settings.lakeCenter;
+    float lowest = std::numeric_limits<float>::max();
+    constexpr size_t kAngles = 180;
+    for (size_t idx = 0; idx != kAngles; ++idx)
+    {
+        float const angle = glm::two_pi<float>() * static_cast<float>(idx) / kAngles;
+        glm::vec2 const direction{std::cos(angle), std::sin(angle)};
+        float const shore = shoreRadius(noise, direction);
+        // From the shore out to the corners of the square the water surface covers (2.4 shores).
+        for (size_t step = 0; step <= 14; ++step)
+        {
+            float const t = 1.0f + 0.1f * static_cast<float>(step);
+            glm::vec2 const p = center + direction * shore * t;
+            lowest = std::min(lowest, heightAt(p.x, p.y));
+        }
+    }
+    d_waterLevel = lowest - 0.35f;
+
+    uint32_t const n = d_settings.samples;
+    float const reach = d_settings.lakeRadius * 3.0f;
+    for (uint32_t z = 0; z < n; ++z)
+    {
+        for (uint32_t x = 0; x < n; ++x)
+        {
+            glm::vec2 const offset = glm::vec2(d_origin.x, d_origin.z) +
+                glm::vec2(static_cast<float>(x), static_cast<float>(z)) * d_settings.spacing -
+                center;
+            float const distance = glm::length(offset);
+            if (distance > reach)
+                continue;
+            // t: 0 in the middle, 1 at the shore. A round bowl below the water, a gentle bank
+            // above.
+            float const t = distance / shoreRadius(noise, offset);
+            float const target = t < 1.0f
+                ? d_waterLevel - d_settings.lakeDepth * (1.0f - t * t)
+                : d_waterLevel + (t - 1.0f) * d_settings.lakeRadius * kBankSlope;
+            float &height = d_heights[static_cast<size_t>(z) * n + x];
+            height = smoothMin(height, target, 0.8f);
+        }
+    }
 }
 
 float Terrain::halfSize() const
