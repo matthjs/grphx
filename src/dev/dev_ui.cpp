@@ -79,6 +79,7 @@ void DevUI::build(DevModeState &state)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     noticeOverlay();
+    crosshairOverlay();
 
     if (not d_visible)
     {
@@ -124,6 +125,19 @@ void DevUI::notify(std::string text)
 {
     d_notice = std::move(text);
     d_noticeSeconds = 1.5f;
+}
+
+// A small ring with a dot in the middle of the screen, where the ball gun aims.
+void DevUI::crosshairOverlay() const
+{
+    if (not d_crosshairVisible)
+        return;
+    ImVec2 const size = ImGui::GetIO().DisplaySize;
+    ImVec2 const center{size.x * 0.5f, size.y * 0.5f};
+    ImDrawList *draw = ImGui::GetForegroundDrawList();
+    draw->AddCircle(center, 9.0f, IM_COL32(0, 0, 0, 110), 24, 3.5f);
+    draw->AddCircle(center, 9.0f, IM_COL32(255, 255, 255, 230), 24, 1.5f);
+    draw->AddCircleFilled(center, 2.0f, IM_COL32(255, 255, 255, 230));
 }
 
 void DevUI::noticeOverlay()

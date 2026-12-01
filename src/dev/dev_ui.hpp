@@ -44,6 +44,7 @@ class DevUI
     bool                   d_hasFrame = false;
     bool                   d_visible = false;
     bool                   d_fpsVisible = false;
+    bool                   d_crosshairVisible = false;
     std::string            d_notice; // shown briefly at the top of the screen
     float                  d_noticeSeconds = 0.0f;
 
@@ -65,6 +66,7 @@ class DevUI
         void show(bool visible) { d_visible = visible; }
         void toggle() { d_visible = not d_visible; }
         void toggleFps() { d_fpsVisible = not d_fpsVisible; }
+        void showCrosshair(bool visible) { d_crosshairVisible = visible; }
         // Shows a short message at the top of the screen for a moment, with or without dev mode.
         void notify(std::string text);
 
@@ -77,6 +79,7 @@ class DevUI
         void frameStatsPanel(DevModeState &state);
         void fpsOverlay(DevModeState const &state) const;
         void noticeOverlay();
+        void crosshairOverlay() const;
         void frameTimings(DevModeState const &state) const;
         void renderingPanel(DevModeState &state);
         void cameraPanel(DevModeState &state);

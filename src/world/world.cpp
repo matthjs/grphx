@@ -38,7 +38,8 @@ constexpr Material kPlastic{.roughness = 0.35f};
 constexpr Material kBrass{.roughness = 0.35f, .metallic = 1.0f};
 constexpr glm::vec3 kAluminium{0.913f, 0.922f, 0.924f}; // linear reflectance at normal incidence
 
-constexpr float kBallRadius = 0.7f; // the balls to kick around
+constexpr float kBallRadius = 0.7f; // the balls to kick around (and to shoot)
+constexpr float kBallMass = 8.0f;   // kg
 
 // Material test bed: rows of spheres this far apart, starting behind the tea hill.
 constexpr float kTestBedZ = 9.0f;
@@ -413,18 +414,19 @@ void World::buildDynamicObjects(gfx::Renderer &renderer)
     // A few big balls to kick around near the spawn.
     glm::vec3 const ballColors[] = {
         {0.85f, 0.35f, 0.3f}, {0.3f, 0.5f, 0.85f}, {0.95f, 0.8f, 0.3f}, {0.9f, 0.9f, 0.92f}};
-    JPH::ShapeRefC const ballShape = createShape(JPH::SphereShapeSettings(kBallRadius));
+    d_ballShape = createShape(JPH::SphereShapeSettings(kBallRadius));
     for (size_t idx = 0; idx < 4; ++idx)
     {
         MeshBuilder b;
         b.setMaterial(kPlastic);
         b.blob({0, 0, 0}, kBallRadius, 2, ballColors[idx]);
+        d_ballMeshes.push_back(renderer.uploadMesh(b.data()));
         float const x = 3.0f + static_cast<float>(idx) * 1.6f;
         float const z = -1.5f;
         glm::vec3 const position = {x, d_terrain.heightAt(x, z) + 1.0f, z};
         d_dynamics.push_back(
-            {renderer.uploadMesh(b.data()),
-             d_physics.addDynamic(ballShape, position, glm::quat(1, 0, 0, 0), 8.0f, 0.8f),
+            {d_ballMeshes.back(),
+             d_physics.addDynamic(d_ballShape, position, glm::quat(1, 0, 0, 0), kBallMass, 0.8f),
              position,
              glm::quat(1, 0, 0, 0)});
     }
@@ -449,12 +451,37 @@ gfx::Lake World::lake() const
 
 void World::collectWaterBodies(std::vector<gfx::WaterBody> &out) const
 {
-    for (auto const &d : d_dynamics)
+    auto const add = [&](JPH::BodyID body)
     {
-        glm::vec3 const center(d_physics.bodyTransform(d.body)[3]);
+        glm::vec3 const center(d_physics.bodyTransform(body)[3]);
         out.push_back(
             {center - glm::vec3(0.0f, kBallRadius, 0.0f), 2.0f * kBallRadius, kBallRadius});
+    };
+    for (auto const &d : d_dynamics)
+        add(d.body);
+    for (JPH::BodyID const shot : d_shots)
+        add(shot);
+}
+
+void World::shootBall(glm::vec3 position, glm::vec3 velocity)
+{
+    JPH::BodyInterface &bodies = d_physics.bodies();
+    if (d_shots.size() < kMaxShots)
+    {
+        d_shots.push_back(
+            d_physics.addDynamic(d_ballShape, position, glm::quat(1, 0, 0, 0), kBallMass, 0.8f));
+        bodies.SetLinearVelocity(d_shots.back(), toJolt(velocity));
+        return;
     }
+    JPH::BodyID const reused = d_shots[d_oldestShot];
+    d_oldestShot = (d_oldestShot + 1) % kMaxShots;
+    bodies.SetPositionRotationAndVelocity(
+        reused,
+        JPH::RVec3(toJolt(position)),
+        JPH::Quat::sIdentity(),
+        toJolt(velocity),
+        JPH::Vec3::sZero());
+    bodies.ActivateBody(reused);
 }
 
 void World::applyWaterForces(float deltaSeconds)
@@ -467,15 +494,18 @@ void World::applyWaterForces(float deltaSeconds)
     float const reach = d_terrain.lakeHalfSize();
     JPH::BodyInterface &bodies = d_physics.bodies();
     JPH::Vec3 const gravity = d_physics.system().GetGravity();
+    std::vector<JPH::BodyID> floating = d_shots;
     for (auto const &d : d_dynamics)
+        floating.push_back(d.body);
+    for (JPH::BodyID const body : floating)
     {
-        JPH::RVec3 const position = bodies.GetCenterOfMassPosition(d.body);
+        JPH::RVec3 const position = bodies.GetCenterOfMassPosition(body);
         glm::vec2 const offset = glm::abs(glm::vec2(position.GetX(), position.GetZ()) - center);
         if (offset.x > reach or offset.y > reach)
             continue;
         JPH::RVec3 const surface(position.GetX(), d_terrain.waterLevel(), position.GetZ());
         bodies.ApplyBuoyancyImpulse(
-            d.body,
+            body,
             surface,
             JPH::Vec3::sAxisY(),
             kBuoyancy,
@@ -495,6 +525,9 @@ void World::collectDraws(std::vector<gfx::DrawItem> &out) const
         out.push_back({s.mesh, s.model, 0});
     for (auto const &d : d_dynamics)
         out.push_back({d.mesh, d_physics.bodyTransform(d.body), 0});
+    for (size_t idx = 0; idx != d_shots.size(); ++idx)
+        out.push_back(
+            {d_ballMeshes[idx % d_ballMeshes.size()], d_physics.bodyTransform(d_shots[idx]), 0});
 }
 
 void World::resetDynamicObjects()
@@ -510,6 +543,13 @@ void World::resetDynamicObjects()
             JPH::Vec3::sZero());
         bodies.ActivateBody(d.body);
     }
+    for (JPH::BodyID const shot : d_shots)
+    {
+        bodies.RemoveBody(shot);
+        bodies.DestroyBody(shot);
+    }
+    d_shots.clear();
+    d_oldestShot = 0;
 }
 
 } // namespace grphx

@@ -45,12 +45,21 @@ class World
     std::vector<gfx::MeshId>      d_terrainChunks;
     std::vector<StaticInstance>   d_statics;
     std::vector<DynamicInstance>  d_dynamics;
+    // The ball gun's balls: the same balls, created when fired and reused oldest first.
+    static constexpr size_t  kMaxShots = 24;
+    JPH::ShapeRefC           d_ballShape;
+    std::vector<gfx::MeshId> d_ballMeshes; // one per colour
+    std::vector<JPH::BodyID> d_shots;
+    size_t                   d_oldestShot = 0;
 
     public:
         World(gfx::Renderer &renderer, Physics &physics, uint32_t seed);
 
         void collectDraws(std::vector<gfx::DrawItem> &out) const;
+        // Puts the balls back where they started and removes the ones the ball gun fired.
         void resetDynamicObjects();
+        // Fires a ball from `position` at `velocity` (m/s).
+        void shootBall(glm::vec3 position, glm::vec3 velocity);
 
         Terrain const &terrain() const { return d_terrain; }
         glm::vec3 spawnPoint() const { return d_spawn; }

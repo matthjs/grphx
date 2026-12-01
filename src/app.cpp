@@ -38,8 +38,25 @@ namespace
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
     "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
-    "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F11 fullscreen  |  "
-    "F12 screenshot";
+    "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F5 ball gun (hold left "
+    "mouse)\nF11 fullscreen  |  F12 screenshot";
+
+constexpr float kGunInterval = 0.2f; // seconds between balls while firing
+constexpr float kGunSpeed = 30.0f;   // m/s
+
+// Fires a ball through the middle of the screen. It starts on the camera's line of sight just
+// past the player (so the player doesn't block it), or just in front of a free camera.
+void shootBall(World &world, CameraView const &camera, glm::vec3 player, bool behindPlayer)
+{
+    glm::vec3 const forward = -glm::vec3(glm::inverse(camera.view)[2]);
+    float distance = 1.5f;
+    if (behindPlayer)
+    {
+        glm::vec3 const chest = player + glm::vec3(0.0f, 1.3f, 0.0f);
+        distance = std::max(glm::dot(chest - camera.position, forward) + 1.3f, 1.5f);
+    }
+    world.shootBall(camera.position + forward * distance, forward * kGunSpeed);
+}
 
 // Platform switch: macOS trackpads scroll with two fingers, which we use to turn the camera.
 #ifdef __APPLE__
@@ -444,6 +461,9 @@ int run(AppOptions const &options)
         bool freeCamera = false;
         bool mouseLook = false;          // right mouse held while dev mode is open
         bool mouseCaptured = false;      // relative mouse mode active
+        bool ballGun = false;            // F5: the left mouse button fires balls
+        bool firing = false;             // left mouse held with the ball gun on
+        float gunCooldown = 0.0f;        // seconds until the next ball can fire
         uint64_t lastTrackpadScroll = 0; // timestamp of the last trackpad scroll event
         bool running = true;
         bool screenshotRequested = false;
@@ -635,6 +655,15 @@ int run(AppOptions const &options)
                             else
                                 devUI.notify("Shading: Lambert (pick another style with F3)");
                         }
+                        else if (event.key.key == SDLK_F5)
+                        {
+                            ballGun = not ballGun;
+                            firing = false;
+                            devUI.showCrosshair(ballGun);
+                            devUI.notify(
+                                ballGun ? "Ball gun on: hold the left mouse button to fire"
+                                        : "Ball gun off");
+                        }
                         else if (event.key.key == SDLK_F12)
                             screenshotRequested = true;
                         else if (event.key.key == SDLK_F11)
@@ -658,10 +687,15 @@ int run(AppOptions const &options)
                         if (event.button.button == SDL_BUTTON_RIGHT and devUI.visible() and
                             not devUI.wantsMouse())
                             mouseLook = true;
+                        if (event.button.button == SDL_BUTTON_LEFT and ballGun and
+                            not devUI.wantsMouse())
+                            firing = true;
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_UP:
                         if (event.button.button == SDL_BUTTON_RIGHT)
                             mouseLook = false;
+                        if (event.button.button == SDL_BUTTON_LEFT)
+                            firing = false;
                         break;
                     case SDL_EVENT_MOUSE_WHEEL:
                         if (devUI.wantsMouse() or freeCamera)
@@ -783,6 +817,14 @@ int run(AppOptions const &options)
                     playerCamera.yawDegrees(),
                     playerCamera.firstPerson() and not freeCamera);
                 cpuProfile.stop(CpuProfile::PlayerUpdate);
+                gunCooldown = std::max(gunCooldown - dt, 0.0f);
+                if (firing and gunCooldown <= 0.0f)
+                {
+                    CameraView const aim =
+                        freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
+                    shootBall(world, aim, player.position(), not freeCamera);
+                    gunCooldown = kGunInterval;
+                }
                 world.applyWaterForces(dt);
                 physics.step(dt);
                 cpuProfile.stop(CpuProfile::Physics);
