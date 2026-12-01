@@ -39,6 +39,12 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja
 
+      # Jolt compiles its GPU compute shaders for Metal. Recent Xcode versions ship the Metal
+      # Toolchain as a separate download, which the runner images don't always include.
+      - name: Install Metal Toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: xcrun metal -v > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
       - name: Install tools (Linux)
         if: runner.os == 'Linux'
         run: |
