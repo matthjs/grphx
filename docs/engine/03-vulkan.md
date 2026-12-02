@@ -181,6 +181,14 @@ the graph the pipeline stages, memory accesses and image layout. Images and buff
 *Persistent* ones (the exposure, the wave history) keep contents a later frame reads; the rest are
 frame-local.
 
+![The frame as a render graph](images/render-graph.svg)
+
+*One frame with the lake and the mirror in view. Time runs downwards. On a GPU with a compute-only
+queue, the sky and grass culling run beside the shadow pass. The graphics queue then waits for
+them, and the images and buffers they made are handed over to it. The frame takes three graphics
+submissions: before that wait, after it, and from the swapchain image on. Without a compute queue,
+the same passes run in the same order on the graphics queue alone.*
+
 **Compile.** Before recording, the graph:
 
 1. **culls** passes nothing needs: walking backwards, a pass stays if it has side effects, writes
@@ -228,6 +236,13 @@ starts from the `UNDEFINED` layout so the driver resets what it keeps per image 
 compression state). Images used on the async queue keep memory of their own: nothing orders uses
 across queues. At 2418 × 1360 this took the frame-local images from 245 MB to 136 MB, at no
 measurable GPU cost.
+
+![Memory shared between frame-local images](images/memory-aliasing.svg)
+
+*The shared memory over one frame (2418 × 1360). Each box is an image: as wide as it lives, as
+tall as it is big. Boxes at the same height use the same memory at different times. The reflections'
+unused outputs, the HDR image and bloom all use the bottom 35 MB; the scene copy reuses the indirect
+diffuse target once the indirect-light pass is done.*
 
 Because a frame may be declared twice (when images are placed again), declaring a pass must not
 change renderer state; only recording it may.
