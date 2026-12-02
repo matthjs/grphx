@@ -1,14 +1,17 @@
 name: Release
 
 # Builds packages people can download and run without building anything (see cmake/Package.cmake),
-# for Windows, macOS and Linux. Pushing a version tag publishes them as a GitHub release:
-#   git tag v0.1.0 && git push origin v0.1.0
+# for Windows, macOS and Linux. Every push to main (a merge from dev) publishes them as a new
+# GitHub release, numbered v<kVersion>.<run number>: change the version below for a bigger step.
 # Running this workflow by hand (Actions tab, "Run workflow") only builds them: download them from
-# the run's summary page to try them before releasing.
+# the run's summary page to try them.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
   workflow_dispatch:
+
+env:
+  VERSION: 0.1 # releases are v0.1.1, v0.1.2, ...
 
 jobs:
   package:
@@ -104,7 +107,7 @@ jobs:
   release:
     name: Publish release
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release and upload its files
@@ -114,7 +117,11 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Creates the tag on the commit that was built; the notes list the changes since the last one.
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           files: dist/*
           generate_release_notes: true
+          make_latest: true

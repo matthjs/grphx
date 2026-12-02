@@ -68,13 +68,9 @@ waves and the water's colour are in the dev mode's Water section.
 
 ## Releasing
 
-Push a version tag and `.github/workflows/release.yml` builds the downloadable packages on all
-three platforms and publishes them as a GitHub release:
-
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
+Every push to `main` (merging `dev` into it) runs `.github/workflows/release.yml`: it builds the
+downloadable packages on all three platforms and publishes them as a new GitHub release,
+`v0.1.<run number>`. Change `VERSION` in the workflow for a bigger version step.
 
 Running the Release workflow by hand from the Actions tab builds the packages without publishing
 anything; download them from the run to try them first. To build one locally:

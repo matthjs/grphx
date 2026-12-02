@@ -1,10 +1,8 @@
 name: Build
 
-# Only main is built automatically: work happens on dev and is merged into main when ready. Pull
-# requests into main are checked before merging, and any branch can be built by hand.
+# Debug builds as a check: pull requests into main before merging, and any branch by hand. Pushes
+# to main are built (as release packages) by release.yml.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
