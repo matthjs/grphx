@@ -13,6 +13,11 @@ on:
 env:
   VERSION: 0.1 # releases are v0.1.1, v0.1.2, ...
 
+# One release at a time, in push order, so the newest one always ends up marked "Latest".
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   package:
     name: ${{ matrix.name }}

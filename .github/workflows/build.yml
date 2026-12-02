@@ -1,8 +1,10 @@
 name: Build
 
-# Debug builds as a check: pull requests into main before merging, and any branch by hand. Pushes
-# to main are built (as release packages) by release.yml.
+# Debug builds as a check, next to the release packages of release.yml: every push to main, pull
+# requests into main before merging, and any branch by hand.
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
