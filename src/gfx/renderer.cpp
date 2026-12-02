@@ -102,6 +102,7 @@ struct PresentPush
     float           warmth;
     float           shadowLift;
     float           vignette;
+    int             retro;         // bit 0: Retro shading, bit 1: dither to 16 bits
 };
 
 // Kept on the GPU between frames; see shaders/exposure.slang.
@@ -145,11 +146,35 @@ bool metersScene(RenderSettings const &settings)
 
 constexpr float kDiagnosticEv100 = 15.0f;
 
+// Retro shading draws the whole frame as a 90s card would (shaders/retro.slang): none of the
+// shadow maps, ambient occlusion, exposure, bloom or reflections of the modern path.
+bool retroFrame(RenderSettings const &settings)
+{
+    return settings.shadingStyle == ShadingStyle::Retro;
+}
+
+bool aoEnabled(RenderSettings const &settings)
+{
+    return settings.ambientOcclusion and settings.debugView != DebugView::Furnace and
+        not retroFrame(settings);
+}
+
 // Bounce gathers source normals packed by the scene pass (see shaders/lighting.slang).
 bool bounceEnabled(RenderSettings const &settings)
 {
-    return settings.ambientOcclusion and settings.debugView != DebugView::Furnace and
-        settings.aoMethod == AoMethod::VisibilityBitmask and settings.bounceLight > 0.0f;
+    return aoEnabled(settings) and settings.aoMethod == AoMethod::VisibilityBitmask and
+        settings.bounceLight > 0.0f;
+}
+
+// Characters follow the world into Retro shading; on its own it is no per-surface style (it
+// needs the frame around it), so a character style of Retro alone falls back to Soft.
+ShadingStyle characterStyle(RenderSettings const &settings)
+{
+    if (retroFrame(settings) or settings.charactersMatchShading)
+        return settings.shadingStyle;
+    if (settings.characterShadingStyle == ShadingStyle::Retro)
+        return ShadingStyle::Soft;
+    return settings.characterShadingStyle;
 }
 
 struct LutPush
@@ -618,8 +643,10 @@ struct alignas(16) SceneData
     uint32_t  skyIrradiance;
     uint32_t  brdfLut;
     int       skyLighting;      // bits: see shaders/lighting.slang
-    int padding[3];     // mirrorUv starts on 16 bytes
-    glm::vec4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
+    float     retroFogStart;    // Retro shading: linear fog, in metres from the camera
+    float     retroFogEnd;
+    float     retroAmbient;     // Retro shading: global ambient light (also fills to 16 bytes)
+    glm::vec4 mirrorUv;         // xy: share of the mirror texture rendered, zw: half a texel
     // Water (see shaders/water.slang and gfx/wave_simulation.hpp)
     glm::mat4 reflectionViewProj;   // the water reflection's camera
     glm::mat4 reflectionInvViewProj;
@@ -1505,7 +1532,8 @@ void Renderer::render(FrameInput const &input)
 
     recordSky(cmd, frame, settings);
     markPassEnd(cmd, Pass::Sky);
-    if (settings.shadows)
+    bool const retro = retroFrame(settings);
+    if (settings.shadows and not retro)
         recordShadowPass(cmd, frame, input);
     markPassEnd(cmd, Pass::Shadows);
     bool const drawGrass = settings.grass and d_grassHeights.buffer;
@@ -1533,7 +1561,7 @@ void Renderer::render(FrameInput const &input)
     }
     markPassEnd(cmd, Pass::Reflections);
     recordScenePass(cmd, frame, input); // marks Scene and Grass itself
-    if (settings.ambientOcclusion and settings.debugView != DebugView::Furnace)
+    if (aoEnabled(settings))
         recordAmbientOcclusion(cmd, frame, settings);
     markPassEnd(cmd, Pass::AmbientOcclusion);
     recordIndirect(cmd, settings);
@@ -1541,8 +1569,9 @@ void Renderer::render(FrameInput const &input)
     if (d_hasLake and settings.water)
         recordWater(cmd, frame);
     markPassEnd(cmd, Pass::Water);
-    recordExposure(cmd, frame, input);
-    if (settings.bloom)
+    if (not retro) // retro light is display-ready already
+        recordExposure(cmd, frame, input);
+    if (settings.bloom and not retro)
         recordBloom(cmd);
     markPassEnd(cmd, Pass::Bloom);
     recordPresentPass(cmd, input, imageIndex);
@@ -1586,8 +1615,10 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.time = input.time;
     scene.fogDensity = settings.fogDensity;
     scene.shadingStyle = static_cast<int>(settings.shadingStyle);
-    scene.characterShadingStyle = static_cast<int>(
-        settings.charactersMatchShading ? settings.shadingStyle : settings.characterShadingStyle);
+    scene.characterShadingStyle = static_cast<int>(characterStyle(settings));
+    scene.retroFogStart = settings.retroFogStart;
+    scene.retroFogEnd = settings.retroFogEnd;
+    scene.retroAmbient = settings.retroAmbient;
     scene.environmentMap = d_environmentTexture;
     scene.skyIrradiance = d_skyIrradianceTexture;
     scene.brdfLut = d_brdfLutTexture;
@@ -1721,8 +1752,8 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     scene.waveSampler = d_waveSamplerIndex;
 
     // The debug views other than normals show the scene's own data: no water.
-    bool const view =
-        settings.debugView == DebugView::Lit or settings.debugView == DebugView::Normals;
+    bool const view = settings.debugView == DebugView::Lit or
+        settings.debugView == DebugView::Normals or retroFrame(settings); // retro: no debug views
     glm::vec3 const center{d_lake.center.x, d_lake.level, d_lake.center.y};
     d_waterVisible =
         view and sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f);
@@ -1731,7 +1762,7 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     d_cameraUnderwater = view and input.cameraPosition.y < d_lake.level and
         fromCenter.x < d_lake.halfSize and fromCenter.y < d_lake.halfSize;
     d_waterReflectionVisible = d_waterVisible and settings.waterReflections and
-        input.cameraPosition.y > d_lake.level + 0.05f;
+        not retroFrame(settings) and input.cameraPosition.y > d_lake.level + 0.05f;
     if (not d_waterReflectionVisible)
         return;
     d_waterViewProj = waterReflectionCamera(input.view, input.projection, d_lake.level).viewProj;
@@ -2240,7 +2271,7 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
 {
     ZoneScoped;
     VkExtent2D const extent = d_hdrTarget.extent;
-    bool const ao = settings.ambientOcclusion and settings.debugView != DebugView::Furnace;
+    bool const ao = aoEnabled(settings);
     IndirectPush const push{
         d_hdrStorageIndex,
         d_indirectDiffuseIndex,
@@ -2771,7 +2802,8 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
         settings.bloom and aoMode == 0 ? settings.bloomIntensity : 0.0f,
         settings.warmth,
         settings.shadowLift,
-        settings.vignette};
+        settings.vignette,
+        (retroFrame(settings) ? 1 : 0) | (settings.retroDithering ? 2 : 0)};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.present);
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);

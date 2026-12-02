@@ -13,12 +13,16 @@ enum class ShadingStyle : int
     Soft = 0,
     Toon = 1,
     Lambert = 2,
-    Pbr = 3, // Lambert diffuse + GGX specular, sky reflections from the environment map
+    Pbr = 3,   // Lambert diffuse + GGX specular, sky reflections from the environment map
+    Retro = 4, // 90s fixed-function: per-vertex lighting, linear fog, 16-bit colour (retro.slang)
     Count
 };
 // Display names, in ShadingStyle order.
-inline constexpr std::array<char const *, 4> kShadingStyleNames{"Soft", "Toon", "Lambert", "PBR"};
+inline constexpr std::array<char const *, 5> kShadingStyleNames{
+    "Soft", "Toon", "Lambert", "PBR", "Retro"};
 static_assert(kShadingStyleNames.size() == static_cast<size_t>(ShadingStyle::Count));
+// Retro comes last: the character style list leaves it out (it applies to the whole frame).
+static_assert(static_cast<int>(ShadingStyle::Retro) + 1 == static_cast<int>(ShadingStyle::Count));
 
 // The style after `style`, wrapping around (F3 cycles through them).
 inline ShadingStyle nextShadingStyle(ShadingStyle style)
@@ -131,6 +135,12 @@ struct RenderSettings
     float warmth = 0.12f;         // white balance towards warm
     float shadowLift = 0.02f;     // raises the darkest tones: softer, more painterly
     float vignette = 0.2f;
+
+    // Retro shading: the whole frame drawn as a late-90s 3D card would (shaders/retro.slang)
+    float retroFogStart = 40.0f; // metres: linear fog starts here...
+    float retroFogEnd = 450.0f;  // ...and hides everything beyond this
+    float retroAmbient = 0.4f;   // global ambient light, as with glLightModel
+    bool  retroDithering = true; // 16-bit colour with an ordered dither; off: plain banding
 
     // Shading and output
     ShadingStyle shadingStyle = ShadingStyle::Pbr;

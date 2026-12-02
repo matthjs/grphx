@@ -2,6 +2,7 @@
 import common;
 import lighting;
 import meadow;
+import retro;
 
 struct MeshPush
 {
@@ -20,6 +21,8 @@ struct VSOut
     float4 color : COLOR0;
     float2 material : TEXCOORD0; // x: roughness, y: metallic
     float4 layers : TEXCOORD1;   // clearcoat and sheen, see Vertex::surface
+    float3 retroDiffuse : COLOR1;  // Retro shading: Gouraud lighting (retro.slang)
+    float4 retroSpecular : COLOR2; // rgb: specular, a: fog
 };
 
 [shader("vertex")]
@@ -36,6 +39,17 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.color = v.color;
     output.material = float2(v.normal.w, v.position.w);
     output.layers = v.surface;
+    output.retroDiffuse = float3(0.0);
+    output.retroSpecular = float4(0.0);
+    if (retroFrame(scene))
+    {
+        float roughness = v.normal.w;
+        float3 specular = retroSpecularColor(v.color.rgb, roughness, v.position.w);
+        RetroLight light = retroLight(
+            scene, world.xyz, normalize(output.normal), specular, retroShininess(roughness));
+        output.retroDiffuse = light.diffuse;
+        output.retroSpecular = float4(light.specular, light.fog);
+    }
     return output;
 }
 
@@ -79,6 +93,9 @@ SceneOutput fragmentMain(VSOut input)
         albedo *= lerp(1.0, 0.6, wet);
         roughness = lerp(roughness, 0.4, wet);
     }
+    if (retroFrame(scene))
+        return unlitOutput(retroShade(
+            scene, albedo, input.retroDiffuse, input.retroSpecular.rgb, input.retroSpecular.a));
     Surface surface = {
         albedo, input.normal, input.worldPos, roughness, input.material.y, input.layers};
     return shadeSurface(scene, surface, scene.shadingStyle);

@@ -18,6 +18,7 @@ struct PresentPush
     float warmth;
     float shadowLift;
     float vignette;
+    int retro; // bit 0: Retro shading (no exposure or tonemapping), bit 1: dither to 16 bits
 };
 
 static const float kBloomMips = 6.0;
@@ -87,9 +88,40 @@ float3 linearToSrgb(float3 c)
     return select(c <= 0.0031308, low, high);
 }
 
+float3 srgbToLinear(float3 c)
+{
+    float3 low = c / 12.92;
+    float3 high = pow((c + 0.055) / 1.055, 2.4);
+    return select(c <= 0.04045, low, high);
+}
+
+// A 4 x 4 ordered dither matrix: thresholds 0..15, spread as evenly as possible.
+static const float kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+
+// A 16-bit framebuffer: 5 bits of red, 6 of green, 5 of blue. 3D cards of the late 90s hid the
+// banding with a 4 x 4 ordered (Bayer) dither, which gives their images a fine crosshatch.
+float3 quantize565(float3 color, int2 pixel, bool dither)
+{
+    float3 levels = float3(31.0, 63.0, 31.0);
+    float threshold = dither ? (kBayer[(pixel.y & 3) * 4 + (pixel.x & 3)] + 0.5) / 16.0 : 0.5;
+    return min(floor(color * levels + threshold), levels) / levels;
+}
+
+// Retro shading wrote display-ready (gamma space) light: no exposure, bloom or tonemapping, only
+// the reduction to the framebuffer's 16 bits.
+float4 retroPresent(int2 pixel)
+{
+    float3 color = linearToSrgb(saturate(gTextures[push.hdrTexture].Load(int3(pixel, 0)).rgb));
+    color = quantize565(color, pixel, (push.retro & 2) != 0);
+    // An sRGB swapchain encodes again on write, back to exactly these 16-bit levels.
+    return float4(push.encodeSrgb != 0 ? color : srgbToLinear(color), 1.0);
+}
+
 [shader("fragment")]
 float4 fragmentMain(VSOut input) : SV_Target
 {
+    if ((push.retro & 1) != 0)
+        return retroPresent(int2(input.position.xy));
     // The scene is pre-exposed; only the change since then is left to apply.
     float exposure = push.exposure[0].exposure / push.preExposure;
     float3 hdr =

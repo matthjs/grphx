@@ -8,6 +8,7 @@ import atmosphere;
 import lighting;
 import shadows;
 import meadow;
+import retro;
 
 // One visible blade, written by cullMain.
 struct Blade
@@ -46,6 +47,7 @@ struct VSOut
     float3 color : COLOR0;
     float height : TEXCOORD0; // 0 at the root, 1 at the tip
     float flower : TEXCOORD1; // 1 on flower heads
+    float4 retro : COLOR1;    // Retro shading: rgb Gouraud lighting, a fog (retro.slang)
 };
 
 uint hash(uint x)
@@ -263,6 +265,12 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.worldPos = position;
     output.normal = normal;
     output.height = t;
+    output.retro = float4(0.0);
+    if (retroFrame(scene)) // lit like the ground below it, without highlights
+    {
+        RetroLight light = retroLight(scene, position, normal, float3(0.0), 1.0);
+        output.retro = float4(light.diffuse, light.fog);
+    }
     return output;
 }
 
@@ -270,6 +278,9 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
+    if (retroFrame(scene))
+        return unlitOutput(
+            retroShade(scene, input.color, input.retro.rgb, float3(0.0), input.retro.a));
     if (scene.debugView == 6) // white furnace: grass has no BRDF to test; blend into the sky
         return unlitOutput(float3(1.0));
     float3 n = normalize(input.normal);

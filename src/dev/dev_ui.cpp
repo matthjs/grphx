@@ -238,10 +238,20 @@ void DevUI::renderingPanel(DevModeState &state)
             s.shadingStyle = static_cast<gfx::ShadingStyle>(style);
         ImGui::Checkbox("Characters match", &s.charactersMatchShading);
         ImGui::BeginDisabled(s.charactersMatchShading);
+        // Retro is the whole frame, not a style for characters alone: leave it out here.
         int characterStyle = static_cast<int>(s.characterShadingStyle);
-        if (ImGui::Combo("Character shading", &characterStyle, styles.data(), styleCount))
+        if (ImGui::Combo("Character shading", &characterStyle, styles.data(), styleCount - 1))
             s.characterShadingStyle = static_cast<gfx::ShadingStyle>(characterStyle);
         ImGui::EndDisabled();
+        if (s.shadingStyle == gfx::ShadingStyle::Retro)
+        {
+            ImGui::TextDisabled("Retro: 90s fixed-function look; ignores debug views,");
+            ImGui::TextDisabled("shadows, AO, exposure, bloom and tonemapping");
+            ImGui::SliderFloat("Retro ambient", &s.retroAmbient, 0.0f, 1.0f);
+            ImGui::SliderFloat("Retro fog start", &s.retroFogStart, 0.0f, 500.0f, "%.0f m");
+            ImGui::SliderFloat("Retro fog end", &s.retroFogEnd, 10.0f, 2000.0f, "%.0f m");
+            ImGui::Checkbox("16-bit dithering", &s.retroDithering);
+        }
         ImGui::Checkbox("Sky irradiance (SH)", &s.skyIrradiance);
         ImGui::SameLine();
         ImGui::Checkbox("Sky reflections", &s.skyReflections);

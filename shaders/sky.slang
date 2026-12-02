@@ -2,6 +2,7 @@
 import common;
 import atmosphere;
 import lighting;
+import retro;
 
 struct SkyPush
 {
@@ -29,13 +30,15 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneData scene = push.scene[0];
-    if (scene.debugView == 6) // white furnace: a uniform white sky
+    if (scene.debugView == 6 && !retroFrame(scene)) // white furnace: a uniform white sky
         return unlitOutput(float3(1.0));
     // Un-project the pixel to a world-space point, then build a ray from the camera.
     float4 world = mul(scene.invViewProj, float4(input.ndc, 0.5, 1.0));
     // A negative w: the point lies behind the camera (the water reflection's tilted near plane
     // puts depth 0.5 there for some rays), so the ray points the other way.
     float3 direction = normalize((world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w));
+    if (retroFrame(scene))
+        return unlitOutput(retroSky(scene, direction));
 
     float3 sky = skyLuminance(scene, direction);
     if ((scene.skyLighting & kNoSunDiskBit) == 0)

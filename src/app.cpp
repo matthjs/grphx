@@ -457,6 +457,9 @@ int run(AppOptions const &options)
         settings.vsync = options.vsync;
         if (options.debugView)
             settings.debugView = static_cast<gfx::DebugView>(*options.debugView);
+        if (options.shadingStyle)
+            settings.shadingStyle = static_cast<gfx::ShadingStyle>(std::clamp(
+                *options.shadingStyle, 0, static_cast<int>(gfx::ShadingStyle::Count) - 1));
         WindowMode windowMode = options.windowMode;
         applyWindowMode(window, windowMode);
         FlyCamera flyCamera;

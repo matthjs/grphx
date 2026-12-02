@@ -43,9 +43,9 @@ public struct SceneData
     public uint skyIrradiance;        // bindless: 9 x 1 spherical-harmonic coefficients
     public uint brdfLut;              // bindless: split-sum scale and bias per (n.v, roughness)
     public int skyLighting; // bits: 0 SH sky irradiance, 1 sky reflections, 2 split sky light, 3 EON
-    public int padding0;    // mirrorUv starts on 16 bytes
-    public int padding1;
-    public int padding2;
+    public float retroFogStart; // Retro shading (retro.slang): linear fog, metres from the camera
+    public float retroFogEnd;
+    public float retroAmbient;  // Retro shading: global ambient light; mirrorUv starts on 16 bytes
     public float4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
     // Water (see water.slang and waves.slang)
     public float4x4 reflectionViewProj; // the water reflection's camera

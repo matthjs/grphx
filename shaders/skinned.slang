@@ -1,6 +1,7 @@
 // Animated characters: each vertex is moved by up to 4 joint matrices (linear blend skinning).
 import common;
 import lighting;
+import retro;
 
 struct SkinnedPush
 {
@@ -13,6 +14,9 @@ struct SkinnedPush
 };
 [[vk::push_constant]] ConstantBuffer<SkinnedPush> push;
 
+// Character models don't carry PBR parameters yet: a matte, non-metallic default.
+static const float kCharacterRoughness = 0.6;
+
 struct VSOut
 {
     float4 position : SV_Position;
@@ -22,6 +26,8 @@ struct VSOut
     float2 uv : TEXCOORD0;
     nointerpolation uint texture : TEXCOORD1; // 1 + bindless index, 0 = untextured
     nointerpolation float cutoff : TEXCOORD2; // alpha below this is cut out (hair, lashes)
+    float3 retroDiffuse : COLOR1;  // Retro shading: Gouraud lighting (retro.slang)
+    float4 retroSpecular : COLOR2; // rgb: specular, a: fog
 };
 
 float4x4 skinMatrix(SkinnedVertex v)
@@ -51,6 +57,20 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.uv = v.texcoord.xy;
     output.texture = uint(v.texcoord.z);
     output.cutoff = v.texcoord.w;
+    output.retroDiffuse = float3(0.0);
+    output.retroSpecular = float4(0.0);
+    if (scene.characterShadingStyle == kRetroStyle)
+    {
+        // Two-sided lighting (GL_LIGHT_MODEL_TWO_SIDE): light the side that faces the camera.
+        float3 n = normalize(output.normal);
+        if (dot(n, scene.cameraPos.xyz - worldPos.xyz) < 0.0)
+            n = -n;
+        float3 specular = retroSpecularColor(v.color.rgb, kCharacterRoughness, 0.0);
+        RetroLight light =
+            retroLight(scene, worldPos.xyz, n, specular, retroShininess(kCharacterRoughness));
+        output.retroDiffuse = light.diffuse;
+        output.retroSpecular = float4(light.specular, light.fog);
+    }
     return output;
 }
 
@@ -65,12 +85,14 @@ SceneOutput fragmentMain(VSOut input)
         if (albedo.a < input.cutoff)
             discard;
     }
+    if (scene.characterShadingStyle == kRetroStyle)
+        return unlitOutput(retroShade(
+            scene, albedo.rgb, input.retroDiffuse, input.retroSpecular.rgb, input.retroSpecular.a));
     // Thin, two-sided parts (hair, clothing): light the side that faces the camera.
     float3 normal = input.normal;
     if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
         normal = -normal;
-    // Character models don't carry PBR parameters yet: a matte, non-metallic default.
-    Surface surface = {albedo.rgb, normal, input.worldPos, 0.6, 0.0, float4(0.0)};
+    Surface surface = {albedo.rgb, normal, input.worldPos, kCharacterRoughness, 0.0, float4(0.0)};
     return shadeSurface(scene, surface, scene.characterShadingStyle);
 }
 

@@ -8,12 +8,14 @@
 // Drawn after the opaque scene, from a copy of its colour and its depth; the depth test happens
 // here, against that depth. With the camera under water, underwaterFragment first dims and fogs
 // everything by the water in front of it, and the surface seen from below shows Snell's window.
+// Retro shading replaces all of this with a flat, alpha-blended sheet (see retroWater).
 import common;
 import atmosphere;
 import lighting;
 import shading;
 import shadows;
 import meadow;
+import retro;
 
 struct WaterPush
 {
@@ -37,6 +39,12 @@ static const float kGlintAlpha = 0.06;       // GGX alpha of the sun's glints (s
 static const float kSkyDistance = 1000.0; // what the reflection shows where it has no depth
 static const float kWaterIndex = 1.33;      // index of refraction
 static const uint kNoReflection = 0xffffffffu;
+// Retro shading (gamma space): the water's colour, its opacity, and how far one sees under water.
+static const float3 kRetroWater = float3(0.12, 0.32, 0.45);
+static const float3 kRetroUnderwaterTint = float3(0.45, 0.75, 0.9);
+static const float kRetroWaterAlpha = 0.65;
+static const float kRetroUnderwaterView = 24.0; // metres
+static const float kRetroWaterShininess = 64.0;
 
 struct VSOut
 {
@@ -44,6 +52,8 @@ struct VSOut
     float3 worldPos : POSITION0; // displaced
     float2 gridPos : TEXCOORD0;  // still-water position (x, z): where the waves are looked up
     float depth : TEXCOORD1;     // still-water depth above the lake bed (m)
+    float3 retroDiffuse : COLOR0;  // Retro shading: Gouraud lighting (retro.slang)
+    float4 retroSpecular : COLOR1; // rgb: specular, a: fog
 };
 
 float terrainHeight(float2 xz)
@@ -92,20 +102,31 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     float3 displacement = float3(0.0);
     Texture2DArray waves = gTextureArrays[scene.waveDisplacement];
     SamplerState sampler = gSamplers[scene.waveSampler];
-    for (uint cascade = 0; cascade < 3; ++cascade)
+    bool retro = retroFrame(scene); // flat water
+    for (uint cascade = 0; cascade < 3 && !retro; ++cascade)
     {
         float scale = scene.waveScales[cascade];
         float lod = max(log2(pixel * 256.0 * scale), 0.0);
         displacement += waves.SampleLevel(sampler, float3(xz * scale, cascade), lod).xyz;
     }
     displacement *= waveAmount(depth);
-    displacement.y += rippleHeight(scene, xz);
+    if (!retro)
+        displacement.y += rippleHeight(scene, xz);
 
     VSOut output;
     output.worldPos = float3(xz.x, level, xz.y) + displacement;
     output.position = mul(scene.viewProj, float4(output.worldPos, 1.0));
     output.gridPos = xz;
     output.depth = depth;
+    output.retroDiffuse = float3(0.0);
+    output.retroSpecular = float4(0.0);
+    if (retro)
+    {
+        RetroLight light = retroLight(
+            scene, output.worldPos, float3(0.0, 1.0, 0.0), float3(0.8), kRetroWaterShininess);
+        output.retroDiffuse = light.diffuse;
+        output.retroSpecular = float4(light.specular, light.fog);
+    }
     return output;
 }
 
@@ -232,6 +253,16 @@ float3 throughWater(SceneData scene, float3 light, float path)
     return light * transmittance + glow * (1.0 - transmittance);
 }
 
+// Retro shading: a flat sheet of water, lit per vertex and fogged, blended over what lies below
+// with a fixed opacity (glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), in gamma space).
+float3 retroWater(SceneData scene, VSOut input, int2 pixel)
+{
+    float3 below = toGamma(gTextures[push.sceneColor].Load(int3(pixel, 0)).rgb);
+    float3 water = saturate(kRetroWater * input.retroDiffuse + input.retroSpecular.rgb);
+    water = lerp(retroFogColor(scene), water, input.retroSpecular.a);
+    return fromGamma(lerp(below, water, kRetroWaterAlpha));
+}
+
 [shader("vertex")]
 float4 underwaterVertex(uint vertexId : SV_VertexID) : SV_Position
 {
@@ -258,6 +289,12 @@ float4 underwaterFragment(float4 position : SV_Position) : SV_Target0
     float level = scene.water.x;
     if (target.y > level && ray.y > 0.0) // leaves the water on the way
         path *= (level - camera.y) / ray.y;
+    if (retroFrame(scene)) // tinted, with a short linear fog: the classic underwater look
+    {
+        float clear = saturate(1.0 - path / kRetroUnderwaterView);
+        float3 tinted = toGamma(light) * kRetroUnderwaterTint;
+        return float4(fromGamma(lerp(kRetroWater * 0.7, tinted, clear)), 1.0);
+    }
     float3 extinction = scene.waterAbsorption.rgb + scene.waterScattering.rgb;
     light *= exp(-extinction * max(level - target.y, 0.0));
     return float4(throughWater(scene, light, path), 1.0);
@@ -303,6 +340,8 @@ float4 fragmentMain(VSOut input) : SV_Target0
     float sceneDepth = gTextures[push.sceneDepth].Load(int3(pixel, 0)).r;
     if (sceneDepth > input.position.z) // reverse-Z: something stands in front of the water
         discard;
+    if (retroFrame(scene))
+        return float4(retroWater(scene, input, pixel), 1.0);
 
     float3 worldPos = input.worldPos;
     float level = scene.water.x;

@@ -27,6 +27,7 @@ void printUsage()
         "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
         "                        5 cloud shadows, 6 white furnace, 7 bounce light\n"
+        "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --start-at-landmark   start next to the tea table\n"
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
@@ -86,6 +87,8 @@ try
             options.autopilot = true;
         else if (arg == "--debug-view" and hasValue)
             options.debugView = std::stoi(std::string(argv[++idx]));
+        else if (arg == "--shading" and hasValue)
+            options.shadingStyle = std::stoi(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
             options.cameraDistance = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-yaw" and hasValue)

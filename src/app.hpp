@@ -42,6 +42,8 @@ struct AppOptions
     std::optional<std::string> character;
     // Initial debug view (see gfx::DebugView).
     std::optional<int> debugView;
+    // Initial shading style (see gfx::ShadingStyle).
+    std::optional<int> shadingStyle;
 };
 
 int run(AppOptions const &options);
