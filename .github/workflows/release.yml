@@ -141,5 +141,4 @@ jobs:
             | **macOS** (Apple Silicon: M1 or newer) | [grphx-macos-arm64.zip](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ env.VERSION }}.${{ github.run_number }}/grphx-macos-arm64.zip) | Unzip, move `grphx.app` to Applications, then run once in Terminal: `xattr -dr com.apple.quarantine /Applications/grphx.app` |
             | **Linux** (64-bit, Ubuntu 24.04 / Fedora 40 or newer) | [grphx-linux-x64.tar.gz](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ env.VERSION }}.${{ github.run_number }}/grphx-linux-x64.tar.gz) | Extract and run `./grphx`. |
 
-            Needs a graphics driver with Vulkan 1.4. Each download has a `README.txt` with the controls.
-            The *Source code* files below are only for building it yourself.
+            Doesn't start? Update your graphics driver.
