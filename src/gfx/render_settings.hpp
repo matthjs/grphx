@@ -91,8 +91,8 @@ struct RenderSettings
 
     // Ambient occlusion (screen space)
     bool     ambientOcclusion = true;
-    AoMethod aoMethod = AoMethod::VisibilityBitmask;
-    float    aoRadius = 1.2f;    // metres
+    AoMethod aoMethod = AoMethod::Ssao; // the bitmask looks better but costs more
+    float    aoRadius = 1.2f; // metres
     float    aoStrength = 0.85f;
     float    aoThickness = 0.5f; // metres: how deep the visibility bitmask assumes surfaces are
     float    bounceLight = 1.0f; // light reflected between nearby surfaces (visibility bitmask)
