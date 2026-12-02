@@ -11,7 +11,7 @@ namespace grphx::gfx
 namespace
 {
 
-constexpr uint32_t kMaxColorAttachments = 4;
+constexpr size_t kMaxColorAttachments = 8;
 
 VkShaderModule createModule(VkDevice device, Spirv const &spirv)
 {
@@ -91,19 +91,19 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
         blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
-    bool const hasColor = desc.colorFormat != VK_FORMAT_UNDEFINED;
-    uint32_t const colorCount =
-        hasColor ? std::min(desc.colorAttachments, kMaxColorAttachments) : 0u;
+    size_t const colorCount = std::min(desc.colorFormats.size(), kMaxColorAttachments);
     std::array<VkPipelineColorBlendAttachmentState, kMaxColorAttachments> blendAttachments{};
     std::array<VkFormat, kMaxColorAttachments> colorFormats{};
     for (size_t idx = 0; idx != colorCount; ++idx)
     {
         blendAttachments[idx] = blendAttachment;
-        colorFormats[idx] = desc.colorFormat;
+        if (((desc.writtenAttachments >> idx) & 1u) == 0)
+            blendAttachments[idx].colorWriteMask = 0;
+        colorFormats[idx] = desc.colorFormats[idx];
     }
     VkPipelineColorBlendStateCreateInfo blend{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .attachmentCount = colorCount,
+        .attachmentCount = static_cast<uint32_t>(colorCount),
         .pAttachments = blendAttachments.data()};
 
     std::array<VkDynamicState, 2> const dynamicStates{
@@ -116,7 +116,7 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
     // Dynamic rendering: the pipeline only needs to know the attachment formats.
     VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-    rendering.colorAttachmentCount = colorCount;
+    rendering.colorAttachmentCount = static_cast<uint32_t>(colorCount);
     rendering.pColorAttachmentFormats = colorFormats.data();
     rendering.depthAttachmentFormat = desc.depthFormat;
 

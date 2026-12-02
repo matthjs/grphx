@@ -12,14 +12,29 @@ struct PresentPush
     float saturation;
     uint aoTexture;
     uint depthTexture;
-    int aoMode; // 2: show AO only, 3: bounce light only (indirect.slang applies both)
+    int aoMode; // 2: show AO only, 3: bounce light only (indirect.slang applies both), 4: motion
     uint bloomTexture;
     float bloomStrength; // 0: off
     float warmth;
     float shadowLift;
     float vignette;
     int retro; // bit 0: Retro shading (no exposure or tonemapping), bit 1: dither to 16 bits
+    uint motionTexture; // the scene's motion vectors (debug view)
 };
+
+// Motion vectors as colour: the direction as hue, the speed as brightness (16 pixels per frame
+// and more at full brightness).
+float4 motionView(int2 pixel)
+{
+    Texture2D motion = gTextures[push.motionTexture];
+    float width;
+    float height;
+    motion.GetDimensions(width, height);
+    float2 pixels = motion.Load(int3(pixel, 0)).rg * float2(width, height);
+    float angle = atan2(pixels.y, pixels.x);
+    float3 hue = 0.5 + 0.5 * cos(angle + float3(0.0, 2.0944, 4.1888));
+    return float4(hue * saturate(length(pixels) / 16.0), 1.0);
+}
 
 static const float kBloomMips = 6.0;
 [[vk::push_constant]] ConstantBuffer<PresentPush> push;
@@ -122,6 +137,8 @@ float4 fragmentMain(VSOut input) : SV_Target
 {
     if ((push.retro & 1) != 0)
         return retroPresent(int2(input.position.xy));
+    if (push.aoMode == 4)
+        return motionView(int2(input.position.xy));
     // The scene is pre-exposed; only the change since then is left to apply.
     float exposure = push.exposure[0].exposure / push.preExposure;
     float3 hdr =

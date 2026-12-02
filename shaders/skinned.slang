@@ -7,8 +7,9 @@ struct SkinnedPush
 {
     SceneData* scene;
     SkinnedVertex* vertices;
-    float4x4* joints; // this draw's skinning matrices
-    float4x4 model;
+    float4x4* joints;         // this draw's skinning matrices
+    float4x4* previousJoints; // the same, last frame (for motion vectors)
+    DrawTransforms* transforms; // this draw's
     uint cascade; // shadow pass only
     uint sampler; // for the model's textures
 };
@@ -21,6 +22,8 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
+    float4 currentClip : POSITION1;  // without jitter, for the motion vector
+    float4 previousClip : POSITION2; // where this point was last frame
     float3 normal : NORMAL0;
     float4 color : COLOR0;
     float2 uv : TEXCOORD0;
@@ -30,10 +33,10 @@ struct VSOut
     float4 retroSpecular : COLOR2; // rgb: specular, a: fog
 };
 
-float4x4 skinMatrix(SkinnedVertex v)
+float4x4 skinMatrix(float4x4 *joints, SkinnedVertex v)
 {
-    return push.joints[v.joints.x] * v.weights.x + push.joints[v.joints.y] * v.weights.y
-        + push.joints[v.joints.z] * v.weights.z + push.joints[v.joints.w] * v.weights.w;
+    return joints[v.joints.x] * v.weights.x + joints[v.joints.y] * v.weights.y
+        + joints[v.joints.z] * v.weights.z + joints[v.joints.w] * v.weights.w;
 }
 
 [shader("vertex")]
@@ -41,17 +44,18 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 {
     SkinnedVertex v = push.vertices[vertexId];
     SceneData scene = push.scene[0];
+    DrawTransforms transforms = push.transforms[0];
 
-    float4x4 skin = push.joints[v.joints.x] * v.weights.x
-                  + push.joints[v.joints.y] * v.weights.y
-                  + push.joints[v.joints.z] * v.weights.z
-                  + push.joints[v.joints.w] * v.weights.w;
-    float4x4 world = mul(push.model, skin);
+    float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
+    float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
     float4 worldPos = mul(world, float4(v.position.xyz, 1.0));
     VSOut output;
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
+    output.currentClip = mul(scene.viewProjNoJitter, worldPos);
+    output.previousClip =
+        mul(scene.previousViewProj, mul(previous, float4(v.position.xyz, 1.0)));
     output.normal = mul(world, float4(v.normal.xyz, 0.0)).xyz;
     output.color = v.color;
     output.uv = v.texcoord.xy;
@@ -77,6 +81,13 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 [shader("fragment")]
 SceneOutput fragmentMain(VSOut input)
 {
+    SceneOutput output = shade(input);
+    output.motion = motionVector(input.currentClip, input.previousClip);
+    return output;
+}
+
+SceneOutput shade(VSOut input)
+{
     SceneData scene = push.scene[0];
     float4 albedo = input.color;
     if (input.texture > 0)
@@ -101,7 +112,7 @@ SceneOutput fragmentMain(VSOut input)
 float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
     SkinnedVertex v = push.vertices[vertexId];
-    float4x4 world = mul(push.model, skinMatrix(v));
+    float4x4 world = mul(push.transforms[0].model, skinMatrix(push.joints, v));
     float4 position = mul(world, float4(v.position.xyz, 1.0));
     return mul(push.scene[0].shadowViewProj[push.cascade], position);
 }

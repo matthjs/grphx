@@ -44,15 +44,17 @@ struct DevModeState
 // timings, as a read-only overlay that leaves the game playable.
 class DevUI
 {
-    VkFormat               d_colorFormat;
-    std::array<float, 120> d_frameTimes{};
-    size_t                 d_frameTimeCursor = 0;
-    bool                   d_hasFrame = false;
-    bool                   d_visible = false;
-    bool                   d_fpsVisible = false;
-    bool                   d_crosshairVisible = false;
-    std::string            d_notice; // shown briefly at the top of the screen
-    float                  d_noticeSeconds = 0.0f;
+    SDL_Window             *d_window;
+    float                   d_scale = 1.0f; // the display's content scale (e.g. 2 at 200%)
+    VkFormat                d_colorFormat;
+    std::array<float, 120>  d_frameTimes{};
+    size_t                  d_frameTimeCursor = 0;
+    bool                    d_hasFrame = false;
+    bool                    d_visible = false;
+    bool                    d_fpsVisible = false;
+    bool                    d_crosshairVisible = false;
+    std::string             d_notice;       // shown briefly at the top of the screen
+    float                   d_noticeSeconds = 0.0f;
 
     public:
         DevUI(
@@ -82,6 +84,8 @@ class DevUI
         void record(VkCommandBuffer cmd) const;
 
     private:
+        // Sizes the style and fonts for the display the window is on.
+        void updateScale();
         void frameStatsPanel(DevModeState &state);
         void fpsOverlay(DevModeState const &state) const;
         void noticeOverlay();

@@ -4,6 +4,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <span>
+
 namespace grphx::gfx
 {
 
@@ -14,8 +16,9 @@ struct GraphicsPipelineDesc
     char const  *vertexEntry = "vertexMain";
     char const  *fragmentEntry = "fragmentMain";
 
-    VkFormat colorFormat = VK_FORMAT_UNDEFINED;
-    uint32_t colorAttachments = 1; // all with colorFormat (the scene pass writes three)
+    std::span<VkFormat const> colorFormats; // one per colour attachment (none: depth only)
+    // One bit per attachment the fragment shader writes; the others keep their contents.
+    uint32_t writtenAttachments = ~0u;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
 
     bool        depthTest = false;

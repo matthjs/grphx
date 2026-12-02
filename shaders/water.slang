@@ -50,6 +50,8 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0; // displaced
+    float4 currentClip : POSITION1;  // without jitter, for the motion vector
+    float4 previousClip : POSITION2; // the same point through last frame's camera
     float2 gridPos : TEXCOORD0;  // still-water position (x, z): where the waves are looked up
     float depth : TEXCOORD1;     // still-water depth above the lake bed (m)
     float3 retroDiffuse : COLOR0;  // Retro shading: Gouraud lighting (retro.slang)
@@ -116,6 +118,10 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     VSOut output;
     output.worldPos = float3(xz.x, level, xz.y) + displacement;
     output.position = mul(scene.viewProj, float4(output.worldPos, 1.0));
+    // Only the camera's motion: last frame's waves are gone (the wave textures hold this
+    // frame's). TAA's neighbourhood clipping takes care of the waves' own movement.
+    output.currentClip = mul(scene.viewProjNoJitter, float4(output.worldPos, 1.0));
+    output.previousClip = mul(scene.previousViewProj, float4(output.worldPos, 1.0));
     output.gridPos = xz;
     output.depth = depth;
     output.retroDiffuse = float3(0.0);
@@ -332,8 +338,24 @@ float3 surfaceFromBelow(SceneData scene, VSOut input, float3 n, float3 v)
     return throughWater(scene, light, distance(scene.cameraPos.xyz, input.worldPos));
 }
 
+// The surface's light, and its motion for TAA. (Under water, underwaterFragment writes only the
+// light: the motion of what lies behind stays.)
+struct SurfaceOutput
+{
+    float4 color : SV_Target0;
+    float2 motion : SV_Target1;
+};
+
 [shader("fragment")]
-float4 fragmentMain(VSOut input) : SV_Target0
+SurfaceOutput fragmentMain(VSOut input)
+{
+    SurfaceOutput output;
+    output.color = shade(input);
+    output.motion = motionVector(input.currentClip, input.previousClip);
+    return output;
+}
+
+float4 shade(VSOut input)
 {
     SceneData scene = push.scene[0];
     int2 pixel = int2(input.position.xy);

@@ -577,11 +577,18 @@ void World::collectDraws(std::vector<gfx::DrawItem> &out) const
         out.push_back({chunk, glm::mat4(1.0f), 0});
     for (auto const &s : d_statics)
         out.push_back({s.mesh, s.model, 0});
+    // Bodies are matched to last frame's transform by their id.
+    auto const key = [](JPH::BodyID body)
+    { return uint64_t{body.GetIndexAndSequenceNumber()} + 1; };
     for (auto const &d : d_dynamics)
-        out.push_back({d.mesh, d_physics.bodyTransform(d.body), 0});
+        out.push_back({d.mesh, d_physics.bodyTransform(d.body), 0, false, key(d.body)});
     for (size_t idx = 0; idx != d_shots.size(); ++idx)
         out.push_back(
-            {d_ballMeshes[idx % d_ballMeshes.size()], d_physics.bodyTransform(d_shots[idx]), 0});
+            {d_ballMeshes[idx % d_ballMeshes.size()],
+             d_physics.bodyTransform(d_shots[idx]),
+             0,
+             false,
+             key(d_shots[idx])});
 }
 
 void World::resetDynamicObjects()

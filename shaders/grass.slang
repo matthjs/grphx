@@ -43,6 +43,8 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
+    float4 currentClip : POSITION1;  // without jitter, for the motion vector
+    float4 previousClip : POSITION2; // where this point of the blade was last frame
     float3 normal : NORMAL0;
     float3 color : COLOR0;
     float height : TEXCOORD0; // 0 at the root, 1 at the tip
@@ -161,13 +163,19 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     push.blades[slot] = Blade(root, seed | (uint(saturate(ringScale) * 255.0) << 24));
 }
 
-[shader("vertex")]
-VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+// One corner of a blade at a moment in time: where it is, and what its colour depends on.
+struct BladeVertex
 {
-    SceneData scene = push.scene[0];
-    VSOut output;
+    float3 position;
+    float gust;   // how strongly a gust bends the blade now
+    float t;      // 0 at the root, 1 at the tip
+    bool flower;  // on a flower head
+};
 
-    Blade blade = push.blades[instanceId];
+// Builds a blade's corner as the wind, the player and the camera have it at `time`. Called for
+// this frame and for the last one: the difference is the blade's motion vector.
+BladeVertex bladeVertex(Blade blade, uint vertexId, float time, float4 player, float3 cameraPos)
+{
     float3 root = blade.root;
     float2 rootXZ = root.xz;
     uint seed = blade.packed & 0xFFFFFFu;
@@ -184,16 +192,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.2, random(seed, 5)) - clumpSlope * 2.5;
 
     // Wind: gusts travel across the meadow as waves, plus a little per-blade flutter.
-    float gust = windGust(rootXZ, scene.time) * push.blade.w;
-    float flutter = sin(scene.time * 4.0 + random(seed, 6) * 6.2831853) * 0.08;
+    float gust = windGust(rootXZ, time) * push.blade.w;
+    float flutter = sin(time * 4.0 + random(seed, 6) * 6.2831853) * 0.08;
     float2 wind = windDirection() * push.blade.w * (0.12 + flutter) + windDirection() * gust * 0.75;
 
     // The player pushes blades aside.
-    float2 away = rootXZ - scene.player.xz;
+    float2 away = rootXZ - player.xz;
     float playerDistance = length(away);
     float pushed = 0.0;
-    if (scene.player.w > 0.0 && abs(scene.player.y - root.y) < 1.5)
-        pushed = saturate(1.0 - playerDistance / scene.player.w);
+    if (player.w > 0.0 && abs(player.y - root.y) < 1.5)
+        pushed = saturate(1.0 - playerDistance / player.w);
     float2 bend = lean + wind
         + (playerDistance > 1e-3 ? away / playerDistance : 0.0) * pushed * pushed * 1.8;
 
@@ -213,8 +221,11 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float3 center = root + float3(0.0, height * t * (1.0 - 0.4 * bendLength * t), 0.0) + offset;
     // Slightly wider in the middle, then tapering to a sharp tip.
     float halfWidth = push.blade.x * 0.5 * (1.0 - t * t) * lerp(1.0, 1.25, sin(t * 3.14159));
-    float3 position = center + across * side * halfWidth;
-    output.flower = 0.0;
+    BladeVertex result;
+    result.position = center + across * side * halfWidth;
+    result.gust = gust;
+    result.t = t;
+    result.flower = false;
     if (flower)
     {
         // The stem ends two levels below the tip; the last two levels form the head, a small
@@ -222,29 +233,47 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
         float stemT = float(segments - 2) / float(segments);
         float stemHeight = height * 1.15;
         float3 stemTop = root + float3(0.0, stemHeight * stemT, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * stemT * stemT * 0.6;
-        float3 toCamera = normalize(scene.cameraPos.xyz - stemTop);
+        float3 toCamera = normalize(cameraPos - stemTop);
         float3 right = normalize(cross(float3(0.0, 1.0, 0.0), toCamera));
         float radius = 0.032 * ringScale;
         if (level + 2 <= segments)
         {
             float stemFraction = t / stemT;
             float3 stem = root + float3(0.0, stemHeight * t, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * t * t * 0.6;
-            position = stem + across * side * push.blade.x * 0.12 * (1.0 - stemFraction * 0.5);
+            result.position =
+                stem + across * side * push.blade.x * 0.12 * (1.0 - stemFraction * 0.5);
             if (level + 2 == segments)
-                position = stemTop + right * side * 0.004;
+                result.position = stemTop + right * side * 0.004;
         }
         else
         {
             float up = level == segments ? 2.0 : 1.0;
-            position = stemTop + float3(0.0, radius * up, 0.0) + right * side * (level == segments ? 0.0 : radius);
-            output.flower = 1.0;
+            result.position = stemTop + float3(0.0, radius * up, 0.0) + right * side * (level == segments ? 0.0 : radius);
+            result.flower = true;
         }
     }
+    return result;
+}
 
+[shader("vertex")]
+VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    SceneData scene = push.scene[0];
+    Blade blade = push.blades[instanceId];
+    float2 rootXZ = blade.root.xz;
+    uint seed = blade.packed & 0xFFFFFFu;
+    BladeVertex now = bladeVertex(blade, vertexId, scene.time, scene.player, scene.cameraPos.xyz);
+    BladeVertex before = bladeVertex(
+        blade, vertexId, scene.previousCamera.w, scene.previousPlayer, scene.previousCamera.xyz);
+    float3 position = now.position;
+    float t = now.t;
+
+    VSOut output;
+    output.flower = now.flower ? 1.0 : 0.0;
     // Colour: the meadow's colour field at the tip, darker and bluer towards the dense roots.
     // Gusts flatten the blades and show their lighter side: bright waves across the field.
     float3 tip = meadowColor(rootXZ) * lerp(0.96, 1.04, random(seed, 7));
-    tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(gust) * t);
+    tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(now.gust) * t);
     float3 rootColor = tip * float3(0.42, 0.48, 0.52);
     output.color = lerp(rootColor, tip, pow(t, 0.8));
     float3 normal = terrainNormal(rootXZ);
@@ -262,6 +291,8 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     }
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
+    output.currentClip = mul(scene.viewProjNoJitter, float4(position, 1.0));
+    output.previousClip = mul(scene.previousViewProj, float4(before.position, 1.0));
     output.worldPos = position;
     output.normal = normal;
     output.height = t;
@@ -276,6 +307,13 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 
 [shader("fragment")]
 SceneOutput fragmentMain(VSOut input)
+{
+    SceneOutput output = shade(input);
+    output.motion = motionVector(input.currentClip, input.previousClip);
+    return output;
+}
+
+SceneOutput shade(VSOut input)
 {
     SceneData scene = push.scene[0];
     if (retroFrame(scene))

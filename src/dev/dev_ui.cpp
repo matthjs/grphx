@@ -17,6 +17,7 @@ namespace grphx
 
 DevUI::DevUI(
     SDL_Window *window, gfx::Context &context, VkFormat colorFormat, uint32_t swapchainImageCount) :
+    d_window(window),
     d_colorFormat(colorFormat)
 {
     IMGUI_CHECKVERSION();
@@ -24,7 +25,7 @@ DevUI::DevUI(
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
     io.IniFilename = "imgui.ini";
-    ImGui::StyleColorsDark();
+    updateScale();
 
     ImGui_ImplSDL3_InitForVulkan(window);
 
@@ -56,7 +57,22 @@ DevUI::~DevUI()
 
 void DevUI::processEvent(SDL_Event const &event)
 {
+    if (event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
+        updateScale();
     ImGui_ImplSDL3_ProcessEvent(&event);
+}
+
+// The content scale is the OS's UI scaling (Windows display scaling). On macOS it stays 1: there
+// Retina is handled by the framebuffer scale, so this would scale twice.
+void DevUI::updateScale()
+{
+    float const scale = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(d_window));
+    d_scale = scale > 0.0f ? scale : 1.0f; // 0 when SDL can't tell
+    ImGuiStyle style;
+    ImGui::StyleColorsDark(&style);
+    style.ScaleAllSizes(d_scale);
+    style.FontScaleDpi = d_scale;
+    ImGui::GetStyle() = style;
 }
 
 bool DevUI::wantsMouse() const
@@ -85,8 +101,9 @@ void DevUI::build(DevModeState &state)
     {
         if (*state.controlsHint != '\0') // a small hint in the corner, unless disabled
         {
+            float const margin = 12.0f * d_scale;
             ImGui::SetNextWindowPos(
-                {12, ImGui::GetIO().DisplaySize.y - 12}, ImGuiCond_Always, {0, 1});
+                {margin, ImGui::GetIO().DisplaySize.y - margin}, ImGuiCond_Always, {0, 1});
             ImGui::SetNextWindowBgAlpha(0.35f);
             ImGui::Begin(
                 "##hint",
@@ -103,8 +120,8 @@ void DevUI::build(DevModeState &state)
         return;
     }
 
-    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize({360, 0}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos({12.0f * d_scale, 12.0f * d_scale}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({360.0f * d_scale, 0}, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Dev mode (F1)"))
     {
         frameStatsPanel(state);
@@ -138,9 +155,10 @@ void DevUI::crosshairOverlay() const
     ImVec2 const size = ImGui::GetIO().DisplaySize;
     ImVec2 const center{size.x * 0.5f, size.y * 0.5f};
     ImDrawList *draw = ImGui::GetForegroundDrawList();
-    draw->AddCircle(center, 9.0f, IM_COL32(0, 0, 0, 110), 24, 3.5f);
-    draw->AddCircle(center, 9.0f, IM_COL32(255, 255, 255, 230), 24, 1.5f);
-    draw->AddCircleFilled(center, 2.0f, IM_COL32(255, 255, 255, 230));
+    float const s = d_scale;
+    draw->AddCircle(center, 9.0f * s, IM_COL32(0, 0, 0, 110), 24, 3.5f * s);
+    draw->AddCircle(center, 9.0f * s, IM_COL32(255, 255, 255, 230), 24, 1.5f * s);
+    draw->AddCircleFilled(center, 2.0f * s, IM_COL32(255, 255, 255, 230));
 }
 
 void DevUI::noticeOverlay()
@@ -148,7 +166,8 @@ void DevUI::noticeOverlay()
     if (d_noticeSeconds <= 0.0f)
         return;
     d_noticeSeconds -= ImGui::GetIO().DeltaTime;
-    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * 0.5f, 24}, ImGuiCond_Always, {0.5f, 0});
+    ImGui::SetNextWindowPos(
+        {ImGui::GetIO().DisplaySize.x * 0.5f, 24.0f * d_scale}, ImGuiCond_Always, {0.5f, 0});
     ImGui::SetNextWindowBgAlpha(0.6f * std::clamp(d_noticeSeconds / 0.3f, 0.0f, 1.0f)); // fades out
     ImGui::Begin(
         "##notice",
@@ -162,8 +181,10 @@ void DevUI::noticeOverlay()
 
 void DevUI::fpsOverlay(DevModeState const &state) const
 {
-    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x - 12, 12}, ImGuiCond_Always, {1, 0});
-    ImGui::SetNextWindowSize({300, 0}, ImGuiCond_Always);
+    float const margin = 12.0f * d_scale;
+    ImGui::SetNextWindowPos(
+        {ImGui::GetIO().DisplaySize.x - margin, margin}, ImGuiCond_Always, {1, 0});
+    ImGui::SetNextWindowSize({300.0f * d_scale, 0}, ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.5f);
     ImGui::Begin(
         "##fps",
@@ -206,7 +227,7 @@ void DevUI::frameTimings(DevModeState const &state) const
         nullptr,
         0.0f,
         33.3f,
-        {-1, 50});
+        {-1, 50.0f * d_scale});
     for (gfx::PassTiming const &pass : state.passTimings)
         ImGui::Text(
             "  %-22s %6.3f ms%s", pass.name, pass.milliseconds, pass.async ? "  (async)" : "");
@@ -306,7 +327,8 @@ void DevUI::renderingPanel(DevModeState &state)
             "Ambient occlusion",
             "Cloud shadows",
             "White furnace",
-            "Bounce light"};
+            "Bounce light",
+            "Motion vectors"};
         int view = static_cast<int>(s.debugView);
         if (ImGui::Combo("Debug view", &view, views, IM_ARRAYSIZE(views)))
             s.debugView = static_cast<gfx::DebugView>(view);
@@ -406,6 +428,25 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Refraction", &s.refraction, 0.0f, 0.15f);
         ImGui::ColorEdit3("Absorption /m", &s.waterAbsorption.x, ImGuiColorEditFlags_Float);
         ImGui::ColorEdit3("Scattering /m", &s.waterScattering.x, ImGuiColorEditFlags_Float);
+    }
+
+    if (ImGui::CollapsingHeader("Anti-aliasing", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        char const *methods[] = {"Off", "TAA"};
+        int method = static_cast<int>(s.antiAliasing);
+        if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
+            s.antiAliasing = static_cast<gfx::AntiAliasing>(method);
+        ImGui::BeginDisabled(s.antiAliasing != gfx::AntiAliasing::Taa);
+        char const *clippings[] = {"Box (variance)", "k-DOP (22)"};
+        int clipping = static_cast<int>(s.taaClipping);
+        if (ImGui::Combo("History clipping", &clipping, clippings, IM_ARRAYSIZE(clippings)))
+            s.taaClipping = static_cast<gfx::TaaClipping>(clipping);
+        ImGui::SetItemTooltip(
+            "How old frames that no longer fit are rejected: the k-DOP fits "
+            "the colours around a pixel tighter, so less ghosting");
+        ImGui::EndDisabled();
+        if (s.shadingStyle == gfx::ShadingStyle::Retro)
+            ImGui::TextDisabled("Retro keeps its aliased edges");
     }
 
     if (ImGui::CollapsingHeader("Post-processing", ImGuiTreeNodeFlags_DefaultOpen))

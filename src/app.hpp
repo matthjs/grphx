@@ -47,6 +47,9 @@ struct AppOptions
     std::optional<int> shadingStyle;
     // Initial sun height above the horizon in degrees (e.g. a few degrees for a sunset).
     std::optional<float> sunElevation;
+    // Anti-aliasing (also in dev mode), for comparing.
+    bool taa = true;
+    bool taaBoxClipping = false; // the box instead of the k-DOP
     // Every frame advances the game by exactly 1/60 s, so captures are reproducible.
     bool fixedTimestep = false;
     // Render graph switches (also in dev mode), for comparing and debugging.

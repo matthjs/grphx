@@ -25,9 +25,11 @@ public struct SceneOutput
     public float4 diffuse : SV_Target1;  // rgb: diffuse sky light, a: n.v
     public float4 specular : SV_Target2; // rgb: sky reflection, a: roughness
     public float4 reflectance : SV_Target3; // rgb: diffuse reflectance, for bounce light
+    public float2 motion : SV_Target4;      // since last frame, in UV units (motionVector)
 };
 
-// Light with no sky part (the sky itself, debug views, the mirror glass).
+// Light with no sky part (the sky itself, debug views, the mirror glass). Every scene shader
+// sets the motion afterwards.
 public SceneOutput unlitOutput(float3 color)
 {
     SceneOutput output;
@@ -35,6 +37,7 @@ public SceneOutput unlitOutput(float3 color)
     output.diffuse = float4(0.0);
     output.specular = float4(0.0);
     output.reflectance = float4(0.0);
+    output.motion = float2(0.0);
     return output;
 }
 
@@ -64,6 +67,7 @@ public SceneOutput sceneOutput(SceneData scene, LitSurface lit, float3 normal)
     output.diffuse = float4(lit.diffuse, lit.nv);
     output.specular = float4(lit.specular, lit.roughness);
     output.reflectance = float4(lit.reflectance, 1.0);
+    output.motion = float2(0.0);
     return output;
 }
 

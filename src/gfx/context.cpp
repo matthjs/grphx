@@ -87,6 +87,7 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     features.shaderInt64 = VK_TRUE; // needed for GPU pointers
     features.samplerAnisotropy = VK_TRUE;
     features.shaderStorageImageWriteWithoutFormat = VK_TRUE; // compute writes to any format
+    features.independentBlend = VK_TRUE; // per-target write masks (the water keeps the motion)
 
     vkb::PhysicalDeviceSelector selector{d_vkbInstance};
     auto physicalResult = selector.set_surface(d_surface)

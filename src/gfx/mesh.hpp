@@ -57,6 +57,12 @@ struct DrawItem
     uint32_t jointOffset =
         0; // skinned meshes: first matrix of this draw in the frame's joint palette
     bool reflectionOnly = false;
+    // Non-zero for things that move: the renderer finds last frame's transform by this key (for
+    // motion vectors). Zero: the draw stays where it is.
+    uint64_t motionKey = 0;
 };
+
+// Motion keys of draws that aren't physics bodies (those use their body's id plus one).
+inline constexpr uint64_t kPlayerMotionKey = uint64_t{1} << 40;
 
 } // namespace grphx::gfx

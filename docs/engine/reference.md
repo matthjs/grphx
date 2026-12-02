@@ -64,6 +64,7 @@ The render graph passes in declaration order (`addSkyPasses`, `addGeometryPasses
 | Waves | compute | `waves` | `WaveSimulation::record` |
 | Scene copy | copy | | `recordSceneCopy` |
 | Water | graphics | `water` | `recordWater` |
+| TAA | compute | `taa` | `recordTaa` |
 | Exposure | compute | `exposure` | `recordExposure` |
 | Bloom | compute | `bloom` | `recordBloom` |
 | Present + UI | graphics | `present` | `recordPresentPass` |
@@ -201,6 +202,8 @@ that runs on macOS (MoltenVK).
 | Oblique near plane | Lengyel, *Oblique View Frustum Depth Projection and Clipping*, 2005 |
 | Frustum planes | Gribb and Hartmann, 2001 |
 | Tonemapping | Sobotka (AgX); Narkowicz, *ACES Filmic Tone Mapping Curve*, 2016 |
+| Temporal anti-aliasing | Karis, *High Quality Temporal Supersampling*, SIGGRAPH 2014; Salvi, *An Excursion in Temporal Supersampling*, GDC 2016; Jimenez, *Filmic SMAA*, SIGGRAPH 2016; Yang, Liu and Salvi, *A Survey of Temporal Antialiasing Techniques*, EG 2020 |
+| k-DOP history clipping | Ikkala, Lauttia, Jääskeläinen and Mäkitalo, *k-DOP Clipping: Robust Ghosting Mitigation in Temporal Antialiasing*, SIGGRAPH Asia 2024 (22-DOP axes and clipping code: supplementary material, CC0) |
 | Frame pacing | Ladavac, *The Elusive Frame Timing*, GDC 2018 |
 | Render graph | O'Donnell, *FrameGraph: Extensible Rendering Architecture in Frostbite*, GDC 2017; Unreal Engine Render Dependency Graph; Wihlidal, *Halcyon + Vulkan*, 2018 |
 | Barrier placement | Malyshau, *Global Pass Barriers Without Per-Resource RHI Tracking*, arXiv 2607.26506, 2026; Rákos, *Vulkan memory barriers and image layouts explained*, 2026 |

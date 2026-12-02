@@ -496,6 +496,10 @@ int run(AppOptions const &options)
                 *options.shadingStyle, 0, static_cast<int>(gfx::ShadingStyle::Count) - 1));
         if (options.sunElevation)
             settings.sunElevationDegrees = std::clamp(*options.sunElevation, -10.0f, 90.0f);
+        if (not options.taa)
+            settings.antiAliasing = gfx::AntiAliasing::Off;
+        if (options.taaBoxClipping)
+            settings.taaClipping = gfx::TaaClipping::Box;
         WindowMode windowMode = options.windowMode;
         applyWindowMode(window, windowMode);
         FlyCamera flyCamera;
@@ -920,7 +924,11 @@ int run(AppOptions const &options)
             world.collectDraws(draws);
             bool const showPlayer = freeCamera or not playerCamera.firstPerson();
             draws.push_back(
-                {characters[activeCharacter].mesh, player.modelMatrix(), 0, not showPlayer});
+                {characters[activeCharacter].mesh,
+                 player.modelMatrix(),
+                 0,
+                 not showPlayer,
+                 gfx::kPlayerMotionKey});
 
             CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
             VkExtent2D const extent = windowPixelSize(window);

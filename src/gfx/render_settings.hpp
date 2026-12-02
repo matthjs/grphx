@@ -46,7 +46,19 @@ enum class DebugView : int
     AmbientOcclusion = 4,
     CloudShadows = 5, // sunlight let through by the clouds
     Furnace = 6,      // white surfaces under a uniform white sky: energy errors stand out
-    BounceLight = 7   // light reflected onto surfaces by nearby ones (visibility bitmask AO)
+    BounceLight = 7,  // light reflected onto surfaces by nearby ones (visibility bitmask AO)
+    Motion = 8        // motion vectors: direction as hue, speed as brightness
+};
+enum class AntiAliasing : int
+{
+    Off = 0,
+    Taa = 1, // temporal: jittered frames accumulated along motion vectors (shaders/taa.slang)
+};
+// How TAA rejects history that no longer matches the current frame (Ikkala et al. 2024).
+enum class TaaClipping : int
+{
+    Box = 0,  // variance clipping against an axis-aligned box in YCoCg (Salvi 2016)
+    KDop = 1, // the same against a 22-sided polytope: tighter, so less ghosting
 };
 enum class AoMethod : int
 {
@@ -128,6 +140,10 @@ struct RenderSettings
     glm::vec3 waterAbsorption{0.40f, 0.11f, 0.075f}; // per metre: red fades first
     glm::vec3 waterScattering{0.006f, 0.016f, 0.016f}; // per metre: the water's own teal glow
     float     refraction = 0.04f; // how far waves bend the view into the water
+
+    // Anti-aliasing
+    AntiAliasing antiAliasing = AntiAliasing::Taa;
+    TaaClipping  taaClipping = TaaClipping::KDop;
 
     // Post-processing
     bool  bloom = true;

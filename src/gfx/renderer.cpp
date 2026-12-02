@@ -16,6 +16,9 @@
 #include <cstring>
 #include <future>
 #include <limits>
+#include <span>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace grphx::gfx
@@ -39,12 +42,19 @@ struct SkyPush
     VkDeviceAddress scene;
 };
 
+// A draw's transform this frame and last frame (motion vectors); one per draw in Frame::transforms.
+struct DrawTransforms
+{
+    glm::mat4 model;
+    glm::mat4 previous;
+};
+
 struct MeshPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
-    glm::mat4       model;
-    uint32_t        cascade; // shadow pass only
+    VkDeviceAddress transforms; // this draw's DrawTransforms
+    uint32_t        cascade;    // shadow pass only
 };
 
 struct SkinnedPush
@@ -52,11 +62,28 @@ struct SkinnedPush
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
     VkDeviceAddress joints;
-    VkDeviceAddress padding; // model starts at 32
-    glm::mat4       model;
-    uint32_t        cascade; // shadow pass only
-    uint32_t        sampler; // for the model's textures
+    VkDeviceAddress previousJoints;
+    VkDeviceAddress transforms; // this draw's DrawTransforms
+    uint32_t        cascade;    // shadow pass only
+    uint32_t        sampler;    // for the model's textures
 };
+
+struct TaaPush
+{
+    VkDeviceAddress scene;
+    uint32_t        color;        // bindless textures
+    uint32_t        depth;
+    uint32_t        motion;
+    uint32_t        history;
+    uint32_t        target;       // bindless storage image
+    uint32_t        sampler;
+    uint32_t        width;
+    uint32_t        height;
+    glm::vec2       jitter;       // pixels
+    float           historyScale; // pre-exposure now / when the history was made
+    int             flags;        // bit 0: history valid, bit 1: k-DOP clipping
+};
+static_assert(offsetof(TaaPush, jitter) == 40);
 
 struct GrassPush
 {
@@ -104,6 +131,7 @@ struct PresentPush
     float           shadowLift;
     float           vignette;
     int             retro;         // bit 0: Retro shading, bit 1: dither to 16 bits
+    uint32_t        motionTexture; // debug view
 };
 
 // Kept on the GPU between frames; see shaders/exposure.slang.
@@ -152,6 +180,27 @@ constexpr float kDiagnosticEv100 = 15.0f;
 bool retroFrame(RenderSettings const &settings)
 {
     return settings.shadingStyle == ShadingStyle::Retro;
+}
+
+// Retro keeps its aliased edges: they belong to the 90s look.
+bool taaEnabled(RenderSettings const &settings)
+{
+    return settings.antiAliasing == AntiAliasing::Taa and not retroFrame(settings);
+}
+
+// Element `index` (from 1) of the Halton sequence in `base`: points that cover [0, 1) evenly
+// however many are taken, so the jitter samples a pixel evenly within a few frames.
+float halton(uint32_t index, uint32_t base)
+{
+    float fraction = 1.0f;
+    float result = 0.0f;
+    while (index > 0)
+    {
+        fraction /= static_cast<float>(base);
+        result += fraction * static_cast<float>(index % base);
+        index /= base;
+    }
+    return result;
 }
 
 bool aoEnabled(RenderSettings const &settings)
@@ -245,8 +294,8 @@ struct WaterPush
     uint32_t        sceneDepth;
 };
 
-static_assert(offsetof(MeshPush, model) == 16 and offsetof(SkinnedPush, model) == 32);
 static_assert(sizeof(WaterPush) <= Bindless::kPushConstantSize);
+static_assert(sizeof(TaaPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(SkinnedPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(GrassPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(PresentPush) <= Bindless::kPushConstantSize);
@@ -281,15 +330,21 @@ constexpr std::array<GrassRing, 4> kGrassRings{{
 }};
 
 // The planar reflections' images, named alike for the render graph and the transient memory:
-// colour, depth, and the three outputs a reflection doesn't keep.
-constexpr std::array<char const *, 5> kMirrorNames{
-    "Mirror", "Mirror depth", "Mirror unused 1", "Mirror unused 2", "Mirror unused 3"};
-constexpr std::array<char const *, 5> kWaterReflectionNames{
+// colour, depth, and the four outputs a reflection doesn't keep.
+constexpr std::array<char const *, 6> kMirrorNames{
+    "Mirror",
+    "Mirror depth",
+    "Mirror unused 1",
+    "Mirror unused 2",
+    "Mirror unused 3",
+    "Mirror unused motion"};
+constexpr std::array<char const *, 6> kWaterReflectionNames{
     "Water reflection",
     "Water reflection depth",
     "Water reflection unused 1",
     "Water reflection unused 2",
-    "Water reflection unused 3"};
+    "Water reflection unused 3",
+    "Water reflection unused motion"};
 
 constexpr VkDeviceSize kBladeSize = 16; // float3 root + packed seed/fade, see grass.slang
 
@@ -599,6 +654,12 @@ struct alignas(16) SceneData
     uint32_t  waterReflectionDepth; // bindless texture
     uint32_t  padding3;
     glm::vec4 lake;                 // xy: centre (x, z), z: half the side of its square
+    // Motion vectors for TAA: viewProj includes the jitter, these don't.
+    glm::mat4 viewProjNoJitter;
+    glm::mat4 previousViewProj; // last frame's camera, without jitter
+    glm::vec4 previousCamera;   // xyz: last frame's camera position, w: last frame's time
+    glm::vec4 previousPlayer;   // last frame's `player`
+    glm::vec4 jitter;           // xy: this frame's jitter in NDC (0 without TAA)
 };
 
 Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
@@ -609,6 +670,10 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_graph(context),
     d_transient(context)
 {
+    // The scene pass writes five colour targets (SceneOutput in shaders/lighting.slang). Vulkan
+    // only promises four, but every desktop GPU and Apple's offer eight.
+    if (context.properties().limits.maxColorAttachments < 5)
+        fatal("The GPU supports fewer than 5 colour attachments; grphx needs 5");
     d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);
     // Every command buffer the graph starts sees the bindless set (compute only on a compute
     // queue, which has no graphics bind point).
@@ -630,7 +695,10 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
         frame.mirrorScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.waterScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.sceneData = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
-        frame.joints = context.createBuffer(kMaxJoints * sizeof(glm::mat4), 0, MemoryUsage::Upload);
+        frame.joints =
+            context.createBuffer(sizeof(glm::mat4) * kMaxJoints * 2, 0, MemoryUsage::Upload);
+        frame.transforms =
+            context.createBuffer(kMaxDraws * sizeof(DrawTransforms), 0, MemoryUsage::Upload);
         frame.exposure = context.createBuffer(
             sizeof(ExposureState), VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback);
     }
@@ -739,6 +807,7 @@ Renderer::~Renderer()
         d_context.destroyBuffer(frame.waterScene);
         d_context.destroyBuffer(frame.sceneData);
         d_context.destroyBuffer(frame.joints);
+        d_context.destroyBuffer(frame.transforms);
         d_context.destroyBuffer(frame.grassBlades);
         d_context.destroyBuffer(frame.grassCommands);
         d_context.destroyBuffer(frame.exposure);
@@ -763,7 +832,7 @@ void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
 // Declares a planar reflection's images to the transient memory (names: color, depth and the
 // three unused outputs); their views follow once the images exist (finishReflectionTargets).
 void Renderer::addReflectionTargets(
-    std::array<char const *, 5> const &names,
+    std::array<char const *, 6> const &names,
     ReflectionTargets &targets,
     VkExtent2D extent,
     uint32_t mips)
@@ -788,10 +857,13 @@ void Renderer::addReflectionTargets(
          VK_IMAGE_ASPECT_DEPTH_BIT},
         targets.depth);
     for (size_t idx = 0; idx != targets.discard.size(); ++idx)
+    {
+        VkFormat const format = idx + 1 == targets.discard.size() ? kMotionFormat : kHdrFormat;
         d_transient.add(
             names[idx + 2],
-            {extent, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT},
+            {extent, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT},
             targets.discard[idx]);
+    }
 }
 
 void Renderer::finishReflectionTargets(ReflectionTargets &targets)
@@ -975,6 +1047,7 @@ void Renderer::createRenderTargets(VkExtent2D extent)
          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
          VK_IMAGE_ASPECT_DEPTH_BIT},
         d_depthTarget);
+    d_transient.add("Motion", {extent, kMotionFormat, kTarget}, d_motionTarget);
     // Ambient occlusion is computed at half resolution and upsampled using the scene depth.
     d_transient.add("Ambient occlusion", {half, kAoFormat, kStorage}, d_aoTarget);
     d_transient.add(
@@ -999,6 +1072,16 @@ void Renderer::createRenderTargets(VkExtent2D extent)
 
     // Written on the async compute queue: memory of their own.
     d_cloudTarget = d_context.createImage(half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT);
+    // TAA's history outlives the frame: memory of its own too. Its contents start over.
+    for (size_t idx = 0; idx != d_history.size(); ++idx)
+    {
+        d_history[idx] =
+            d_context.createImage(extent, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT);
+        setTexture(d_historyTexture[idx], d_history[idx].view, true);
+        setStorageImage(d_historyStorage[idx], d_history[idx].view);
+    }
+    d_historyValid = false;
+    setTexture(d_motionTextureIndex, d_motionTarget.view, false);
     d_reflectionClouds = d_context.createImage(
         {std::max(1u, half.width / 2), std::max(1u, half.height / 2)},
         kHdrFormat,
@@ -1037,6 +1120,7 @@ void Renderer::destroyRenderTargets()
           &d_indirectSpecular,
           &d_indirectReflectance,
           &d_depthTarget,
+          &d_motionTarget,
           &d_aoTarget,
           &d_bloom,
           &d_sceneCopy,
@@ -1057,6 +1141,8 @@ void Renderer::destroyRenderTargets()
     d_transient.destroy();
     destroyImage(d_cloudTarget);
     destroyImage(d_reflectionClouds);
+    for (Image &history : d_history)
+        destroyImage(history);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -1141,7 +1227,11 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         "vertexMain", "fragmentMain", "underwaterVertex", "underwaterFragment"};
     static constexpr char const *kWaveStages[] = {
         "initialMain", "spectrumMain", "fftMain", "assembleMain", "rippleMain"};
-    std::array<ShaderRequest, 14> const requests{{
+    // What the scene pass and the water write (SceneOutput in shaders/lighting.slang).
+    static constexpr std::array<VkFormat, 5> kSceneFormats{
+        kHdrFormat, kHdrFormat, kHdrFormat, kHdrFormat, kMotionFormat};
+    static constexpr std::array<VkFormat, 2> kWaterFormats{kHdrFormat, kMotionFormat};
+    std::array<ShaderRequest, 15> const requests{{
         {"sky_luts", kLutStages},
         {"clouds", kCloudStages},
         {"sky", kStages},
@@ -1156,6 +1246,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         {"water", kWaterStages},
         {"waves", kWaveStages},
         {"exposure", kCompute},
+        {"taa", kCompute},
     }};
     std::vector<ShaderResult> const compiled = d_shaders.compileAll(requests);
     for (ShaderResult const &result : compiled)
@@ -1175,6 +1266,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     auto const &water = compiled[11];
     auto const &waves = compiled[12];
     auto const &exposure = compiled[13];
+    auto const &taa = compiled[14];
 
     Pipelines fresh;
     VkDevice const device = d_context.device();
@@ -1183,8 +1275,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     GraphicsPipelineDesc desc{};
     desc.vertex = &(*sky)[0];
     desc.fragment = &(*sky)[1];
-    desc.colorFormat = kHdrFormat;
-    desc.colorAttachments = 4; // see SceneOutput in shaders/lighting.slang
+    desc.colorFormats = kSceneFormats;
     desc.depthFormat = kDepthFormat;
     fresh.sky = createGraphicsPipeline(device, layout, desc);
 
@@ -1232,6 +1323,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "ssaoMain");
     fresh.ambientOcclusionBitmask = createComputePipeline(device, layout, (*ao)[1], "bitmaskMain");
     fresh.exposure = createComputePipeline(device, layout, (*exposure)[0], "computeMain");
+    fresh.taa = createComputePipeline(device, layout, (*taa)[0], "computeMain");
     fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
     fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
     fresh.environmentCapture =
@@ -1253,18 +1345,19 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     GraphicsPipelineDesc waterDesc{};
     waterDesc.vertex = &(*water)[0];
     waterDesc.fragment = &(*water)[1];
-    waterDesc.colorFormat = kHdrFormat;
+    waterDesc.colorFormats = kWaterFormats;
     fresh.water = createGraphicsPipeline(device, layout, waterDesc);
     waterDesc.vertex = &(*water)[2];
     waterDesc.fragment = &(*water)[3];
     waterDesc.vertexEntry = "underwaterVertex";
     waterDesc.fragmentEntry = "underwaterFragment";
+    waterDesc.writtenAttachments = 1; // the light only: the motion of what lies behind stays
     fresh.underwater = createGraphicsPipeline(device, layout, waterDesc);
 
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
     presentDesc.fragment = &(*present)[1];
-    presentDesc.colorFormat = swapchainFormat;
+    presentDesc.colorFormats = {&swapchainFormat, 1};
     fresh.present = createGraphicsPipeline(device, layout, presentDesc);
 
     return fresh;
@@ -1349,6 +1442,7 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.waves.fft,
           pipelines.waves.assemble,
           pipelines.waves.ripples,
+          pipelines.taa,
           pipelines.present})
         if (pipeline)
             vkDestroyPipeline(d_context.device(), pipeline, nullptr);
@@ -1448,7 +1542,7 @@ void Renderer::render(FrameInput const &input)
 void Renderer::declareFrame(
     FrameResources &res, Frame &frame, FrameInput const &input, uint32_t imageIndex)
 {
-    res = importResources(frame, imageIndex);
+    res = importResources(frame, *input.settings, imageIndex);
     addSkyPasses(res, frame, input);
     addGeometryPasses(res, frame, input);
     addLightingPasses(res, frame, input);
@@ -1460,11 +1554,12 @@ void Renderer::declareFrame(
 // memory it shares.
 ImageHandle Renderer::importTransient(char const *name, Image const &image, bool storage)
 {
+    auto const aspect = static_cast<VkImageAspectFlags>(
+        image.format == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
     return d_graph.importImage(
         name,
         {.image = image.image,
-         .aspect =
-             image.format == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+         .aspect = aspect,
          .storage = storage,
          .transient = true,
          .aliases = d_transient.aliases(image.image)});
@@ -1472,7 +1567,8 @@ ImageHandle Renderer::importTransient(char const *name, Image const &image, bool
 
 // Tells the render graph about this frame's images and buffers. Only what is rebuilt every
 // frame is frame-local; the rest (persistent) keeps contents a later frame reads.
-Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t imageIndex)
+Renderer::FrameResources
+Renderer::importResources(Frame const &frame, RenderSettings const &settings, uint32_t imageIndex)
 {
     auto const image = [&](char const *name, Image const &target, bool storage)
     { return d_graph.importImage(name, {.image = target.image, .storage = storage}); };
@@ -1505,6 +1601,18 @@ Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t 
     res.ao = importTransient("Ambient occlusion", d_aoTarget, true);
     res.bloom = importTransient("Bloom", d_bloom, true);
     res.sceneCopy = importTransient("Scene copy", d_sceneCopy, false);
+    res.motion = importTransient("Motion", d_motionTarget, false);
+    res.resolved = res.hdr;
+    if (taaEnabled(settings))
+    {
+        // The two history images take turns: one is read, the other written.
+        size_t const current = historySlot();
+        res.history = d_graph.importImage(
+            "TAA history",
+            {.image = d_history[1 - current].image, .storage = true, .persistent = true});
+        res.resolved = d_graph.importImage(
+            "TAA result", {.image = d_history[current].image, .storage = true, .persistent = true});
+    }
     res.reflectionClouds = image("Reflection clouds", d_reflectionClouds, true);
     if (d_mirrorVisible)
         res.mirror = importReflection(kMirrorNames, d_mirror);
@@ -1535,7 +1643,7 @@ Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t 
 }
 
 Renderer::ReflectionHandles Renderer::importReflection(
-    std::array<char const *, 5> const &names, ReflectionTargets const &targets)
+    std::array<char const *, 6> const &names, ReflectionTargets const &targets)
 {
     ReflectionHandles handles;
     handles.color = importTransient(names[0], targets.color, false);
@@ -1693,6 +1801,7 @@ void Renderer::addGeometryPasses(
         .write(res.indirectDiffuse, Access::ColorAttachment)
         .write(res.indirectSpecular, Access::ColorAttachment)
         .write(res.indirectReflectance, Access::ColorAttachment)
+        .write(res.motion, Access::ColorAttachment)
         .write(res.depth, Access::DepthAttachment)
         .record([this, &frame, &input](VkCommandBuffer cmd)
                 { recordScenePass(cmd, frame, input); });
@@ -1748,6 +1857,7 @@ void Renderer::addLightingPasses(
     RenderGraph::PassBuilder water = d_graph.addPass("Water", PassType::Graphics);
     readSceneInputs(water, res, settings);
     water.modify(res.hdr, Access::ColorAttachment)
+        .modify(res.motion, Access::ColorAttachment)
         .read(res.sceneCopy, Access::Sampled)
         .read(res.depth, Access::Sampled)
         .record([this, &frame](VkCommandBuffer cmd) { recordWater(cmd, frame); });
@@ -1758,15 +1868,25 @@ void Renderer::addLightingPasses(
             .read(res.waterReflection.depth, Access::Sampled);
 }
 
-// Exposure, bloom, the final image, and what the CPU reads back.
+// Anti-aliasing, exposure, bloom, the final image, and what the CPU reads back.
 void Renderer::addOutputPasses(
     FrameResources const &res, Frame const &frame, FrameInput const &input, uint32_t imageIndex)
 {
     RenderSettings const &settings = *input.settings;
+    if (taaEnabled(settings))
+        d_graph.addPass("TAA", PassType::Compute)
+            .read(res.hdr, Access::Sampled)
+            .read(res.depth, Access::Sampled)
+            .read(res.motion, Access::Sampled)
+            .read(res.history, Access::Sampled)
+            .write(res.resolved, Access::StorageWrite)
+            .record([this, &frame, &settings](VkCommandBuffer cmd)
+                    { recordTaa(cmd, frame, settings); });
+
     bool const retro = retroFrame(settings); // retro light is display-ready already
     if (not retro)
         d_graph.addPass("Exposure", PassType::Compute)
-            .read(res.hdr, Access::Sampled)
+            .read(res.resolved, Access::Sampled)
             .read(res.depth, Access::Sampled)
             .modify(res.exposure, Access::StorageReadWrite)
             .modify(res.exposure, Access::TransferRead)
@@ -1776,12 +1896,12 @@ void Renderer::addOutputPasses(
     bool const bloom = settings.bloom and not retro;
     if (bloom)
         d_graph.addPass("Bloom", PassType::Compute)
-            .read(res.hdr, Access::Sampled)
+            .read(res.resolved, Access::Sampled)
             .write(res.bloom, Access::StorageReadWrite) // each mip reads the one before
-            .record([this](VkCommandBuffer cmd) { recordBloom(cmd); });
+            .record([this, &settings](VkCommandBuffer cmd) { recordBloom(cmd, settings); });
 
     RenderGraph::PassBuilder output = d_graph.addPass("Present + UI", PassType::Graphics);
-    output.read(res.hdr, Access::Sampled)
+    output.read(res.resolved, Access::Sampled)
         .read(res.exposure, Access::StorageRead)
         .write(res.swapchain, Access::ColorAttachment)
         .record([this, &input, imageIndex](VkCommandBuffer cmd)
@@ -1792,6 +1912,8 @@ void Renderer::addOutputPasses(
         (settings.debugView == DebugView::AmbientOcclusion or
          settings.debugView == DebugView::BounceLight))
         output.read(res.ao, Access::Sampled).read(res.depth, Access::Sampled);
+    if (settings.debugView == DebugView::Motion)
+        output.read(res.motion, Access::Sampled);
 
     BufferHandle capture;
     if (input.capturePath)
@@ -1830,8 +1952,7 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     glm::mat4 const viewProj = input.projection * input.view;
 
     SceneData scene{};
-    scene.viewProj = viewProj;
-    scene.invViewProj = glm::inverse(viewProj);
+    updateMotionData(scene, input); // viewProj (jittered for TAA) and last frame's camera
     scene.cameraPos = glm::vec4(input.cameraPosition, 1.0f);
     scene.sunDir = glm::vec4(settings.sunDirection(), 0.0f);
     // Physical units: the sun in lux, pre-exposed (see d_preExposure). The sky, clouds and every
@@ -1949,12 +2070,89 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         std::memcpy(frame.mirrorScene.mapped, &scene, sizeof(scene));
         d_context.flush(frame.mirrorScene);
     }
+    updateDrawTransforms(frame, input);
+    updateJoints(frame, input);
+}
 
-    size_t const jointCount = std::min<size_t>(input.joints.size(), kMaxJoints);
-    if (jointCount == 0)
+// The camera with TAA's sub-pixel jitter for this frame, and what motion vectors need of the
+// last frame: its camera (without jitter), camera position, time and player.
+void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
+{
+    glm::mat4 const viewProj = input.projection * input.view;
+    d_jitter = glm::vec2(0.0f);
+    if (taaEnabled(*input.settings))
+    {
+        uint32_t const phase = static_cast<uint32_t>(d_frameNumber % kJitterPhases) + 1;
+        d_jitter = {halton(phase, 2) - 0.5f, halton(phase, 3) - 0.5f};
+    }
+    else
+        d_historyValid = false; // when TAA is switched on again, it starts over
+    VkExtent2D const extent = d_swapchain->extent();
+    glm::vec2 const ndc = 2.0f * d_jitter /
+        glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
+    // The jitter moves the whole image after projection: a translation in NDC.
+    glm::mat4 const jittered = glm::translate(glm::mat4(1.0f), glm::vec3(ndc, 0.0f)) * viewProj;
+    scene.viewProj = jittered;
+    scene.invViewProj = glm::inverse(jittered);
+    scene.viewProjNoJitter = viewProj;
+    scene.jitter = glm::vec4(ndc, 0.0f, 0.0f);
+
+    glm::vec4 const camera(input.cameraPosition, input.time);
+    if (not d_hasPrevious) // the first frame: nothing moved
+    {
+        d_previousViewProj = viewProj;
+        d_previousCamera = camera;
+        d_previousPlayer = input.player;
+        d_hasPrevious = true;
+    }
+    scene.previousViewProj = d_previousViewProj;
+    scene.previousCamera = d_previousCamera;
+    scene.previousPlayer = d_previousPlayer;
+    d_previousViewProj = viewProj;
+    d_previousCamera = camera;
+    d_previousPlayer = input.player;
+}
+
+// Each draw's transform with last frame's, found by its motion key (draws without one stand
+// still, and so do the ones that just appeared).
+void Renderer::updateDrawTransforms(Frame &frame, FrameInput const &input)
+{
+    size_t const count = std::min<size_t>(input.draws.size(), kMaxDraws);
+    std::unordered_map<uint64_t, glm::mat4> current;
+    auto *transforms = static_cast<DrawTransforms *>(frame.transforms.mapped);
+    for (size_t idx = 0; idx != count; ++idx)
+    {
+        DrawItem const &draw = input.draws[idx];
+        glm::mat4 previous = draw.model;
+        if (draw.motionKey != 0)
+        {
+            auto const found = d_previousModels.find(draw.motionKey);
+            if (found != d_previousModels.end())
+                previous = found->second;
+            current.emplace(draw.motionKey, draw.model);
+        }
+        transforms[idx] = {draw.model, previous};
+    }
+    d_context.flush(frame.transforms);
+    d_previousModels = std::move(current);
+}
+
+// This frame's skinning matrices, then last frame's (the same if the palette changed size).
+void Renderer::updateJoints(Frame &frame, FrameInput const &input)
+{
+    std::span<glm::mat4 const> const current =
+        input.joints.first(std::min<size_t>(input.joints.size(), kMaxJoints));
+    if (current.empty())
         return;
-    std::memcpy(frame.joints.mapped, input.joints.data(), jointCount * sizeof(glm::mat4));
+    auto *joints = static_cast<glm::mat4 *>(frame.joints.mapped);
+    std::memcpy(joints, current.data(), current.size_bytes());
+    bool const matches = d_previousJoints.size() == current.size();
+    std::memcpy(
+        joints + kMaxJoints,
+        matches ? d_previousJoints.data() : current.data(),
+        current.size_bytes());
     d_context.flush(frame.joints);
+    d_previousJoints.assign(current.begin(), current.end());
 }
 
 // The lake's part of the frame constants, its visibility and its reflection camera.
@@ -2056,7 +2254,7 @@ void Renderer::recordReflection(
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
-    std::array<VkRenderingAttachmentInfo, 4> colors{color, color, color, color};
+    std::array<VkRenderingAttachmentInfo, 5> colors{color, color, color, color, color};
     for (size_t idx = 1; idx != colors.size(); ++idx)
     {
         colors[idx].imageView = targets.discard[idx - 1].view;
@@ -2087,10 +2285,14 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
     VkExtent2D const extent = d_swapchain->extent();
 
     // The sky covers every pixel, so nothing needs clearing. Reserve the other attachments for
-    // indirect light and reflectance (SceneOutput in shaders/lighting.slang).
-    std::array<VkRenderingAttachmentInfo, 4> colors{};
-    std::array<Image const *, 4> const targets{
-        &d_hdrTarget, &d_indirectDiffuse, &d_indirectSpecular, &d_indirectReflectance};
+    // indirect light, reflectance and motion (SceneOutput in shaders/lighting.slang).
+    std::array<VkRenderingAttachmentInfo, 5> colors{};
+    std::array<Image const *, 5> const targets{
+        &d_hdrTarget,
+        &d_indirectDiffuse,
+        &d_indirectSpecular,
+        &d_indirectReflectance,
+        &d_motionTarget};
     for (size_t idx = 0; idx != colors.size(); ++idx)
     {
         colors[idx].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -2149,10 +2351,14 @@ uint32_t Renderer::recordDraws(
     std::array<glm::vec4, 6> const planes = frustumPlanes(viewProj);
     uint32_t drawn = 0;
 
-    // Each draw: pick the pipeline, push the GPU pointers + model matrix, draw indexed.
+    // Each draw: pick the pipeline, push the GPU pointers (its transforms among them), draw
+    // indexed.
     VkPipeline bound = VK_NULL_HANDLE;
-    for (DrawItem const &draw : input.draws)
+    size_t const count = std::min<size_t>(input.draws.size(), kMaxDraws);
+    for (size_t idx = 0; idx != count; ++idx)
     {
+        DrawItem const &draw = input.draws[idx];
+        VkDeviceAddress const transforms = frame.transforms.address + idx * sizeof(DrawTransforms);
         bool const mirrorPass = cascade == kCascadeCount + 1;
         if ((mirrorPass and draw.mesh == d_mirrorMesh) or (draw.reflectionOnly and not mirrorPass))
             continue;
@@ -2175,12 +2381,14 @@ uint32_t Renderer::recordDraws(
         }
         if (mesh.skinned)
         {
+            VkDeviceAddress const joints =
+                frame.joints.address + draw.jointOffset * sizeof(glm::mat4);
             SkinnedPush const push{
                 frame.sceneData.address,
                 mesh.vertices.address,
-                frame.joints.address + draw.jointOffset * sizeof(glm::mat4),
-                0,
-                draw.model,
+                joints,
+                joints + kMaxJoints * sizeof(glm::mat4), // last frame's (updateJoints)
+                transforms,
                 cascade,
                 d_materialSamplerIndex};
             vkCmdPushConstants(
@@ -2189,7 +2397,7 @@ uint32_t Renderer::recordDraws(
         else
         {
             MeshPush const push{
-                frame.sceneData.address, mesh.vertices.address, draw.model, cascade};
+                frame.sceneData.address, mesh.vertices.address, transforms, cascade};
             vkCmdPushConstants(
                 cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         }
@@ -2385,16 +2593,22 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
 {
     ZoneScoped;
     VkExtent2D const extent = d_hdrTarget.extent;
-    VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    color.imageView = d_hdrTarget.view;
-    color.imageLayout = d_graph.layout(d_hdrTarget.image);
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    // Light and motion vectors, both over what the scene pass wrote.
+    std::array<VkRenderingAttachmentInfo, 2> colors{};
+    std::array<Image const *, 2> const targets{&d_hdrTarget, &d_motionTarget};
+    for (size_t idx = 0; idx != colors.size(); ++idx)
+    {
+        colors[idx].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colors[idx].imageView = targets[idx]->view;
+        colors[idx].imageLayout = d_graph.layout(targets[idx]->image);
+        colors[idx].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color;
+    rendering.colorAttachmentCount = static_cast<uint32_t>(colors.size());
+    rendering.pColorAttachments = colors.data();
     vkCmdBeginRendering(cmd, &rendering);
     setViewport(cmd, extent);
 
@@ -2552,7 +2766,7 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
 
     ExposurePush const push{
         d_exposure.address,
-        d_hdrTextureIndex,
+        resolvedTexture(settings),
         d_depthTextureIndex,
         d_hdrTarget.extent.width,
         d_hdrTarget.extent.height,
@@ -2608,9 +2822,44 @@ void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
     d_preExposure = std::min(exposure, maxPreExposure);
 }
 
-void Renderer::recordBloom(VkCommandBuffer cmd)
+uint32_t Renderer::resolvedTexture(RenderSettings const &settings) const
+{
+    return taaEnabled(settings) ? d_historyTexture[historySlot()] : d_hdrTextureIndex;
+}
+
+// Blends this frame into the history (shaders/taa.slang), into the other history image.
+void Renderer::recordTaa(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
+    size_t const current = historySlot();
+    VkExtent2D const extent = d_hdrTarget.extent;
+    int const flags =
+        (d_historyValid ? 1 : 0) | (settings.taaClipping == TaaClipping::KDop ? 2 : 0);
+    TaaPush const push{
+        frame.sceneData.address,
+        d_hdrTextureIndex,
+        d_depthTextureIndex,
+        d_motionTextureIndex,
+        d_historyTexture[1 - current],
+        d_historyStorage[current],
+        d_linearSamplerIndex,
+        extent.width,
+        extent.height,
+        d_jitter,
+        d_preExposure / d_historyPreExposure, // exposure changed: the history's light follows
+        flags};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.taa);
+    vkCmdPushConstants(
+        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+    d_historyValid = true;
+    d_historyPreExposure = d_preExposure;
+}
+
+void Renderer::recordBloom(VkCommandBuffer cmd, RenderSettings const &settings)
+{
+    ZoneScoped;
+    uint32_t const scene = resolvedTexture(settings);
     auto dispatch = [&](VkPipeline pipeline, uint32_t source, uint32_t mip, uint32_t mode)
     {
         uint32_t const width = std::max(1u, d_bloom.extent.width >> mip);
@@ -2628,7 +2877,7 @@ void Renderer::recordBloom(VkCommandBuffer cmd)
     for (uint32_t mip = 0; mip != kBloomMips; ++mip)
         dispatch(
             d_pipelines.bloomDownsample,
-            mip == 0 ? d_hdrTextureIndex : d_bloomTextures[mip - 1],
+            mip == 0 ? scene : d_bloomTextures[mip - 1],
             mip,
             mip == 0 ? 0 : 1);
     // Up: add each smaller, blurrier mip onto the next larger one; mip 0 ends up with all of them.
@@ -2663,9 +2912,11 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
         aoMode = 2;
     if (aoEnabled(settings) and settings.debugView == DebugView::BounceLight)
         aoMode = 3;
+    if (settings.debugView == DebugView::Motion)
+        aoMode = 4;
     PresentPush const push{
         d_exposure.address,
-        d_hdrTextureIndex,
+        resolvedTexture(settings),
         d_linearSamplerIndex,
         d_preExposure,
         static_cast<int>(settings.tonemapper),
@@ -2679,7 +2930,8 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
         settings.warmth,
         settings.shadowLift,
         settings.vignette,
-        (retroFrame(settings) ? 1 : 0) | (settings.retroDithering ? 2 : 0)};
+        (retroFrame(settings) ? 1 : 0) | (settings.retroDithering ? 2 : 0),
+        d_motionTextureIndex};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.present);
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);

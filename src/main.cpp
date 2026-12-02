@@ -27,7 +27,10 @@ void printUsage()
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
-        "                        5 cloud shadows, 6 white furnace, 7 bounce light\n"
+        "                        5 cloud shadows, 6 white furnace, 7 bounce light,\n"
+        "                        8 motion vectors\n"
+        "  --no-taa              no anti-aliasing\n"
+        "  --taa-box             TAA clips history against a box, not the k-DOP\n"
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
@@ -112,6 +115,10 @@ try
             options.fullBarriers = true;
         else if (arg == "--no-aliasing")
             options.aliasing = false;
+        else if (arg == "--no-taa")
+            options.taa = false;
+        else if (arg == "--taa-box")
+            options.taaBoxClipping = true;
         else if (arg == "--fixed-timestep")
             options.fixedTimestep = true;
         else if (arg == "--sun-elevation" and hasValue)

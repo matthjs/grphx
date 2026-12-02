@@ -8,7 +8,7 @@ struct MeshPush
 {
     SceneData* scene;
     Vertex* vertices;
-    float4x4 model;
+    DrawTransforms* transforms; // this draw's
     uint cascade; // shadow pass only
 };
 [[vk::push_constant]] ConstantBuffer<MeshPush> push;
@@ -17,6 +17,8 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
+    float4 currentClip : POSITION1;  // without jitter, for the motion vector
+    float4 previousClip : POSITION2; // where this point was last frame
     float3 normal : NORMAL0;
     float4 color : COLOR0;
     float2 material : TEXCOORD0; // x: roughness, y: metallic
@@ -30,12 +32,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 {
     Vertex v = push.vertices[vertexId];
     SceneData scene = push.scene[0];
+    DrawTransforms transforms = push.transforms[0];
 
-    float4 world = mul(push.model, float4(v.position.xyz, 1.0));
+    float4 world = mul(transforms.model, float4(v.position.xyz, 1.0));
+    float4 previous = mul(transforms.previous, float4(v.position.xyz, 1.0));
     VSOut output;
     output.position = mul(scene.viewProj, world);
     output.worldPos = world.xyz;
-    output.normal = mul(push.model, float4(v.normal.xyz, 0.0)).xyz;
+    output.currentClip = mul(scene.viewProjNoJitter, world);
+    output.previousClip = mul(scene.previousViewProj, previous);
+    output.normal = mul(transforms.model, float4(v.normal.xyz, 0.0)).xyz;
     output.color = v.color;
     output.material = float2(v.normal.w, v.position.w);
     output.layers = v.surface;
@@ -62,6 +68,13 @@ float2 mirrorUv(SceneData scene, float2 uv)
 
 [shader("fragment")]
 SceneOutput fragmentMain(VSOut input)
+{
+    SceneOutput output = shade(input);
+    output.motion = motionVector(input.currentClip, input.previousClip);
+    return output;
+}
+
+SceneOutput shade(VSOut input)
 {
     SceneData scene = push.scene[0];
     // The glass quad stores its reflection UV in red and green.
@@ -106,6 +119,6 @@ SceneOutput fragmentMain(VSOut input)
 float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
     Vertex v = push.vertices[vertexId];
-    float4 world = mul(push.model, float4(v.position.xyz, 1.0));
+    float4 world = mul(push.transforms[0].model, float4(v.position.xyz, 1.0));
     return mul(push.scene[0].shadowViewProj[push.cascade], world);
 }

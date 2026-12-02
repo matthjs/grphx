@@ -29,6 +29,19 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 [shader("fragment")]
 SceneOutput fragmentMain(VSOut input)
 {
+    SceneOutput output = shade(input);
+    // Infinitely far away, the sky moves only with the camera's rotation. Without jitter this
+    // pixel's direction lies at ndc - jitter; last frame's camera saw it at `previous`.
+    SceneData scene = push.scene[0];
+    float4 world = mul(scene.invViewProj, float4(input.ndc, 0.5, 1.0));
+    float3 direction = (world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w);
+    float4 previous = mul(scene.previousViewProj, float4(direction, 0.0));
+    output.motion = motionVector(float4(input.ndc - scene.jitter.xy, 0.0, 1.0), previous);
+    return output;
+}
+
+SceneOutput shade(VSOut input)
+{
     SceneData scene = push.scene[0];
     if (scene.debugView == 6 && !retroFrame(scene)) // white furnace: a uniform white sky
         return unlitOutput(float3(1.0));

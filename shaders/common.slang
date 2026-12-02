@@ -64,7 +64,23 @@ public struct SceneData
     public uint waterReflectionDepth; // bindless texture
     public uint padding3;
     public float4 lake;            // xy: centre (x, z), z: half the side of its square
+    // Motion vectors for TAA (taa.slang). viewProj above includes the frame's sub-pixel jitter;
+    // these don't, so that motion is only what really moved.
+    public float4x4 viewProjNoJitter;
+    public float4x4 previousViewProj; // last frame's camera, without jitter
+    public float4 previousCamera;     // xyz: last frame's camera position, w: last frame's time
+    public float4 previousPlayer;     // last frame's `player`
+    public float4 jitter;             // xy: this frame's jitter in NDC (0 without TAA)
 };
+
+// Screen-space motion since last frame, in UV units (current minus previous), from a point's
+// clip positions without jitter. TAA finds a pixel's history at uv - motion.
+public float2 motionVector(float4 current, float4 previous)
+{
+    if (previous.w <= 0.0) // behind last frame's camera: no meaningful history
+        return float2(0.0);
+    return (current.xy / current.w - previous.xy / previous.w) * 0.5;
+}
 
 // Is this point within the lake's square, where the ground below the water level is lake bed?
 // (Elsewhere hollows may dip below the water level too, but hold no water.)
@@ -79,6 +95,14 @@ public struct Vertex
     public float4 normal;   // w: roughness
     public float4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
     public float4 surface;  // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
+};
+
+// A draw's object-to-world transform, this frame and the last (matches DrawTransforms in
+// renderer.cpp).
+public struct DrawTransforms
+{
+    public float4x4 model;
+    public float4x4 previous;
 };
 
 public struct SkinnedVertex
