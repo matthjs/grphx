@@ -122,7 +122,9 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Creates the tag on the commit that was built; the notes list the changes since the last one.
+      # Creates the tag on the commit that was built. The notes start with which file to download
+      # for which platform (matches docs/PACKAGE_README.txt), then list the changes since the last
+      # release.
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}.${{ github.run_number }}
@@ -130,3 +132,14 @@ jobs:
           files: dist/*
           generate_release_notes: true
           make_latest: true
+          body: |
+            ## Which file do I download?
+
+            | Your computer | Download | Then |
+            |---|---|---|
+            | **Windows** 10/11 (64-bit) | [grphx-windows-x64.zip](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ env.VERSION }}.${{ github.run_number }}/grphx-windows-x64.zip) | Unzip and run `grphx.exe`. If SmartScreen warns: *More info* → *Run anyway*. |
+            | **macOS** (Apple Silicon: M1 or newer) | [grphx-macos-arm64.zip](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ env.VERSION }}.${{ github.run_number }}/grphx-macos-arm64.zip) | Unzip, move `grphx.app` to Applications, then run once in Terminal: `xattr -dr com.apple.quarantine /Applications/grphx.app` |
+            | **Linux** (64-bit, Ubuntu 24.04 / Fedora 40 or newer) | [grphx-linux-x64.tar.gz](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ env.VERSION }}.${{ github.run_number }}/grphx-linux-x64.tar.gz) | Extract and run `./grphx`. |
+
+            Needs a graphics driver with Vulkan 1.4. Each download has a `README.txt` with the controls.
+            The *Source code* files below are only for building it yourself.
