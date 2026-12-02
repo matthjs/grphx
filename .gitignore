@@ -9,3 +9,6 @@ imgui.ini
 assets/private/*
 !assets/private/README.md
 *.private.*
+
+# Local release packages (cmake --install ... --prefix package/grphx)
+package/

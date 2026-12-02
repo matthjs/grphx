@@ -1,6 +1,7 @@
 #include "gfx/renderer.hpp"
 
 #include "core/log.hpp"
+#include "core/paths.hpp"
 #include "gfx/cloud_noise.hpp"
 #include "gfx/pipelines.hpp"
 
@@ -669,7 +670,7 @@ struct alignas(16) SceneData
 Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_context(context),
     d_bindless(context),
-    d_shaders(GRPHX_SHADER_DIR),
+    d_shaders(paths::shaderDirectory()),
     d_waves(context, d_bindless)
 {
     d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);

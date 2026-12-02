@@ -1,0 +1,34 @@
+# Third-party software in grphx packages
+
+grphx itself is licensed under the Mozilla Public License 2.0 (`grphx-LICENSE.txt`). Its source
+code is available at https://github.com/matthjs/grphx.
+
+## Built into the executable
+
+The full license of each is in this folder as `<name>-LICENSE.txt`.
+
+| Library | License |
+|---|---|
+| SDL3 | zlib |
+| GLM | MIT (or the Happy Bunny License) |
+| Vulkan Memory Allocator | MIT |
+| vk-bootstrap | MIT |
+| Dear ImGui | MIT |
+| stb | MIT (or public domain) |
+| Jolt Physics | MIT |
+| fastgltf | MIT |
+| simdjson and simdutf (used by fastgltf) | Apache-2.0 (or MIT) |
+| Tracy (profiler client, compiled out of packages) | BSD-3-Clause |
+
+## From the Vulkan SDK
+
+Shipped as separate libraries next to the executable. These are under the Apache License 2.0,
+whose text is in `Apache-2.0.txt`.
+
+| Component | Files | License | Source |
+|---|---|---|---|
+| Slang shader compiler | `slang*` libraries | Apache-2.0 with LLVM exception | https://github.com/shader-slang/slang |
+| Vulkan loader (macOS only) | `libvulkan` | Apache-2.0 | https://github.com/KhronosGroup/Vulkan-Loader |
+| MoltenVK (macOS only) | `libMoltenVK` | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK |
+
+The Vulkan SDK lists every component and its license at https://vulkan.lunarg.com.

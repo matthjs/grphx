@@ -2,6 +2,12 @@
 
 Built with C++23, Vulkan 1.4 and Slang.
 
+## Download
+
+Ready-to-run builds for Windows, macOS (Apple Silicon) and Linux are on the
+[Releases](https://github.com/matthjs/grphx/releases) page; each comes with a `README.txt` on how
+to start it. You need a GPU driver with Vulkan 1.4.
+
 ## Building
 
 Requirements:
@@ -59,6 +65,29 @@ waves are simulated on the GPU every frame (an FFT of a wind-wave spectrum in th
 plus ripples where the player wades), and it reflects the scene through a planar reflection,
 refracts and absorbs what lies below, and foams on breaking crests and along the shore. Wind,
 waves and the water's colour are in the dev mode's Water section.
+
+## Releasing
+
+Push a version tag and `.github/workflows/release.yml` builds the downloadable packages on all
+three platforms and publishes them as a GitHub release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Running the Release workflow by hand from the Actions tab builds the packages without publishing
+anything; download them from the run to try them first. To build one locally:
+
+```sh
+cmake --preset windows-package     # or macos-package / linux-package
+cmake --build --preset windows-package
+cmake --install build/windows-package --prefix package/grphx --component grphx
+```
+
+Package builds (`GRPHX_PORTABLE`) find their shaders next to the executable instead of in the
+source tree, and leave out the Tracy profiler. What goes into each package is in
+`cmake/Package.cmake`.
 
 ## License
 

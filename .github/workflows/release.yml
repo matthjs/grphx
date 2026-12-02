@@ -1,0 +1,120 @@
+name: Release
+
+# Builds packages people can download and run without building anything (see cmake/Package.cmake),
+# for Windows, macOS and Linux. Pushing a version tag publishes them as a GitHub release:
+#   git tag v0.1.0 && git push origin v0.1.0
+# Running this workflow by hand (Actions tab, "Run workflow") only builds them: download them from
+# the run's summary page to try them before releasing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, preset: windows-package, archive: grphx-windows-x64.zip }
+          - { name: macOS, os: macos-latest, preset: macos-package, archive: grphx-macos-arm64.zip }
+          - { name: Linux, os: ubuntu-24.04, preset: linux-package, archive: grphx-linux-x64.tar.gz }
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: 1.4.363.0
+          install_runtime: true
+          cache: true
+
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # Jolt compiles its GPU compute shaders for Metal; see build.yml.
+      - name: Install Metal Toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: xcrun metal -v > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-14 libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # Only the game's own component: some dependencies would install their headers too.
+      - name: Install into the package folder
+        shell: bash
+        run: |
+          strip=""
+          if [ "$RUNNER_OS" != Windows ]; then strip="--strip"; fi # drop the debug info
+          cmake --install build/${{ matrix.preset }} --prefix package/grphx --component grphx $strip
+
+      # The Vulkan SDK ships no license texts of its own; its components here are Apache-2.0.
+      - name: Add the Apache-2.0 license text
+        shell: bash
+        run: |
+          licenses=package/grphx/licenses
+          if [ "$RUNNER_OS" = macOS ]; then licenses=package/grphx/grphx.app/Contents/Resources/licenses; fi
+          curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o "$licenses/Apache-2.0.txt"
+
+      # Installing changed the executable (rpath, strip), which breaks its signature; Apple
+      # Silicon refuses to run unsigned code, so sign it again (ad hoc: no developer account).
+      - name: Sign the app (macOS)
+        if: runner.os == 'macOS'
+        run: codesign --force --deep --sign - package/grphx/grphx.app
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path package/grphx -DestinationPath ${{ matrix.archive }}
+
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent package/grphx ${{ matrix.archive }} # keeps the signature
+
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf ${{ matrix.archive }} -C package grphx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its files
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

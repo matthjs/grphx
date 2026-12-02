@@ -44,7 +44,7 @@ FetchContent_Declare(vk-bootstrap
     GIT_SHALLOW TRUE)
 
 # --- Tracy: CPU/GPU profiler (only active when the Tracy app connects) ---
-set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+set(TRACY_ENABLE ${GRPHX_PROFILER} CACHE BOOL "" FORCE)
 set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
 FetchContent_Declare(tracy
     GIT_REPOSITORY https://github.com/wolfpld/tracy.git

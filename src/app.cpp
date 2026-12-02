@@ -4,6 +4,7 @@
 #include "anim/mannequin.hpp"
 #include "anim/retarget.hpp"
 #include "core/log.hpp"
+#include "core/paths.hpp"
 #include "dev/dev_ui.hpp"
 #include "game/player.hpp"
 #include "game/player_camera.hpp"
@@ -112,7 +113,7 @@ std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
 {
     std::vector<CharacterOption> characters;
     characters.push_back({.name = "Mannequin", .mesh = mannequinMesh});
-    std::filesystem::path const assets = GRPHX_ASSET_DIR;
+    std::filesystem::path const assets = paths::assetDirectory();
     for (auto const &[directory, suffix] :
          {std::pair{assets, ""}, std::pair{assets / "private", " (private)"}})
     {

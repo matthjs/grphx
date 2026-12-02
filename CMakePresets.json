@@ -60,6 +60,27 @@
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "package",
+      "hidden": true,
+      "description": "A release someone can download and run: files found next to the executable, no profiler",
+      "cacheVariables": { "GRPHX_PORTABLE": "ON", "GRPHX_PROFILER": "OFF" }
+    },
+    {
+      "name": "windows-package",
+      "displayName": "Windows Package",
+      "inherits": ["package", "windows-release"]
+    },
+    {
+      "name": "macos-package",
+      "displayName": "macOS Package",
+      "inherits": ["package", "macos-release"]
+    },
+    {
+      "name": "linux-package",
+      "displayName": "Linux Package",
+      "inherits": ["package", "linux-release"]
     }
   ],
   "buildPresets": [
@@ -68,6 +89,9 @@
     { "name": "macos-debug", "configurePreset": "macos-debug" },
     { "name": "macos-release", "configurePreset": "macos-release" },
     { "name": "linux-debug", "configurePreset": "linux-debug" },
-    { "name": "linux-release", "configurePreset": "linux-release" }
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "windows-package", "configurePreset": "windows-package" },
+    { "name": "macos-package", "configurePreset": "macos-package" },
+    { "name": "linux-package", "configurePreset": "linux-package" }
   ]
 }
