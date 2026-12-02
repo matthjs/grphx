@@ -70,7 +70,9 @@
     {
       "name": "windows-package",
       "displayName": "Windows Package",
-      "inherits": ["package", "windows-release"]
+      "description": "Also downloads and ships NVIDIA DLSS (cmake/Dlss.cmake: NVIDIA RTX SDK license)",
+      "inherits": ["package", "windows-release"],
+      "cacheVariables": { "GRPHX_DLSS": "ON" }
     },
     {
       "name": "macos-package",

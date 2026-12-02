@@ -500,6 +500,15 @@ int run(AppOptions const &options)
             settings.antiAliasing = gfx::AntiAliasing::Off;
         if (options.taaBoxClipping)
             settings.taaClipping = gfx::TaaClipping::Box;
+        if (options.renderScale)
+            settings.renderScale = std::clamp(*options.renderScale, 0.25f, 1.0f);
+        if (options.dlssMode)
+        {
+            settings.antiAliasing = gfx::AntiAliasing::Dlss;
+            settings.dlssMode = static_cast<gfx::DlssMode>(*options.dlssMode);
+        }
+        if (options.dlssPreset)
+            settings.dlssPreset = static_cast<gfx::DlssPreset>(*options.dlssPreset);
         WindowMode windowMode = options.windowMode;
         applyWindowMode(window, windowMode);
         FlyCamera flyCamera;
@@ -915,6 +924,10 @@ int run(AppOptions const &options)
             devState.ev100 = renderer.ev100();
             devState.meteredEv100 = renderer.meteredEv100();
             devState.shadersCompiling = renderer.shadersCompiling();
+            devState.renderExtent = renderer.renderExtent();
+            devState.windowExtent = renderer.swapchain().extent();
+            devState.dlssAvailable = renderer.dlss().available();
+            devState.dlssStatus = renderer.dlss().status().c_str();
             cpuProfile.start();
             devUI.build(devState);
             cpuProfile.stop(CpuProfile::DevUi);

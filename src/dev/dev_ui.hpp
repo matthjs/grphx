@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dev/hardware_monitor.hpp"
 #include "gfx/context.hpp"
 #include "gfx/render_settings.hpp"
 #include "gfx/renderer.hpp"
@@ -34,6 +35,11 @@ struct DevModeState
     float meteredEv100 = 0.0f; // what the scene asks for
     bool  autoReloadShaders = true;
     bool  shadersCompiling = false;
+    // Upscaling: the sizes rendered at and shown, and whether DLSS can run here (or why not).
+    VkExtent2D  renderExtent{};
+    VkExtent2D  windowExtent{};
+    bool        dlssAvailable = false;
+    char const *dlssStatus = "";
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
     std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)
@@ -41,12 +47,13 @@ struct DevModeState
 };
 
 // Dev mode: toggled with F1. ImGui panels to tweak rendering live. F2 shows only the frame
-// timings, as a read-only overlay that leaves the game playable.
+// timings and hardware readings in a read-only overlay that leaves the game playable.
 class DevUI
 {
     SDL_Window             *d_window;
     float                   d_scale = 1.0f; // the display's content scale (e.g. 2 at 200%)
     VkFormat                d_colorFormat;
+    HardwareMonitor         d_hardware;
     std::array<float, 120>  d_frameTimes{};
     size_t                  d_frameTimeCursor = 0;
     bool                    d_hasFrame = false;
@@ -87,12 +94,13 @@ class DevUI
         // Sizes the style and fonts for the display the window is on.
         void updateScale();
         void frameStatsPanel(DevModeState &state);
-        void fpsOverlay(DevModeState const &state) const;
+        void fpsOverlay(DevModeState const &state);
         void noticeOverlay();
         void crosshairOverlay() const;
-        void frameTimings(DevModeState const &state) const;
+        void frameTimings(DevModeState const &state);
         void renderGraphPanel(DevModeState &state);
         void renderingPanel(DevModeState &state);
+        void dlssControls(DevModeState &state);
         void cameraPanel(DevModeState &state);
 };
 

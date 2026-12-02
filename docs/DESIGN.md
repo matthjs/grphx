@@ -31,7 +31,7 @@ Live sliders for rendering and gameplay values, Slang shader hot-reload, shading
 - **One pipeline layout** for everything: the bindless set plus 128 bytes of push constants.
 - **HDR → present:** the scene renders to an HDR target, then a final pass tonemaps it into the swapchain.
 - **Reverse-Z** with an infinite far plane, for precision across a large open world.
-- **Upscaler-ready:** a separate render resolution, plus (later) motion vectors and a jittered camera for DLSS / FSR / MetalFX.
+- **Anti-aliasing and upscaling:** a jittered camera, motion vectors and a render resolution separate from the window's; our own TAA (k-DOP history clipping) everywhere, NVIDIA DLSS (opt-in build) on RTX GPUs, MetalFX later (`docs/engine/12-anti-aliasing.md`).
 - **Render graph:** passes declare what they read and write; barriers, layout transitions, async compute and memory sharing between frame-local images follow from that (`gfx/render_graph.*`). GPU-driven rendering for grass.
 - **Optional advanced features** (ray tracing, mesh shaders) behind capability checks, with fallbacks on platforms without them (e.g. macOS via MoltenVK).
 

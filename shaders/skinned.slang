@@ -92,7 +92,9 @@ SceneOutput shade(VSOut input)
     float4 albedo = input.color;
     if (input.texture > 0)
     {
-        albedo *= gTextures[NonUniformResourceIndex(input.texture - 1)].Sample(gSamplers[push.sampler], input.uv);
+        // Biased towards finer mips when upscaling, so textures are as sharp as the output.
+        albedo *= gTextures[NonUniformResourceIndex(input.texture - 1)].SampleBias(
+            gSamplers[push.sampler], input.uv, scene.jitter.z);
         if (albedo.a < input.cutoff)
             discard;
     }

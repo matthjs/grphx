@@ -657,9 +657,9 @@ struct alignas(16) SceneData
     // Motion vectors for TAA: viewProj includes the jitter, these don't.
     glm::mat4 viewProjNoJitter;
     glm::mat4 previousViewProj; // last frame's camera, without jitter
-    glm::vec4 previousCamera;   // xyz: last frame's camera position, w: last frame's time
-    glm::vec4 previousPlayer;   // last frame's `player`
-    glm::vec4 jitter;           // xy: this frame's jitter in NDC (0 without TAA)
+    glm::vec4 previousCamera; // xyz: last frame's camera position, w: last frame's time
+    glm::vec4 previousPlayer; // last frame's `player`
+    glm::vec4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
 };
 
 Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
@@ -668,7 +668,8 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_shaders(paths::shaderDirectory()),
     d_waves(context, d_bindless),
     d_graph(context),
-    d_transient(context)
+    d_transient(context),
+    d_dlss(context)
 {
     // The scene pass writes five colour targets (SceneOutput in shaders/lighting.slang). Vulkan
     // only promises four, but every desktop GPU and Apple's offer eight.
@@ -745,7 +746,7 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     createShadowMap();
     createSkyResources();
     createEnvironmentResources();
-    createRenderTargets(d_swapchain->extent());
+    createRenderTargets(scaledExtent());
 
     // Compiles in the background; the first frame waits for it (see render()).
     requestShaderReload();
@@ -827,7 +828,7 @@ void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
     // Its targets are frame-local images like the others: create them all again.
     d_graph.waitIdle();
     destroyRenderTargets();
-    createRenderTargets(d_swapchain->extent());
+    createRenderTargets(scaledExtent());
 }
 // Declares a planar reflection's images to the transient memory (names: color, depth and the
 // three unused outputs); their views follow once the images exist (finishReflectionTargets).
@@ -1022,8 +1023,46 @@ void Renderer::createEnvironmentResources()
 // The screen-sized images, recreated on resize. The frame-local images that only the graphics
 // queue touches go through the transient memory, where those never alive at the same time
 // share memory; bindless slots stay the same.
+VkExtent2D Renderer::scaledExtent() const
+{
+    VkExtent2D const window = d_swapchain->extent();
+    if (d_dlssMode)
+        return d_dlss.renderExtent(window, *d_dlssMode);
+    auto const scaled = [this](uint32_t size)
+    {
+        float const pixels = std::round(static_cast<float>(size) * d_renderScale);
+        return std::max(1u, static_cast<uint32_t>(pixels));
+    };
+    return {scaled(window.width), scaled(window.height)};
+}
+
+bool Renderer::dlssEnabled(RenderSettings const &settings) const
+{
+    return settings.antiAliasing == AntiAliasing::Dlss and d_dlss.available() and
+        not retroFrame(settings);
+}
+
+void Renderer::applyRenderSize(RenderSettings const &settings)
+{
+    std::optional<DlssMode> const dlssMode =
+        dlssEnabled(settings) ? std::optional(settings.dlssMode) : std::nullopt;
+    float const renderScale =
+        dlssMode ? 1.0f : std::clamp(settings.renderScale, kMinRenderScale, 1.0f);
+    if (renderScale != d_renderScale or dlssMode != d_dlssMode) // the targets change size
+    {
+        d_renderScale = renderScale;
+        d_dlssMode = dlssMode;
+        d_graph.waitIdle();
+        destroyRenderTargets();
+        createRenderTargets(scaledExtent());
+    }
+    if (dlssMode) // starts DLSS over if the sizes, mode or preset changed
+        d_dlss.prepare(d_renderExtent, d_swapchain->extent(), *dlssMode, settings.dlssPreset);
+}
+
 void Renderer::createRenderTargets(VkExtent2D extent)
 {
+    d_renderExtent = extent;
     VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
     constexpr VkImageUsageFlags kTarget =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1082,6 +1121,17 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     }
     d_historyValid = false;
     setTexture(d_motionTextureIndex, d_motionTarget.view, false);
+    // DLSS writes the window-sized result (render graph: a storage image, as DLSS requires). It
+    // also clears it, with a transfer command.
+    if (d_dlssMode)
+    {
+        d_upscaled = d_context.createImage(
+            d_swapchain->extent(),
+            kHdrFormat,
+            kStorage | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT);
+        setTexture(d_upscaledTexture, d_upscaled.view, true);
+    }
     d_reflectionClouds = d_context.createImage(
         {std::max(1u, half.width / 2), std::max(1u, half.height / 2)},
         kHdrFormat,
@@ -1143,6 +1193,8 @@ void Renderer::destroyRenderTargets()
     destroyImage(d_reflectionClouds);
     for (Image &history : d_history)
         destroyImage(history);
+    if (d_upscaled.image)
+        destroyImage(d_upscaled);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -1454,7 +1506,7 @@ void Renderer::recreateSwapchain(VkExtent2D extent, bool vsync)
     VkFormat const oldFormat = d_swapchain->format();
     d_swapchain->recreate(extent, vsync);
     destroyRenderTargets();
-    createRenderTargets(d_swapchain->extent());
+    createRenderTargets(scaledExtent());
     if (d_swapchain->format() != oldFormat)
     {
         requestShaderReload(); // the present pipeline depends on the swapchain format
@@ -1477,6 +1529,7 @@ void Renderer::render(FrameInput const &input)
     if (input.windowExtent.width != current.width or input.windowExtent.height != current.height or
         settings.vsync != d_swapchain->vsync())
         recreateSwapchain(input.windowExtent, settings.vsync);
+    applyRenderSize(settings);
 
     auto clock = std::chrono::steady_clock::now();
     ++d_frameNumber;
@@ -1519,7 +1572,7 @@ void Renderer::render(FrameInput const &input)
         ZoneScopedN("Place transient images");
         d_graph.waitIdle();
         destroyRenderTargets();
-        createRenderTargets(d_swapchain->extent());
+        createRenderTargets(scaledExtent());
         d_graph.restart();
         declareFrame(res, frame, input, imageIndex);
     }
@@ -1603,7 +1656,10 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
     res.sceneCopy = importTransient("Scene copy", d_sceneCopy, false);
     res.motion = importTransient("Motion", d_motionTarget, false);
     res.resolved = res.hdr;
-    if (taaEnabled(settings))
+    if (dlssEnabled(settings))
+        res.resolved =
+            d_graph.importImage("DLSS output", {.image = d_upscaled.image, .storage = true});
+    else if (taaEnabled(settings))
     {
         // The two history images take turns: one is read, the other written.
         size_t const current = historySlot();
@@ -1882,6 +1938,13 @@ void Renderer::addOutputPasses(
             .write(res.resolved, Access::StorageWrite)
             .record([this, &frame, &settings](VkCommandBuffer cmd)
                     { recordTaa(cmd, frame, settings); });
+    if (dlssEnabled(settings))
+        d_graph.addPass("DLSS", PassType::Compute)
+            .read(res.hdr, Access::Sampled)
+            .read(res.depth, Access::Sampled)
+            .read(res.motion, Access::Sampled)
+            .write(res.resolved, Access::StorageWrite)
+            .record([this](VkCommandBuffer cmd) { recordDlss(cmd); });
 
     bool const retro = retroFrame(settings); // retro light is display-ready already
     if (not retro)
@@ -2020,7 +2083,7 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.mirrorTexture = d_mirrorVisible ? d_mirrorTexture : kInvalidIndex;
     if (d_mirrorVisible)
         d_mirrorExtent =
-            mirrorRenderSize(viewProj, d_swapchain->extent(), d_mirrorCenter, d_mirrorHalfSize);
+            mirrorRenderSize(viewProj, d_renderExtent, d_mirrorCenter, d_mirrorHalfSize);
     scene.mirrorUv = {
         static_cast<float>(d_mirrorExtent.width) / static_cast<float>(kMirrorMaxSize.width),
         static_cast<float>(d_mirrorExtent.height) / static_cast<float>(kMirrorMaxSize.height),
@@ -2078,16 +2141,36 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
 // last frame: its camera (without jitter), camera position, time and player.
 void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
 {
+    RenderSettings const &settings = *input.settings;
     glm::mat4 const viewProj = input.projection * input.view;
+    VkExtent2D const extent = d_renderExtent; // the jitter moves by the scene's pixels
+    float const upscale = static_cast<float>(d_swapchain->extent().width) /
+        static_cast<float>(std::max(1u, extent.width));
+
+    // A new method (or none) starts its history over.
+    AntiAliasing method = AntiAliasing::Off;
+    if (dlssEnabled(settings))
+        method = AntiAliasing::Dlss;
+    else if (taaEnabled(settings))
+        method = AntiAliasing::Taa;
+    if (method != d_lastAntiAliasing or method == AntiAliasing::Off)
+        d_historyValid = false;
+    d_lastAntiAliasing = method;
+
     d_jitter = glm::vec2(0.0f);
-    if (taaEnabled(*input.settings))
+    float lodBias = 0.0f;
+    if (method != AntiAliasing::Off)
     {
-        uint32_t const phase = static_cast<uint32_t>(d_frameNumber % kJitterPhases) + 1;
+        // DLSS wants enough points to cover a pixel of the output as well: 8 per output pixel
+        // in each render pixel, and at least 16 (NVIDIA's programming guide).
+        uint32_t phases = kJitterPhases;
+        if (method == AntiAliasing::Dlss)
+            phases = std::max(16u, static_cast<uint32_t>(std::ceil(8.0f * upscale * upscale)));
+        uint32_t const phase = static_cast<uint32_t>(d_frameNumber % phases) + 1;
         d_jitter = {halton(phase, 2) - 0.5f, halton(phase, 3) - 0.5f};
     }
-    else
-        d_historyValid = false; // when TAA is switched on again, it starts over
-    VkExtent2D const extent = d_swapchain->extent();
+    if (method == AntiAliasing::Dlss) // textures as sharp as the output (NVIDIA's guide)
+        lodBias = -std::log2(upscale) - 1.0f;
     glm::vec2 const ndc = 2.0f * d_jitter /
         glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
     // The jitter moves the whole image after projection: a translation in NDC.
@@ -2095,7 +2178,7 @@ void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
     scene.viewProj = jittered;
     scene.invViewProj = glm::inverse(jittered);
     scene.viewProjNoJitter = viewProj;
-    scene.jitter = glm::vec4(ndc, 0.0f, 0.0f);
+    scene.jitter = glm::vec4(ndc, lodBias, 0.0f);
 
     glm::vec4 const camera(input.cameraPosition, input.time);
     if (not d_hasPrevious) // the first frame: nothing moved
@@ -2282,7 +2365,7 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
 {
     ZoneScoped;
     RenderSettings const &settings = *input.settings;
-    VkExtent2D const extent = d_swapchain->extent();
+    VkExtent2D const extent = d_renderExtent;
 
     // The sky covers every pixel, so nothing needs clearing. Reserve the other attachments for
     // indirect light, reflectance and motion (SceneOutput in shaders/lighting.slang).
@@ -2764,12 +2847,13 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
     float const deltaTime = std::clamp(input.time - d_lastTime, 0.0f, 0.25f);
     d_lastTime = input.time;
 
+    VkExtent2D const resolved = dlssEnabled(settings) ? d_upscaled.extent : d_hdrTarget.extent;
     ExposurePush const push{
         d_exposure.address,
         resolvedTexture(settings),
         d_depthTextureIndex,
-        d_hdrTarget.extent.width,
-        d_hdrTarget.extent.height,
+        resolved.width,
+        resolved.height,
         d_preExposure,
         deltaTime,
         metersScene(settings) ? settings.exposureCompensation : 0.0f,
@@ -2824,7 +2908,28 @@ void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
 
 uint32_t Renderer::resolvedTexture(RenderSettings const &settings) const
 {
+    if (dlssEnabled(settings))
+        return d_upscaledTexture;
     return taaEnabled(settings) ? d_historyTexture[historySlot()] : d_hdrTextureIndex;
+}
+
+// DLSS upscales this frame into d_upscaled, using its own history.
+void Renderer::recordDlss(VkCommandBuffer cmd)
+{
+    ZoneScoped;
+    d_dlss.evaluate(
+        cmd,
+        {.color = &d_hdrTarget,
+         .depth = &d_depthTarget,
+         .motion = &d_motionTarget,
+         .output = &d_upscaled,
+         .jitter = d_jitter,
+         .preExposure = d_preExposure,
+         .reset = not d_historyValid});
+    d_historyValid = true;
+    // DLSS binds its own pipelines and descriptor sets: give the passes after it ours back.
+    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
 }
 
 // Blends this frame into the history (shaders/taa.slang), into the other history image.

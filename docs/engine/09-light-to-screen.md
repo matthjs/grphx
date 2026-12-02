@@ -2,7 +2,8 @@
 
 The HDR image holds physical radiance, unbounded; the display needs values in $[0, 1]$. As in a
 camera, this takes four steps: exposure (how bright overall), bloom (glow around bright light),
-tonemapping (compressing highlights into range), and encoding for the display.
+tonemapping (compressing highlights into range), and encoding for the display. They work on the
+anti-aliased (and possibly upscaled) image of ch. 12.
 
 ## 9.1 Exposure (`exposure.slang`, `readExposure`)
 

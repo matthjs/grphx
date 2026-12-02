@@ -70,7 +70,7 @@ public struct SceneData
     public float4x4 previousViewProj; // last frame's camera, without jitter
     public float4 previousCamera;     // xyz: last frame's camera position, w: last frame's time
     public float4 previousPlayer;     // last frame's `player`
-    public float4 jitter;             // xy: this frame's jitter in NDC (0 without TAA)
+    public float4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
 };
 
 // Screen-space motion since last frame, in UV units (current minus previous), from a point's

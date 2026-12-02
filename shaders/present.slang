@@ -22,15 +22,26 @@ struct PresentPush
     uint motionTexture; // the scene's motion vectors (debug view)
 };
 
+// The pixel of `image` under this window position: the scene may render smaller than the window
+// (render scale).
+int2 sourcePixel(Texture2D image, float2 uv)
+{
+    uint width;
+    uint height;
+    image.GetDimensions(width, height);
+    int2 size = int2(width, height);
+    return clamp(int2(uv * float2(size)), 0, size - 1);
+}
+
 // Motion vectors as colour: the direction as hue, the speed as brightness (16 pixels per frame
 // and more at full brightness).
-float4 motionView(int2 pixel)
+float4 motionView(float2 uv)
 {
     Texture2D motion = gTextures[push.motionTexture];
     float width;
     float height;
     motion.GetDimensions(width, height);
-    float2 pixels = motion.Load(int3(pixel, 0)).rg * float2(width, height);
+    float2 pixels = motion.Load(int3(sourcePixel(motion, uv), 0)).rg * float2(width, height);
     float angle = atan2(pixels.y, pixels.x);
     float3 hue = 0.5 + 0.5 * cos(angle + float3(0.0, 2.0944, 4.1888));
     return float4(hue * saturate(length(pixels) / 16.0), 1.0);
@@ -124,9 +135,10 @@ float3 quantize565(float3 color, int2 pixel, bool dither)
 
 // Retro shading wrote display-ready (gamma space) light: no exposure, bloom or tonemapping, only
 // the reduction to the framebuffer's 16 bits.
-float4 retroPresent(int2 pixel)
+float4 retroPresent(int2 pixel, float2 uv)
 {
-    float3 color = linearToSrgb(saturate(gTextures[push.hdrTexture].Load(int3(pixel, 0)).rgb));
+    Texture2D scene = gTextures[push.hdrTexture];
+    float3 color = linearToSrgb(saturate(scene.Load(int3(sourcePixel(scene, uv), 0)).rgb));
     color = quantize565(color, pixel, (push.retro & 2) != 0);
     // An sRGB swapchain encodes again on write, back to exactly these 16-bit levels.
     return float4(push.encodeSrgb != 0 ? color : srgbToLinear(color), 1.0);
@@ -136,17 +148,17 @@ float4 retroPresent(int2 pixel)
 float4 fragmentMain(VSOut input) : SV_Target
 {
     if ((push.retro & 1) != 0)
-        return retroPresent(int2(input.position.xy));
+        return retroPresent(int2(input.position.xy), input.uv);
     if (push.aoMode == 4)
-        return motionView(int2(input.position.xy));
+        return motionView(input.uv);
     // The scene is pre-exposed; only the change since then is left to apply.
     float exposure = push.exposure[0].exposure / push.preExposure;
     float3 hdr =
         gTextures[push.hdrTexture].Sample(gSamplers[push.sampler], input.uv).rgb * exposure;
     if (push.aoMode != 0)
     {
-        float4 ao = filteredAo(gTextures[push.aoTexture], gTextures[push.depthTexture],
-                               int2(input.position.xy));
+        Texture2D depth = gTextures[push.depthTexture];
+        float4 ao = filteredAo(gTextures[push.aoTexture], depth, sourcePixel(depth, input.uv));
         if (push.aoMode == 2)
             return float4(ao.aaa, 1.0);
         hdr = ao.rgb * exposure;

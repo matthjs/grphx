@@ -1,12 +1,14 @@
 #include "gfx/context.hpp"
 
 #include "core/log.hpp"
+#include "gfx/dlss.hpp"
 
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace grphx::gfx
@@ -40,6 +42,12 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     instanceBuilder.set_app_name("grphx").set_engine_name("grphx").require_api_version(1, 4, 0);
     for (Uint32 idx = 0; idx < sdlExtensionCount; ++idx)
         instanceBuilder.enable_extension(sdlExtensions[idx]);
+    // DLSS's, where present (none without it, gfx/dlss.hpp).
+    std::vector<std::string> const dlssInstance = Dlss::instanceExtensions();
+    auto const system = vkb::SystemInfo::get_system_info();
+    for (std::string const &extension : dlssInstance)
+        if (system and system->is_extension_available(extension.c_str()))
+            instanceBuilder.enable_extension(extension);
     if (enableValidation or syncValidation)
         instanceBuilder.request_validation_layers(true).set_debug_callback(debugCallback);
     if (syncValidation)
@@ -115,6 +123,8 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     VkPhysicalDeviceFeatures lines{};
     lines.fillModeNonSolid = VK_TRUE;
     d_wireframe = d_vkbPhysicalDevice.enable_features_if_present(lines);
+    d_memoryBudget =
+        d_vkbPhysicalDevice.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
     // Optional: images may stay in the GENERAL layout for every use (the render graph then skips
     // layout transitions). Compiled in only with Vulkan headers that know the extension.
@@ -126,6 +136,12 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
                                 VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) and
         d_vkbPhysicalDevice.enable_extension_features_if_present(unified);
 #endif
+
+    // Optional: what DLSS needs, if this GPU has it.
+    std::vector<std::string> const dlssDevice =
+        Dlss::deviceExtensions(d_instance, d_physicalDevice);
+    for (std::string const &extension : dlssDevice)
+        d_vkbPhysicalDevice.enable_extension_if_present(extension);
 
     // --- Logical d_device + queue ---
     auto deviceResult = vkb::DeviceBuilder{d_vkbPhysicalDevice}.build();
@@ -140,6 +156,8 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     // --- Memory d_allocator ---
     VmaAllocatorCreateInfo allocatorInfo{};
     allocatorInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    if (d_memoryBudget)
+        allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     allocatorInfo.physicalDevice = d_physicalDevice;
     allocatorInfo.device = d_device;
     allocatorInfo.instance = d_instance;
@@ -152,6 +170,31 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
         VK_API_VERSION_MAJOR(d_properties.apiVersion),
         VK_API_VERSION_MINOR(d_properties.apiVersion),
         VK_API_VERSION_PATCH(d_properties.apiVersion));
+}
+
+DeviceMemoryStats Context::deviceMemoryStats() const
+{
+    VkPhysicalDeviceMemoryProperties const *memory = nullptr;
+    vmaGetMemoryProperties(d_allocator, &memory);
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(d_allocator, heaps);
+
+    DeviceMemoryStats stats{
+        .unified = d_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU or
+            d_properties.vendorID == 0x106b}; // Apple silicon
+    for (size_t idx = 0; idx < memory->memoryHeapCount; ++idx)
+    {
+        if (not stats.unified and
+            (memory->memoryHeaps[idx].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0)
+            continue;
+        stats.allocated += heaps[idx].statistics.blockBytes;
+        if (d_memoryBudget and not stats.unified)
+        {
+            stats.usage += heaps[idx].usage;
+            stats.budget += heaps[idx].budget;
+        }
+    }
+    return stats;
 }
 
 Context::~Context()

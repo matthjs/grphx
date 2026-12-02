@@ -23,8 +23,10 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Deferred rendering** | First storing surface properties per pixel, then lighting them in a later pass. | 1 |
 | **Depth buffer** | One distance value per pixel, so nearer things hide farther ones. | 2 |
 | **Descriptor** | A GPU-side handle through which a shader reaches a texture or buffer. | 3 |
+| **Disocclusion** | Something that was hidden last frame comes into view: there is no history for it. | 12 |
 | **Dispersion** | Waves of different lengths travel at different speeds ($\omega = \sqrt{gk}$ in deep water). | 8 |
 | **Dithering** | Adding a fine pattern before reducing colour precision, to hide banding. | 10 |
+| **DLSS** | *Deep Learning Super Sampling*: NVIDIA's neural network for temporal anti-aliasing (DLAA) and upscaling. | 12 |
 | **Environment map** | A picture of everything around, in every direction, used to light surfaces. | 5 |
 | **EV100** | Exposure value at ISO 100; each +1 halves the light the camera lets in. | 9 |
 | **Exposure** | The factor that maps physical light to image brightness. | 9 |
@@ -50,6 +52,8 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Indirect draw** | A draw whose count is read from GPU memory, so the GPU decides how much to draw. | 7 |
 | **Irradiance** ($E$) | Total light landing on a surface. | 4 |
 | **Jacobian** | Here: how much the waves' sideways motion squeezes the surface; low means a breaking crest. | 8 |
+| **Jitter** | Shifting the image by a different sub-pixel offset every frame, so frames sample different points of each pixel. | 12 |
+| **k-DOP** | A convex shape bounded by k planes in parallel pairs; a box is a 6-DOP. TAA clips history against a 22-DOP. | 12 |
 | **LEAN mapping** | Turning the variation of tiny wave slopes into roughness, so distant water doesn't sparkle. | 8 |
 | **Level of detail (LOD)** | Simpler versions of things far away. | 7 |
 | **Linear blend skinning** | Moving mesh vertices by a weighted mix of joint matrices. | 11 |
@@ -58,6 +62,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Memory aliasing** | Images that are never alive at the same time sharing the same memory. | 3 |
 | **Microfacets** | The tiny mirror-like facets PBR imagines every surface is made of. | 4 |
 | **Mip levels** | Smaller copies of an image (½, ¼, ...), used for distant or blurred lookups. | 2 |
+| **Motion vector** | How far a pixel's surface moved on screen since the last frame. | 12 |
 | **MSAA** | *Multisample anti-aliasing*: testing triangle coverage at several points per pixel. | 1 |
 | **Noise** (value, Perlin, Worley) | Smooth random-looking patterns. *Value*: random numbers at grid points, blended. *Perlin*: random slopes at grid points, smoother. *Worley*: distance to the nearest random point, giving cell- or blob-like shapes. | 5, 11 |
 | **Normal** ($\mathbf{n}$) | Unit vector straight out of a surface. | 2, 4 |
@@ -78,6 +83,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Rasterisation** | Finding the pixels a triangle covers and interpolating vertex outputs across them. | 2 |
 | **Raymarching** | Stepping along a ray, adding up what happens at each step. | 5 |
 | **Render graph** | The frame as passes that declare their inputs and outputs; barriers and scheduling are derived from that. | 3 |
+| **Render scale** | Rendering below the window's resolution, then upscaling to it. | 12 |
 | **Render target** | An image the GPU draws into. | 2 |
 | **Rendering equation** | Light leaving a point = emitted + all incoming light reflected towards the viewer. | 4 |
 | **Reverse-Z** | Storing depth as 1 near and 0 far, for better precision. | 2 |
@@ -93,6 +99,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Split sum** | Approximating sky reflections as (blurred sky) × (BRDF table). | 5 |
 | **sRGB** | The non-linear colour encoding screens expect. | 9 |
 | **Swapchain** | The ring of images that take turns being shown in the window. | 3 |
+| **TAA** | *Temporal anti-aliasing*: blending jittered frames along motion vectors, so each pixel averages many samples. | 12 |
 | **Texture** | An image that shaders read from, addressed by UV coordinates in $[0, 1]^2$. | 2 |
 | **Timeline semaphore** | A counter the GPU raises as work completes; the CPU can wait for a value. | 3 |
 | **Tonemapping** | Smoothly mapping HDR brightness into the 0–1 a screen can show. | 9 |

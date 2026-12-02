@@ -9,7 +9,7 @@ struct ExposurePush
     ExposureState *state;
     uint hdrTexture;     // bindless textures
     uint depthTexture;
-    uint width;
+    uint width;          // of the HDR texture (the depth may be smaller: upscaling)
     uint height;
     float preExposure;   // what the scene's lights were multiplied by this frame
     float deltaTime;     // seconds
@@ -39,6 +39,10 @@ void computeMain(uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex)
     histogram[index] = 0;
     GroupMemoryBarrierWithGroupSync();
 
+    Texture2D depth = gTextures[push.depthTexture];
+    uint depthWidth;
+    uint depthHeight;
+    depth.GetDimensions(depthWidth, depthHeight);
     for (uint y = thread.y; y < kGrid.y; y += 16)
     {
         for (uint x = thread.x; x < kGrid.x; x += 16)
@@ -46,7 +50,8 @@ void computeMain(uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex)
             float2 uv = (float2(x, y) + 0.5) / float2(kGrid);
             int2 pixel = int2(uv * float2(push.width, push.height));
             float3 color = gTextures[push.hdrTexture].Load(int3(pixel, 0)).rgb;
-            bool sky = gTextures[push.depthTexture].Load(int3(pixel, 0)).r <= 0.0; // reverse-Z
+            int2 depthPixel = int2(uv * float2(depthWidth, depthHeight));
+            bool sky = depth.Load(int3(depthPixel, 0)).r <= 0.0; // reverse-Z
             float luminance = dot(color, float3(0.2126, 0.7152, 0.0722)) / push.preExposure;
             float position = saturate((log2(max(luminance, 1e-6)) - kMinLog) / (kMaxLog - kMinLog));
             // Centre-weighted: what the player looks at counts four times as much as the edges.

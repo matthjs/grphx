@@ -96,10 +96,9 @@ Used (ch. 3):
 
 Not yet:
 
-- **Temporal upscaling** (DLSS, MetalFX): render at lower resolution and reconstruct from earlier
-  frames. The inputs exist already for TAA (*motion vectors*, per-pixel movement since the last
-  frame, and a sub-pixel camera *jitter*); it still needs a render resolution separate from the
-  window's.
+- **MetalFX** temporal upscaling on macOS. DLSS (Windows and Linux, opt-in) already renders below
+  the window's resolution and reconstructs from earlier frames, from the same inputs as TAA:
+  *motion vectors* (per-pixel movement since the last frame) and a sub-pixel camera *jitter*.
 - **Device-generated commands**: the GPU writing whole command sequences, not only draw counts.
 
 ## 1.2 The passes
@@ -113,11 +112,11 @@ Not yet:
 | Shadows | graphics, depth only | Depth from the sun's view (ch. 6) |
 | Grass culling | compute, async | Selects the visible grass blades and writes an indirect draw (ch. 7) |
 | Mirror reflection, Water reflection (+ mips) | graphics | The scene from mirrored cameras (ch. 8) |
-| Scene | graphics | Sky, meshes, characters and grass, lit by the sun; writes 4 targets and motion vectors (ch. 4) |
+| Scene | graphics | Sky, meshes, characters and grass, lit by the sun; writes 4 targets and motion vectors (ch. 4, 12) |
 | Ambient occlusion | compute | How much sky each pixel sees (ch. 6) |
 | Indirect light | compute | Adds sky light, attenuated by occlusion (ch. 6) |
 | Waves, Scene copy, Water | compute, copy, graphics | Wave simulation, then the lake surface (ch. 8) |
-| TAA | compute | Temporal anti-aliasing: blends the jittered frame into its history (`taa.slang`) |
+| TAA or DLSS | compute | Anti-aliasing: blends the jittered frame into its history, or NVIDIA DLSS upscales it to the window (ch. 12) |
 | Exposure, Bloom | compute | Meters brightness and adds glow (ch. 9) |
 | Present + UI | graphics | Tonemaps into the window's image; draws the UI (ch. 9) |
 

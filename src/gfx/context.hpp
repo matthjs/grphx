@@ -49,6 +49,14 @@ struct ImageSpec
     uint32_t           mipLevels = 1;
 };
 
+struct DeviceMemoryStats
+{
+    VkDeviceSize allocated = 0;
+    VkDeviceSize usage = 0;
+    VkDeviceSize budget = 0;
+    bool         unified = false;
+};
+
 // Owns the core Vulkan objects: instance, surface, GPU, device, queue and memory allocator.
 class Context
 {
@@ -68,6 +76,7 @@ class Context
     bool             d_computeDedicated = false;      // its family can't do graphics: own hardware
     bool             d_unifiedImageLayouts = false;
     bool             d_wireframe = false;             // fillModeNonSolid
+    bool             d_memoryBudget = false;
     VmaAllocator     d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};
@@ -142,6 +151,7 @@ class Context
         VkPhysicalDeviceProperties const &properties() const { return d_properties; }
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }
+        DeviceMemoryStats deviceMemoryStats() const;
 
     private:
         void selectComputeQueue();

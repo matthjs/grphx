@@ -65,6 +65,7 @@ The render graph passes in declaration order (`addSkyPasses`, `addGeometryPasses
 | Scene copy | copy | | `recordSceneCopy` |
 | Water | graphics | `water` | `recordWater` |
 | TAA | compute | `taa` | `recordTaa` |
+| DLSS (instead of TAA) | compute (NGX) | | `recordDlss`, `Dlss::evaluate` |
 | Exposure | compute | `exposure` | `recordExposure` |
 | Bloom | compute | `bloom` | `recordBloom` |
 | Present + UI | graphics | `present` | `recordPresentPass` |
@@ -203,6 +204,7 @@ that runs on macOS (MoltenVK).
 | Frustum planes | Gribb and Hartmann, 2001 |
 | Tonemapping | Sobotka (AgX); Narkowicz, *ACES Filmic Tone Mapping Curve*, 2016 |
 | Temporal anti-aliasing | Karis, *High Quality Temporal Supersampling*, SIGGRAPH 2014; Salvi, *An Excursion in Temporal Supersampling*, GDC 2016; Jimenez, *Filmic SMAA*, SIGGRAPH 2016; Yang, Liu and Salvi, *A Survey of Temporal Antialiasing Techniques*, EG 2020 |
+| DLSS Super Resolution / DLAA | NVIDIA, *DLSS Programming Guide* (SDK 310.9.16, 2026): motion vectors, jitter, mip bias, presets |
 | k-DOP history clipping | Ikkala, Lauttia, Jääskeläinen and Mäkitalo, *k-DOP Clipping: Robust Ghosting Mitigation in Temporal Antialiasing*, SIGGRAPH Asia 2024 (22-DOP axes and clipping code: supplementary material, CC0) |
 | Frame pacing | Ladavac, *The Elusive Frame Timing*, GDC 2018 |
 | Render graph | O'Donnell, *FrameGraph: Extensible Rendering Architecture in Frostbite*, GDC 2017; Unreal Engine Render Dependency Graph; Wihlidal, *Halcyon + Vulkan*, 2018 |

@@ -16,6 +16,7 @@ option(GRPHX_PROFILER "Build in the Tracy profiler client (listens for the Tracy
 find_package(Vulkan 1.4 REQUIRED)
 include(Slang)
 include(Dependencies)
+include(Dlss)
 include(Format)
 
 add_executable(grphx
@@ -32,10 +33,12 @@ add_executable(grphx
     src/gfx/transient_memory.cpp
     src/gfx/cloud_noise.cpp
     src/gfx/wave_simulation.cpp
+    src/gfx/dlss.cpp
     src/gfx/vma_impl.cpp
     src/gfx/stb_impl.cpp
     src/scene/camera.cpp
     src/dev/dev_ui.cpp
+    src/dev/hardware_monitor.cpp
     src/physics/physics.cpp
     src/anim/animation.cpp
     src/anim/mannequin.cpp
@@ -64,6 +67,10 @@ target_link_libraries(grphx PRIVATE
     fastgltf::fastgltf
 )
 
+if(WIN32)
+    target_link_libraries(grphx PRIVATE ole32 oleaut32 wbemuuid)
+endif()
+
 if(GRPHX_PORTABLE)
     target_compile_definitions(grphx PRIVATE GRPHX_PORTABLE) # see src/core/paths.cpp
 else()
@@ -87,4 +94,7 @@ else()
 endif()
 
 slang_copy_runtime(grphx)
+if(TARGET dlss_sdk)
+    dlss_add_to(grphx)
+endif()
 include(Package)

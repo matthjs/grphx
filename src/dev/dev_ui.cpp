@@ -9,7 +9,10 @@
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <format>
 #include <numeric>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace grphx
@@ -18,7 +21,8 @@ namespace grphx
 DevUI::DevUI(
     SDL_Window *window, gfx::Context &context, VkFormat colorFormat, uint32_t swapchainImageCount) :
     d_window(window),
-    d_colorFormat(colorFormat)
+    d_colorFormat(colorFormat),
+    d_hardware(context)
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -179,12 +183,13 @@ void DevUI::noticeOverlay()
     ImGui::End();
 }
 
-void DevUI::fpsOverlay(DevModeState const &state) const
+void DevUI::fpsOverlay(DevModeState const &state)
 {
     float const margin = 12.0f * d_scale;
-    ImGui::SetNextWindowPos(
-        {ImGui::GetIO().DisplaySize.x - margin, margin}, ImGuiCond_Always, {1, 0});
-    ImGui::SetNextWindowSize({300.0f * d_scale, 0}, ImGuiCond_Always);
+    float const displayWidth = ImGui::GetIO().DisplaySize.x;
+    ImGui::SetNextWindowPos({displayWidth - margin, margin}, ImGuiCond_Always, {1, 0});
+    float const width = std::clamp(displayWidth - 2.0f * margin, 1.0f, 360.0f * d_scale);
+    ImGui::SetNextWindowSize({width, 0}, ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.5f);
     ImGui::Begin(
         "##fps",
@@ -208,13 +213,66 @@ void DevUI::frameStatsPanel(DevModeState &state)
         state.takeScreenshot();
 }
 
-// GPU name, FPS, frame time graph and the GPU time of every render pass.
-void DevUI::frameTimings(DevModeState const &state) const
+static void resolutionText(DevModeState const &state)
+{
+    ImGui::TextWrapped(
+        "Render %u x %u  |  Target %u x %u",
+        state.renderExtent.width,
+        state.renderExtent.height,
+        state.windowExtent.width,
+        state.windowExtent.height);
+}
+
+static std::string readout(std::optional<double> value, char const *unit)
+{
+    return value ? std::format("{:.0f}{}", *value, unit) : "n/a";
+}
+
+static void processorText(char const *name, ProcessorStats const &stats)
+{
+    ImGui::TextWrapped(
+        "%s  Load %s  |  Temp %s  |  Power %s",
+        name,
+        readout(stats.load, "%").c_str(),
+        readout(stats.temperature, " °C").c_str(),
+        readout(stats.watts, " W").c_str());
+}
+
+static void hardwareText(HardwareSample const &sample)
+{
+    processorText("CPU", sample.cpu);
+    processorText("GPU", sample.gpu);
+    constexpr double kBytesPerGib = 1073741824.0;
+    char const *ramLabel = sample.deviceMemory.unified ? "Shared RAM" : "RAM";
+    if (sample.ramTotal != 0)
+        ImGui::TextWrapped(
+            "%s  %.1f / %.1f GiB",
+            ramLabel,
+            static_cast<double>(sample.ramUsed) / kBytesPerGib,
+            static_cast<double>(sample.ramTotal) / kBytesPerGib);
+    else
+        ImGui::TextWrapped("%s  n/a", ramLabel);
+
+    gfx::DeviceMemoryStats const &memory = sample.deviceMemory;
+    if (memory.budget != 0)
+        ImGui::TextWrapped(
+            "VRAM  %.1f / %.1f GiB budget",
+            static_cast<double>(memory.usage) / kBytesPerGib,
+            static_cast<double>(memory.budget) / kBytesPerGib);
+    else if (memory.allocated != 0)
+        ImGui::TextWrapped(
+            "%s  %.1f GiB allocated",
+            memory.unified ? "Game Vulkan memory (shared)" : "Game VRAM",
+            static_cast<double>(memory.allocated) / kBytesPerGib);
+}
+
+// Frame history, hardware readings and GPU timings for the individual render passes.
+void DevUI::frameTimings(DevModeState const &state)
 {
     float const average = std::accumulate(d_frameTimes.begin(), d_frameTimes.end(), 0.0f) /
         static_cast<float>(d_frameTimes.size());
-    ImGui::Text("%s", state.gpuName.c_str());
-    ImGui::Text(
+    ImGui::TextWrapped("%s", state.gpuName.c_str());
+    ImGui::TextWrapped(
         "Frame %.2f ms (%.0f FPS)   GPU %.2f ms",
         average,
         average > 0 ? 1000.0f / average : 0.0f,
@@ -228,9 +286,14 @@ void DevUI::frameTimings(DevModeState const &state) const
         0.0f,
         33.3f,
         {-1, 50.0f * d_scale});
+    if (state.renderExtent.width != state.windowExtent.width or
+        state.renderExtent.height != state.windowExtent.height)
+        resolutionText(state);
+    hardwareText(d_hardware.poll());
+    ImGui::Spacing();
     for (gfx::PassTiming const &pass : state.passTimings)
-        ImGui::Text(
-            "  %-22s %6.3f ms%s", pass.name, pass.milliseconds, pass.async ? "  (async)" : "");
+        ImGui::TextWrapped(
+            "%s  %.3f ms%s", pass.name, pass.milliseconds, pass.async ? "  (async)" : "");
 }
 
 // The render graph's switches, and what it did last frame (see gfx/render_graph.hpp).
@@ -432,21 +495,32 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::CollapsingHeader("Anti-aliasing", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        char const *methods[] = {"Off", "TAA"};
+        char const *methods[] = {"Off", "TAA", "DLSS"};
         int method = static_cast<int>(s.antiAliasing);
         if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
             s.antiAliasing = static_cast<gfx::AntiAliasing>(method);
-        ImGui::BeginDisabled(s.antiAliasing != gfx::AntiAliasing::Taa);
-        char const *clippings[] = {"Box (variance)", "k-DOP (22)"};
-        int clipping = static_cast<int>(s.taaClipping);
-        if (ImGui::Combo("History clipping", &clipping, clippings, IM_ARRAYSIZE(clippings)))
-            s.taaClipping = static_cast<gfx::TaaClipping>(clipping);
-        ImGui::SetItemTooltip(
-            "How old frames that no longer fit are rejected: the k-DOP fits "
-            "the colours around a pixel tighter, so less ghosting");
-        ImGui::EndDisabled();
+        bool const dlss = s.antiAliasing == gfx::AntiAliasing::Dlss;
+        if (s.antiAliasing == gfx::AntiAliasing::Taa)
+        {
+            char const *clippings[] = {"Box (variance)", "k-DOP (22)"};
+            int clipping = static_cast<int>(s.taaClipping);
+            if (ImGui::Combo("History clipping", &clipping, clippings, IM_ARRAYSIZE(clippings)))
+                s.taaClipping = static_cast<gfx::TaaClipping>(clipping);
+            ImGui::SetItemTooltip(
+                "How old frames that no longer fit are rejected: the k-DOP fits "
+                "the colours around a pixel tighter, so less ghosting");
+        }
+        if (dlss)
+            dlssControls(state);
         if (s.shadingStyle == gfx::ShadingStyle::Retro)
             ImGui::TextDisabled("Retro keeps its aliased edges");
+        ImGui::BeginDisabled(dlss and state.dlssAvailable); // DLSS picks its own render size
+        ImGui::SliderFloat("Render scale", &s.renderScale, 0.25f, 1.0f, "%.2f");
+        ImGui::SetItemTooltip(
+            "The scene renders at this share of the window's width and height, "
+            "then is stretched to fit");
+        ImGui::EndDisabled();
+        resolutionText(state);
     }
 
     if (ImGui::CollapsingHeader("Post-processing", ImGuiTreeNodeFlags_DefaultOpen))
@@ -460,6 +534,33 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::Button("Reset look to defaults"))
         s = gfx::RenderSettings{.vsync = s.vsync};
+}
+
+// DLSS's mode and network, or why this machine has no DLSS.
+void DevUI::dlssControls(DevModeState &state)
+{
+    gfx::RenderSettings &s = state.settings;
+    if (not state.dlssAvailable)
+    {
+        ImGui::TextColored({0.9f, 0.8f, 0.4f, 1.0f}, "DLSS: %s", state.dlssStatus);
+        ImGui::TextDisabled("Drawn without anti-aliasing instead");
+        return;
+    }
+    auto const &modes = gfx::kDlssModeNames;
+    int mode = static_cast<int>(s.dlssMode);
+    if (ImGui::Combo("DLSS mode", &mode, modes.data(), static_cast<int>(modes.size())))
+        s.dlssMode = static_cast<gfx::DlssMode>(mode);
+    ImGui::SetItemTooltip(
+        "DLAA renders at the window's size; the others render smaller and "
+        "upscale");
+    auto const &presets = gfx::kDlssPresetNames;
+    int preset = static_cast<int>(s.dlssPreset);
+    if (ImGui::Combo("DLSS preset", &preset, presets.data(), static_cast<int>(presets.size())))
+        s.dlssPreset = static_cast<gfx::DlssPreset>(preset);
+    ImGui::SetItemTooltip(
+        "The network. Recommended: NVIDIA's pick per mode (K for DLAA to "
+        "Balanced, M for Performance, L for Ultra Performance). J is K with a "
+        "little less ghosting and more flicker; L and M are DLSS 4.5's");
 }
 
 void DevUI::cameraPanel(DevModeState &state)

@@ -52,8 +52,33 @@ enum class DebugView : int
 enum class AntiAliasing : int
 {
     Off = 0,
-    Taa = 1, // temporal: jittered frames accumulated along motion vectors (shaders/taa.slang)
+    Taa = 1,  // temporal: jittered frames accumulated along motion vectors (shaders/taa.slang)
+    Dlss = 2, // NVIDIA DLSS Super Resolution / DLAA (gfx/dlss.hpp), where the GPU has it
 };
+// How far below the window's resolution DLSS renders (DLAA: not at all).
+enum class DlssMode : int
+{
+    Dlaa = 0,
+    Quality = 1,
+    Balanced = 2,
+    Performance = 3,
+    UltraPerformance = 4,
+};
+inline constexpr std::array<char const *, 5> kDlssModeNames{
+    "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"};
+// DLSS's network (all transformer models; the SDK removed or deprecated the older ones).
+// Recommended lets NVIDIA pick per mode: K for DLAA to Balanced, M for Performance and L for Ultra
+// Performance (SDK 310.9). J is like K with a little less ghosting and more flicker; L and M are
+// DLSS 4.5's second generation, made for the lower render scales.
+enum class DlssPreset : int
+{
+    Recommended = 0,
+    J = 1,
+    K = 2,
+    L = 3,
+    M = 4,
+};
+inline constexpr std::array<char const *, 5> kDlssPresetNames{"Recommended", "J", "K", "L", "M"};
 // How TAA rejects history that no longer matches the current frame (Ikkala et al. 2024).
 enum class TaaClipping : int
 {
@@ -144,6 +169,11 @@ struct RenderSettings
     // Anti-aliasing
     AntiAliasing antiAliasing = AntiAliasing::Taa;
     TaaClipping  taaClipping = TaaClipping::KDop;
+    DlssMode     dlssMode = DlssMode::Quality;
+    DlssPreset   dlssPreset = DlssPreset::Recommended;
+    // Without DLSS: the scene renders at this share of the window's size per axis, then is
+    // stretched to it.
+    float renderScale = 1.0f;
 
     // Post-processing
     bool  bloom = true;

@@ -2,6 +2,7 @@
 
 #include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
+#include "gfx/dlss.hpp"
 #include "gfx/mesh.hpp"
 #include "gfx/render_graph.hpp"
 #include "gfx/render_settings.hpp"
@@ -78,6 +79,7 @@ class Renderer
     static constexpr VkFormat   kMotionFormat = VK_FORMAT_R16G16_SFLOAT; // in UV units
     static constexpr uint32_t   kMaxDraws = 4096; // with a transform per frame (DrawTransforms)
     static constexpr uint32_t   kJitterPhases = 8; // TAA: Halton (2, 3) points, then repeat
+    static constexpr float      kMinRenderScale = 0.25f;
     static constexpr uint32_t   kCascadeCount = 4;
     static constexpr uint32_t   kShadowResolution = 2048;
     static constexpr uint32_t   kMaxJoints = 4096;
@@ -212,6 +214,7 @@ class Renderer
     WaveSimulation              d_waves;
     RenderGraph                 d_graph;
     TransientMemory             d_transient; // frame-local images that share memory
+    Dlss                        d_dlss;
 
     std::array<Frame, kFramesInFlight> d_frames{};
     uint64_t                           d_frameNumber = 0;
@@ -249,7 +252,14 @@ class Renderer
     uint32_t                  d_reflectionCloudStorage = kInvalidIndex;
     uint32_t                  d_sceneCopyTexture = kInvalidIndex;
 
-    // Screen-sized targets, recreated on resize; bindless slots stay the same.
+    // Screen-sized targets, recreated on resize; bindless slots stay the same. They have the
+    // render size: the window's scaled by the render scale (upscaled to the window at the end).
+    VkExtent2D              d_renderExtent{};
+    float                   d_renderScale = 1.0f; // the one the targets were made for
+    std::optional<DlssMode> d_dlssMode;           // set while DLSS picks the render size
+    // DLSS's result, the window's size (only while DLSS is on).
+    Image    d_upscaled;
+    uint32_t d_upscaledTexture = kInvalidIndex;
     Image    d_hdrTarget;
     Image    d_depthTarget;
     Image    d_aoTarget;
@@ -275,7 +285,8 @@ class Renderer
     std::array<uint32_t, 2> d_historyStorage{kInvalidIndex, kInvalidIndex};
     bool                    d_historyValid = false;
     float                   d_historyPreExposure = 1.0f; // the history's light is in these units
-    glm::vec2               d_jitter{0.0f};              // this frame's, in pixels
+    AntiAliasing            d_lastAntiAliasing = AntiAliasing::Off; // a new method starts over
+    glm::vec2               d_jitter{0.0f}; // this frame's, in pixels
     // Last frame, for motion vectors: camera (without jitter), its position and time, the
     // player, every moving draw's transform by motion key, and the skinning matrices.
     glm::mat4                               d_previousViewProj{1.0f};
@@ -408,6 +419,9 @@ class Renderer
         float gpuFrameMs() const { return d_graph.gpuFrameMs(); }
         std::span<PassTiming const> passTimings() const { return d_graph.timings(); }
         RenderGraph &graph() { return d_graph; }
+        Dlss const &dlss() const { return d_dlss; }
+        // The size the scene renders at (the window's, or smaller when upscaled).
+        VkExtent2D renderExtent() const { return d_renderExtent; }
         // Memory of the frame-local images: shared, and what it would be without sharing.
         VkDeviceSize transientMemory() const { return d_transient.size(); }
         VkDeviceSize transientMemoryUnshared() const { return d_transient.separateSize(); }
@@ -420,6 +434,8 @@ class Renderer
         float meteredEv100() const { return d_meteredEv100; }
 
     private:
+        // The render size: DLSS's for d_dlssMode, or the window's scaled by d_renderScale.
+        VkExtent2D scaledExtent() const;
         void createRenderTargets(VkExtent2D extent);
         void destroyRenderTargets();
         void createShadowMap();
@@ -500,6 +516,11 @@ class Renderer
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordTaa(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordDlss(VkCommandBuffer cmd);
+        // DLSS is chosen, and this GPU has it (Retro shading keeps its aliased look).
+        bool dlssEnabled(RenderSettings const &settings) const;
+        // Makes the render targets match the render scale or DLSS mode in `settings`.
+        void applyRenderSize(RenderSettings const &settings);
         // The finished light the passes after TAA read: TAA's result, or the HDR image.
         uint32_t resolvedTexture(RenderSettings const &settings) const;
         // The history image written this frame (the other holds last frame's).

@@ -81,6 +81,12 @@ endif()
 install(FILES LICENSE DESTINATION "${_licenses}" RENAME "grphx-LICENSE.txt")
 install(FILES docs/PACKAGE_README.txt DESTINATION . RENAME "README.txt") # beside grphx.app too
 install(FILES docs/THIRD_PARTY.md DESTINATION "${_licenses}")
+# DLSS (cmake/Dlss.cmake): NVIDIA's library next to the executable, under NVIDIA's license.
+if(TARGET dlss_sdk)
+    install(FILES "${DLSS_RUNTIME}" DESTINATION .)
+    install(FILES "${DLSS_SDK_DIR}/LICENSE.txt" DESTINATION "${_licenses}"
+        RENAME "NVIDIA-DLSS-LICENSE.txt")
+endif()
 file(GLOB _dependency_licenses
     "${FETCHCONTENT_BASE_DIR}/*-src/LICENSE*"
     "${FETCHCONTENT_BASE_DIR}/*-src/copying*"

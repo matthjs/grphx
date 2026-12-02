@@ -24,6 +24,13 @@ cmake --build --preset windows-debug
 
 On Windows you can also run `tools\build.bat`, which sets up the MSVC environment for you.
 
+**NVIDIA DLSS (optional, Windows and Linux):** configure with `-DGRPHX_DLSS=ON` to download
+NVIDIA's DLSS SDK (the files needed, about 65 MB, into the build folder) and build DLSS in. The
+SDK is under NVIDIA's own license (the RTX SDK license, in the SDK's `LICENSE.txt`), which you
+accept by downloading or using it; without the option nothing of NVIDIA's is downloaded. The
+`windows-package` preset turns it on, so release downloads include DLSS. DLSS then appears as an
+anti-aliasing method in dev mode, on NVIDIA RTX GPUs.
+
 On macOS: `brew install cmake ninja llvm` (LLVM provides clang-format and clang-tidy), install
 the LunarG Vulkan SDK and source its `setup-env.sh` in your shell profile so `VULKAN_SDK` is set.
 Format with `tools/format.sh` and lint with `tools/tidy.sh`.
@@ -39,7 +46,9 @@ build/windows-debug/grphx.exe
 
 Shaders in `shaders/` hot-reload when you save them while the game is running.
 
-Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`.
+Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`;
+anti-aliasing: `--no-taa`, `--taa-box`, `--render-scale <s>`, `--dlss <mode>`, `--dlss-preset <p>`
+(`grphx --help` lists them all).
 
 Custom characters load in the background; the current character stays visible until the model is
 ready.

@@ -6,6 +6,8 @@
 
 #include <charconv>
 #include <exception>
+#include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -31,6 +33,9 @@ void printUsage()
         "                        8 motion vectors\n"
         "  --no-taa              no anti-aliasing\n"
         "  --taa-box             TAA clips history against a box, not the k-DOP\n"
+        "  --render-scale <s>    render the scene at s (0.25 to 1) of the window's size\n"
+        "  --dlss <mode>         NVIDIA DLSS: dlaa, quality, balanced, performance, ultra\n"
+        "  --dlss-preset <p>     DLSS network: recommended, j, k, l, m\n"
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
@@ -49,6 +54,19 @@ void printUsage()
         "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
         "  --fullscreen          start in exclusive fullscreen");
+}
+
+// Position of `value` among `names`, for options that take one of a few words.
+std::optional<int> indexOf(std::string_view value, std::initializer_list<std::string_view> names)
+{
+    int index = 0;
+    for (std::string_view const name : names)
+    {
+        if (name == value)
+            return index;
+        ++index;
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -119,6 +137,27 @@ try
             options.taa = false;
         else if (arg == "--taa-box")
             options.taaBoxClipping = true;
+        else if (arg == "--render-scale" and hasValue)
+            options.renderScale = std::stof(std::string(argv[++idx]));
+        else if (arg == "--dlss" and hasValue)
+        {
+            options.dlssMode =
+                indexOf(argv[++idx], {"dlaa", "quality", "balanced", "performance", "ultra"});
+            if (not options.dlssMode)
+            {
+                printUsage();
+                return 1;
+            }
+        }
+        else if (arg == "--dlss-preset" and hasValue)
+        {
+            options.dlssPreset = indexOf(argv[++idx], {"recommended", "j", "k", "l", "m"});
+            if (not options.dlssPreset)
+            {
+                printUsage();
+                return 1;
+            }
+        }
         else if (arg == "--fixed-timestep")
             options.fixedTimestep = true;
         else if (arg == "--sun-elevation" and hasValue)

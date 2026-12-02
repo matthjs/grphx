@@ -32,3 +32,10 @@ whose text is in `Apache-2.0.txt`.
 | MoltenVK (macOS only) | `libMoltenVK` | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK |
 
 The Vulkan SDK lists every component and its license at https://vulkan.lunarg.com.
+
+## NVIDIA DLSS (Windows package only)
+
+`nvngx_dlss.dll` is NVIDIA's DLSS library (DLSS SDK 310.9.16, https://github.com/NVIDIA/DLSS),
+shipped next to the executable and built against NVIDIA's NGX SDK. It is proprietary software of
+NVIDIA Corporation, not covered by grphx's license: it is distributed under the NVIDIA RTX SDKs
+license, whose text is in `NVIDIA-DLSS-LICENSE.txt`. grphx is not sponsored or endorsed by NVIDIA.
