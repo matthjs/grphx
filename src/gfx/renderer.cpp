@@ -252,18 +252,15 @@ static_assert(sizeof(GrassPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(PresentPush) <= Bindless::kPushConstantSize);
 static_assert(sizeof(ExposurePush) <= Bindless::kPushConstantSize);
 
-// Make compute writes to an image visible to the next compute or fragment shader reads.
-void computeBarrier(VkCommandBuffer cmd, VkImage image, VkPipelineStageFlags2 nextStage)
+// Inside a pass: make one dispatch's writes visible to the next dispatch's reads. (Between
+// passes the render graph places the barriers.)
+void computeToCompute(VkCommandBuffer cmd)
 {
-    imageBarrier(
+    memoryBarrier(
         cmd,
-        image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_IMAGE_LAYOUT_GENERAL,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        nextStage,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
@@ -476,51 +473,11 @@ bool sphereVisible(
     return true;
 }
 
-// Layout transition of some mip levels of a colour image.
-void mipTransition(
-    VkCommandBuffer cmd,
-    VkImage image,
-    uint32_t firstMip,
-    uint32_t mipCount,
-    VkImageLayout oldLayout,
-    VkImageLayout newLayout,
-    VkPipelineStageFlags2 srcStage,
-    VkAccessFlags2 srcAccess,
-    VkPipelineStageFlags2 dstStage,
-    VkAccessFlags2 dstAccess)
+// Fills the mip chain of an image whose mip 0 was just rendered, by halving it step by step.
+// The whole image stays in `layout` (the render graph's choice for a pass that both reads and
+// writes it by blits); between the steps, each blit's result is made visible to the next.
+void generateMips(VkCommandBuffer cmd, Image const &image, VkImageLayout layout)
 {
-    VkImageMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = srcStage;
-    barrier.srcAccessMask = srcAccess;
-    barrier.dstStageMask = dstStage;
-    barrier.dstAccessMask = dstAccess;
-    barrier.oldLayout = oldLayout;
-    barrier.newLayout = newLayout;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image;
-    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, firstMip, mipCount, 0, 1};
-    VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dependency.imageMemoryBarrierCount = 1;
-    dependency.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dependency);
-}
-
-// Fills the mip chain of a just-rendered image (mip 0 in the colour attachment layout) by
-// halving it step by step, and leaves all of it ready for fragment shaders to sample.
-void generateMips(VkCommandBuffer cmd, Image const &image)
-{
-    mipTransition(
-        cmd,
-        image.image,
-        0,
-        1,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_BLIT_BIT,
-        VK_ACCESS_2_TRANSFER_READ_BIT);
     auto const size = [&](uint32_t mip)
     {
         return VkOffset3D{
@@ -530,61 +487,27 @@ void generateMips(VkCommandBuffer cmd, Image const &image)
     };
     for (uint32_t mip = 1; mip != image.mipLevels; ++mip)
     {
-        mipTransition(
-            cmd,
-            image.image,
-            mip,
-            1,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // last frame's reads
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_BLIT_BIT,
-            VK_ACCESS_2_TRANSFER_WRITE_BIT);
         VkImageBlit blit{};
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, 1};
         blit.srcOffsets[1] = size(mip - 1);
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
         blit.dstOffsets[1] = size(mip);
-        vkCmdBlitImage(
+        vkCmdBlitImage(cmd, image.image, layout, image.image, layout, 1, &blit, VK_FILTER_LINEAR);
+        memoryBarrier(
             cmd,
-            image.image,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            image.image,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            1,
-            &blit,
-            VK_FILTER_LINEAR);
-        mipTransition(
-            cmd,
-            image.image,
-            mip,
-            1,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_PIPELINE_STAGE_2_BLIT_BIT,
             VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_BLIT_BIT,
             VK_ACCESS_2_TRANSFER_READ_BIT);
     }
-    mipTransition(
-        cmd,
-        image.image,
-        0,
-        image.mipLevels,
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_BLIT_BIT,
-        VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-VkRenderingAttachmentInfo depthAttachment(VkImageView view, VkAttachmentStoreOp store, float clear)
+VkRenderingAttachmentInfo
+depthAttachment(VkImageView view, VkImageLayout layout, VkAttachmentStoreOp store, float clear)
 {
     VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     depth.imageView = view;
-    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.imageLayout = layout;
     depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = store;
     depth.clearValue.depthStencil = {clear, 0};
@@ -671,26 +594,23 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_context(context),
     d_bindless(context),
     d_shaders(paths::shaderDirectory()),
-    d_waves(context, d_bindless)
+    d_waves(context, d_bindless),
+    d_graph(context)
 {
     d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);
+    // Every command buffer the graph starts sees the bindless set (compute only on a compute
+    // queue, which has no graphics bind point).
+    d_graph.setCommandBufferSetup(
+        [this](VkCommandBuffer cmd, QueueType queue)
+        {
+            if (queue == QueueType::Graphics)
+                d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+            d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+        });
 
-    // Per-frame command buffers, semaphores and constant buffers.
+    // Per-frame semaphores and constant buffers.
     for (Frame &frame : d_frames)
     {
-        VkCommandPoolCreateInfo poolInfo{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-            .queueFamilyIndex = context.graphicsQueueFamily()};
-        VK_CHECK(vkCreateCommandPool(context.device(), &poolInfo, nullptr, &frame.commandPool));
-
-        VkCommandBufferAllocateInfo allocInfo{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .commandPool = frame.commandPool,
-            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1};
-        VK_CHECK(vkAllocateCommandBuffers(context.device(), &allocInfo, &frame.commandBuffer));
-
         VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK_CHECK(
             vkCreateSemaphore(context.device(), &semaphoreInfo, nullptr, &frame.imageAvailable));
@@ -718,21 +638,6 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         });
-
-    // One timeline semaphore tracks frame completion: frame N signals value N.
-    VkSemaphoreTypeCreateInfo timelineInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
-        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
-        .initialValue = 0};
-    VkSemaphoreCreateInfo semaphoreInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &timelineInfo};
-    VK_CHECK(vkCreateSemaphore(context.device(), &semaphoreInfo, nullptr, &d_frameTimeline));
-
-    VkQueryPoolCreateInfo queryInfo{
-        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
-        .queryType = VK_QUERY_TYPE_TIMESTAMP,
-        .queryCount = kTimestampsPerFrame * kFramesInFlight};
-    VK_CHECK(vkCreateQueryPool(context.device(), &queryInfo, nullptr, &d_timestampPool));
 
     VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     samplerInfo.magFilter = VK_FILTER_LINEAR;
@@ -814,12 +719,9 @@ Renderer::~Renderer()
     for (Image &texture : d_textures)
         d_context.destroyImage(texture);
     vkDestroySampler(d_context.device(), d_shadowSampler, nullptr);
-    vkDestroyQueryPool(d_context.device(), d_timestampPool, nullptr);
-    vkDestroySemaphore(d_context.device(), d_frameTimeline, nullptr);
     for (Frame &frame : d_frames)
     {
         vkDestroySemaphore(d_context.device(), frame.imageAvailable, nullptr);
-        vkDestroyCommandPool(d_context.device(), frame.commandPool, nullptr);
         d_context.destroyBuffer(frame.mirrorScene);
         d_context.destroyBuffer(frame.waterScene);
         d_context.destroyBuffer(frame.sceneData);
@@ -834,50 +736,84 @@ Renderer::~Renderer()
 
 void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
 {
+    bool const first = d_mirrorMesh == kInvalidIndex;
     d_mirrorMesh = glass;
     d_mirrorCenter = center;
     d_mirrorHalfSize = halfSize;
-    if (d_mirrorTexture != kInvalidIndex)
+    if (not first)
         return;
-    d_mirror = createReflectionTargets(kMirrorMaxSize, 1);
-    d_mirrorTexture =
-        d_bindless.addTexture(d_mirror.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // Its targets are frame-local images like the others: create them all again.
+    d_graph.waitIdle();
+    destroyRenderTargets();
+    createRenderTargets(d_swapchain->extent());
 }
-
-Renderer::ReflectionTargets Renderer::createReflectionTargets(VkExtent2D extent, uint32_t mips)
+// Declares a planar reflection's images to the transient memory (names: color, depth and the
+// three unused outputs); their views follow once the images exist (finishReflectionTargets).
+void Renderer::addReflectionTargets(
+    std::array<char const *, 5> const &names,
+    ReflectionTargets &targets,
+    VkExtent2D extent,
+    uint32_t mips)
 {
-    ReflectionTargets targets;
     VkImageUsageFlags const blit =
         mips > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
-    targets.color = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | blit,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        1,
-        mips);
-    targets.colorTarget = d_context.createMipView(targets.color, VK_IMAGE_ASPECT_COLOR_BIT, 0);
-    for (Image &image : targets.discard)
-        image = d_context.createImage(
-            extent, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    d_transient.add(
+        names[0],
+        {extent,
+         kHdrFormat,
+         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | blit,
+         VK_IMAGE_ASPECT_COLOR_BIT,
+         1,
+         mips},
+        targets.color);
     // The water reads its reflection's depth to find what each distorted ray hits.
-    targets.depth = d_context.createImage(
-        extent,
-        kDepthFormat,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
-    return targets;
+    d_transient.add(
+        names[1],
+        {extent,
+         kDepthFormat,
+         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+         VK_IMAGE_ASPECT_DEPTH_BIT},
+        targets.depth);
+    for (size_t idx = 0; idx != targets.discard.size(); ++idx)
+        d_transient.add(
+            names[idx + 2],
+            {extent, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT},
+            targets.discard[idx]);
 }
 
+void Renderer::finishReflectionTargets(ReflectionTargets &targets)
+{
+    targets.colorTarget = d_context.createMipView(targets.color, VK_IMAGE_ASPECT_COLOR_BIT, 0);
+}
 void Renderer::destroyReflectionTargets(ReflectionTargets &targets)
 {
     if (targets.colorTarget)
         vkDestroyImageView(d_context.device(), targets.colorTarget, nullptr);
     targets.colorTarget = VK_NULL_HANDLE;
-    d_context.destroyImage(targets.color);
-    for (Image &image : targets.discard)
-        d_context.destroyImage(image);
-    d_context.destroyImage(targets.depth);
+}
+
+// Points a bindless slot at a view: registered the first time, updated after that (e.g. when
+// render targets are created again on a resize).
+void Renderer::setTexture(uint32_t &slot, VkImageView view, bool storage)
+{
+    if (slot == kInvalidIndex)
+        slot = d_bindless.addTexture(view, d_graph.sampledLayout(storage));
+    else
+        d_bindless.updateTexture(slot, view, d_graph.sampledLayout(storage));
+}
+
+void Renderer::setStorageImage(uint32_t &slot, VkImageView view)
+{
+    if (slot == kInvalidIndex)
+        slot = d_bindless.addStorageImage(view);
+    else
+        d_bindless.updateStorageImage(slot, view);
+}
+// Destroys an image the render graph may know: a new image can get the same handle.
+void Renderer::destroyImage(Image &image)
+{
+    d_graph.forget(image.image);
+    d_context.destroyImage(image);
 }
 
 void Renderer::setLake(Lake const &lake)
@@ -912,7 +848,7 @@ void Renderer::createShadowMap()
     for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
         d_shadowLayerViews[cascade] =
             d_context.createLayerView(d_shadowMap, VK_IMAGE_ASPECT_DEPTH_BIT, cascade);
-    d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view);
+    d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view, d_graph.sampledLayout(false));
 
     // Hardware depth comparison with bilinear filtering: smooth shadow edges for free.
     VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -935,18 +871,18 @@ void Renderer::createSkyResources()
     d_skyViewLut =
         d_context.createImage(kSkyViewSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_transmittanceTexture =
-        d_bindless.addTexture(d_transmittanceLut.view, VK_IMAGE_LAYOUT_GENERAL);
+        d_bindless.addTexture(d_transmittanceLut.view, d_graph.sampledLayout(true));
     d_transmittanceStorage = d_bindless.addStorageImage(d_transmittanceLut.view);
-    d_skyViewTexture = d_bindless.addTexture(d_skyViewLut.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_skyViewTexture = d_bindless.addTexture(d_skyViewLut.view, d_graph.sampledLayout(true));
     d_skyViewStorage = d_bindless.addStorageImage(d_skyViewLut.view);
     d_cloudShadow =
         d_context.createImage(kCloudShadowSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
-    d_cloudShadowTexture = d_bindless.addTexture(d_cloudShadow.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_cloudShadowTexture = d_bindless.addTexture(d_cloudShadow.view, d_graph.sampledLayout(true));
     d_cloudShadowStorage = d_bindless.addStorageImage(d_cloudShadow.view);
     d_cloudEnvironment =
         d_context.createImage(kCloudEnvironmentSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_cloudEnvironmentTexture =
-        d_bindless.addTexture(d_cloudEnvironment.view, VK_IMAGE_LAYOUT_GENERAL);
+        d_bindless.addTexture(d_cloudEnvironment.view, d_graph.sampledLayout(true));
     d_cloudEnvironmentStorage = d_bindless.addStorageImage(d_cloudEnvironment.view);
 
     std::vector<uint8_t> const noise = generateCloudNoise(kCloudNoiseSize);
@@ -956,7 +892,7 @@ void Renderer::createSkyResources()
         kCloudNoiseSize,
         noise.data(),
         noise.size());
-    d_cloudNoiseIndex = d_bindless.addTextureArray(d_cloudNoise.view);
+    d_cloudNoiseIndex = d_bindless.addTextureArray(d_cloudNoise.view, d_graph.sampledLayout(false));
 
     VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     samplerInfo.magFilter = VK_FILTER_LINEAR;
@@ -978,177 +914,136 @@ void Renderer::createEnvironmentResources()
         VK_IMAGE_ASPECT_COLOR_BIT,
         1,
         kEnvironmentMips);
-    d_environmentTexture = d_bindless.addTexture(d_environment.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_environmentTexture = d_bindless.addTexture(d_environment.view, d_graph.sampledLayout(true));
     for (uint32_t mip = 0; mip != kEnvironmentMips; ++mip)
     {
         d_environmentViews[mip] =
             d_context.createMipView(d_environment, VK_IMAGE_ASPECT_COLOR_BIT, mip);
         d_environmentStorage[mip] = d_bindless.addStorageImage(d_environmentViews[mip]);
     }
-    d_environmentSource = d_bindless.addTexture(d_environmentViews[0], VK_IMAGE_LAYOUT_GENERAL);
+    d_environmentSource = d_bindless.addTexture(d_environmentViews[0], d_graph.sampledLayout(true));
 
     d_skyIrradiance = d_context.createImage({9, 1}, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
-    d_skyIrradianceTexture = d_bindless.addTexture(d_skyIrradiance.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_skyIrradianceTexture = d_bindless.addTexture(d_skyIrradiance.view, d_graph.sampledLayout(true));
     d_skyIrradianceStorage = d_bindless.addStorageImage(d_skyIrradiance.view);
 
     d_brdfLut = d_context.createImage(
         {kBrdfLutSize, kBrdfLutSize}, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
-    d_brdfLutTexture = d_bindless.addTexture(d_brdfLut.view, VK_IMAGE_LAYOUT_GENERAL);
+    d_brdfLutTexture = d_bindless.addTexture(d_brdfLut.view, d_graph.sampledLayout(true));
     d_brdfLutStorage = d_bindless.addStorageImage(d_brdfLut.view);
 }
 
+// The screen-sized images, recreated on resize. The frame-local images that only the graphics
+// queue touches go through the transient memory, where those never alive at the same time
+// share memory; bindless slots stay the same.
 void Renderer::createRenderTargets(VkExtent2D extent)
 {
+    VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
+    constexpr VkImageUsageFlags kTarget =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkImageUsageFlags kStorage =
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     // The scene renders into an HDR image; a final pass tonemaps it into the swapchain.
     // (Later this is where upscalers like DLSS/FSR slot in: render small, output big.)
-    d_hdrTarget = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, // copied for the water
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    d_indirectDiffuse = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    d_indirectSpecular = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    d_indirectReflectance = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    d_depthTarget = d_context.createImage(
-        extent,
-        kDepthFormat,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
+    d_transient.add(
+        "HDR",
+        {extent,
+         kHdrFormat,
+         kTarget | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, // copied for water
+        d_hdrTarget);
+    d_transient.add("Indirect diffuse", {extent, kHdrFormat, kTarget}, d_indirectDiffuse);
+    d_transient.add("Indirect specular", {extent, kHdrFormat, kTarget}, d_indirectSpecular);
+    d_transient.add("Indirect reflectance", {extent, kHdrFormat, kTarget}, d_indirectReflectance);
+    d_transient.add(
+        "Depth",
+        {extent,
+         kDepthFormat,
+         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+         VK_IMAGE_ASPECT_DEPTH_BIT},
+        d_depthTarget);
     // Ambient occlusion is computed at half resolution and upsampled using the scene depth.
-    d_aoTarget = d_context.createImage(
-        {std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)},
-        kAoFormat,
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-
-    d_bloom = d_context.createImage(
-        {std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)},
-        kHdrFormat,
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        1,
-        kBloomMips);
+    d_transient.add("Ambient occlusion", {half, kAoFormat, kStorage}, d_aoTarget);
+    d_transient.add(
+        "Bloom", {half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT, 1, kBloomMips}, d_bloom);
+    d_transient.add(
+        "Scene copy",
+        {extent, kHdrFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+        d_sceneCopy);
+    addReflectionTargets(kWaterReflectionNames, d_waterReflection, half, kWaterReflectionMips);
+    if (d_mirrorMesh != kInvalidIndex)
+        addReflectionTargets(kMirrorNames, d_mirror, kMirrorMaxSize, 1);
+    d_transient.setEnabled(d_graph.options().aliasing);
+    d_transient.create();
+    finishReflectionTargets(d_waterReflection);
+    if (d_mirrorMesh != kInvalidIndex)
+    {
+        finishReflectionTargets(d_mirror);
+        setTexture(d_mirrorTexture, d_mirror.color.view, false);
+    }
     for (uint32_t mip = 0; mip != kBloomMips; ++mip)
         d_bloomViews[mip] = d_context.createMipView(d_bloom, VK_IMAGE_ASPECT_COLOR_BIT, mip);
 
-    d_cloudTarget = d_context.createImage(
-        {std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)},
-        kHdrFormat,
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    if (d_cloudTexture == kInvalidIndex)
-    {
-        d_cloudTexture = d_bindless.addTexture(d_cloudTarget.view, VK_IMAGE_LAYOUT_GENERAL);
-        d_cloudStorage = d_bindless.addStorageImage(d_cloudTarget.view);
-    }
-    else
-    {
-        d_bindless.updateTexture(d_cloudTexture, d_cloudTarget.view, VK_IMAGE_LAYOUT_GENERAL);
-        d_bindless.updateStorageImage(d_cloudStorage, d_cloudTarget.view);
-    }
-
-    // Register in the bindless table once; after a resize, point the same slots at the new images.
-    bool const firstTime = d_hdrTextureIndex == kInvalidIndex;
-    if (firstTime)
-    {
-        d_hdrTextureIndex = d_bindless.addTexture(d_hdrTarget.view, VK_IMAGE_LAYOUT_GENERAL);
-        d_hdrStorageIndex = d_bindless.addStorageImage(d_hdrTarget.view);
-        d_indirectDiffuseIndex = d_bindless.addTexture(d_indirectDiffuse.view);
-        d_indirectSpecularIndex = d_bindless.addTexture(d_indirectSpecular.view);
-        d_indirectReflectanceIndex = d_bindless.addTexture(d_indirectReflectance.view);
-        d_depthTextureIndex = d_bindless.addTexture(d_depthTarget.view);
-        d_aoTextureIndex = d_bindless.addTexture(d_aoTarget.view);
-        d_aoStorageIndex = d_bindless.addStorageImage(d_aoTarget.view);
-    }
-    else
-    {
-        d_bindless.updateTexture(d_hdrTextureIndex, d_hdrTarget.view, VK_IMAGE_LAYOUT_GENERAL);
-        d_bindless.updateStorageImage(d_hdrStorageIndex, d_hdrTarget.view);
-        d_bindless.updateTexture(d_indirectDiffuseIndex, d_indirectDiffuse.view);
-        d_bindless.updateTexture(d_indirectSpecularIndex, d_indirectSpecular.view);
-        d_bindless.updateTexture(d_indirectReflectanceIndex, d_indirectReflectance.view);
-        d_bindless.updateTexture(d_depthTextureIndex, d_depthTarget.view);
-        d_bindless.updateTexture(d_aoTextureIndex, d_aoTarget.view);
-        d_bindless.updateStorageImage(d_aoStorageIndex, d_aoTarget.view);
-    }
-    for (uint32_t mip = 0; mip != kBloomMips; ++mip)
-    {
-        if (firstTime)
-        {
-            d_bloomTextures[mip] =
-                d_bindless.addTexture(d_bloomViews[mip], VK_IMAGE_LAYOUT_GENERAL);
-            d_bloomStorage[mip] = d_bindless.addStorageImage(d_bloomViews[mip]);
-            continue;
-        }
-        d_bindless.updateTexture(d_bloomTextures[mip], d_bloomViews[mip], VK_IMAGE_LAYOUT_GENERAL);
-        d_bindless.updateStorageImage(d_bloomStorage[mip], d_bloomViews[mip]);
-    }
-    createWaterTargets(extent);
-}
-
-// The water's screen-sized images: its reflection (half resolution), the clouds for that
-// reflection (half of that again, like the main clouds) and the copy of the scene it refracts.
-void Renderer::createWaterTargets(VkExtent2D extent)
-{
-    VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
-    d_waterReflection = createReflectionTargets(half, kWaterReflectionMips);
+    // Written on the async compute queue: memory of their own.
+    d_cloudTarget =
+        d_context.createImage(half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_reflectionClouds = d_context.createImage(
         {std::max(1u, half.width / 2), std::max(1u, half.height / 2)},
         kHdrFormat,
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        kStorage,
         VK_IMAGE_ASPECT_COLOR_BIT);
-    d_sceneCopy = d_context.createImage(
-        extent,
-        kHdrFormat,
-        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    if (d_sceneCopyTexture == kInvalidIndex)
+
+    setTexture(d_cloudTexture, d_cloudTarget.view, true);
+    setStorageImage(d_cloudStorage, d_cloudTarget.view);
+    setTexture(d_hdrTextureIndex, d_hdrTarget.view, true);
+    setStorageImage(d_hdrStorageIndex, d_hdrTarget.view);
+    setTexture(d_indirectDiffuseIndex, d_indirectDiffuse.view, false);
+    setTexture(d_indirectSpecularIndex, d_indirectSpecular.view, false);
+    setTexture(d_indirectReflectanceIndex, d_indirectReflectance.view, false);
+    setTexture(d_depthTextureIndex, d_depthTarget.view, false);
+    setTexture(d_aoTextureIndex, d_aoTarget.view, true);
+    setStorageImage(d_aoStorageIndex, d_aoTarget.view);
+    for (uint32_t mip = 0; mip != kBloomMips; ++mip)
     {
-        d_waterReflectionTexture = d_bindless.addTexture(d_waterReflection.color.view);
-        d_waterReflectionDepthTexture = d_bindless.addTexture(d_waterReflection.depth.view);
-        d_reflectionCloudTexture =
-            d_bindless.addTexture(d_reflectionClouds.view, VK_IMAGE_LAYOUT_GENERAL);
-        d_reflectionCloudStorage = d_bindless.addStorageImage(d_reflectionClouds.view);
-        d_sceneCopyTexture = d_bindless.addTexture(d_sceneCopy.view);
-        return;
+        setTexture(d_bloomTextures[mip], d_bloomViews[mip], true);
+        setStorageImage(d_bloomStorage[mip], d_bloomViews[mip]);
     }
-    d_bindless.updateTexture(d_waterReflectionTexture, d_waterReflection.color.view);
-    d_bindless.updateTexture(d_waterReflectionDepthTexture, d_waterReflection.depth.view);
-    d_bindless.updateTexture(
-        d_reflectionCloudTexture, d_reflectionClouds.view, VK_IMAGE_LAYOUT_GENERAL);
-    d_bindless.updateStorageImage(d_reflectionCloudStorage, d_reflectionClouds.view);
-    d_bindless.updateTexture(d_sceneCopyTexture, d_sceneCopy.view);
+    setTexture(d_waterReflectionTexture, d_waterReflection.color.view, false);
+    setTexture(d_waterReflectionDepthTexture, d_waterReflection.depth.view, false);
+    setTexture(d_reflectionCloudTexture, d_reflectionClouds.view, true);
+    setStorageImage(d_reflectionCloudStorage, d_reflectionClouds.view);
+    setTexture(d_sceneCopyTexture, d_sceneCopy.view, false);
 }
+// The water's screen-sized images: its reflection (half resolution), the clouds for that
+// reflection (half of that again, like the main clouds) and the copy of the scene it refracts.
 
 void Renderer::destroyRenderTargets()
 {
-    d_context.destroyImage(d_hdrTarget);
-    d_context.destroyImage(d_indirectDiffuse);
-    d_context.destroyImage(d_indirectSpecular);
-    d_context.destroyImage(d_indirectReflectance);
-    d_context.destroyImage(d_depthTarget);
-    d_context.destroyImage(d_aoTarget);
-    d_context.destroyImage(d_cloudTarget);
+    for (Image const *image :
+         {&d_hdrTarget,
+          &d_indirectDiffuse,
+          &d_indirectSpecular,
+          &d_indirectReflectance,
+          &d_depthTarget,
+          &d_aoTarget,
+          &d_bloom,
+          &d_sceneCopy,
+          &d_waterReflection.color,
+          &d_waterReflection.depth,
+          &d_mirror.color,
+          &d_mirror.depth})
+        d_graph.forget(image->image);
+    for (ReflectionTargets *targets : {&d_waterReflection, &d_mirror})
+    {
+        for (Image const &image : targets->discard)
+            d_graph.forget(image.image);
+        destroyReflectionTargets(*targets);
+    }
     for (VkImageView view : d_bloomViews)
         vkDestroyImageView(d_context.device(), view, nullptr);
     d_bloomViews = {};
-    d_context.destroyImage(d_bloom);
-    destroyReflectionTargets(d_waterReflection);
-    d_context.destroyImage(d_reflectionClouds);
-    d_context.destroyImage(d_sceneCopy);
+    d_transient.destroy();
+    destroyImage(d_cloudTarget);
+    destroyImage(d_reflectionClouds);
 }
 
 MeshId Renderer::uploadMesh(MeshData const &data)
@@ -1291,7 +1186,8 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         desc.polygonMode = VK_POLYGON_MODE_FILL;
         *solid = createGraphicsPipeline(device, layout, desc);
         desc.polygonMode = VK_POLYGON_MODE_LINE;
-        *wireframe = createGraphicsPipeline(device, layout, desc);
+        if (d_context.wireframe()) // optional: without it the wireframe view draws solid
+            *wireframe = createGraphicsPipeline(device, layout, desc);
     }
 
     desc.vertex = &(*grass)[0];
@@ -1480,22 +1376,9 @@ void Renderer::render(FrameInput const &input)
     uint32_t const slot = d_frameNumber % kFramesInFlight;
     Frame &frame = d_frames[slot];
 
-    // Wait until the GPU finished the frame that last used this slot.
-    if (d_frameNumber > kFramesInFlight)
-    {
-        ZoneScopedN("Wait for GPU");
-        uint64_t const waitValue = d_frameNumber - kFramesInFlight;
-        VkSemaphoreWaitInfo waitInfo{
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-            .semaphoreCount = 1,
-            .pSemaphores = &d_frameTimeline,
-            .pValues = &waitValue};
-        VK_CHECK(vkWaitSemaphores(d_context.device(), &waitInfo, UINT64_MAX));
-
-        readPassTimings(slot);
-    }
+    // Waits until the GPU finished the frame that last used this slot.
+    d_graph.beginFrame(slot);
     readExposure(frame, settings);
-
     d_cpuTimings[0].milliseconds = lap(clock);
 
     uint32_t imageIndex = 0;
@@ -1508,89 +1391,387 @@ void Renderer::render(FrameInput const &input)
         &imageIndex);
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR)
     {
-        --d_frameNumber; // this frame never reaches the GPU, so it must not be waited on later
+        --d_frameNumber; // this frame never reaches the GPU
         recreateSwapchain(input.windowExtent, settings.vsync);
         return;
     }
     if (acquire != VK_SUCCESS and acquire != VK_SUBOPTIMAL_KHR)
         VK_CHECK(acquire);
-
     d_cpuTimings[1].milliseconds = lap(clock);
+
+    // The frame, declared as passes; the graph then orders, synchronises and records them.
     updateSceneData(frame, input);
-
-    VK_CHECK(vkResetCommandPool(d_context.device(), frame.commandPool, 0));
-    VkCommandBuffer const cmd = frame.commandBuffer;
-    VkCommandBufferBeginInfo beginInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
-    d_timestampBase = slot * kTimestampsPerFrame;
-    vkCmdResetQueryPool(cmd, d_timestampPool, d_timestampBase, kTimestampsPerFrame);
-    vkCmdWriteTimestamp2(
-        cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, d_timestampPool, d_timestampBase);
-    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
-    d_bindless.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
-
-    recordSky(cmd, frame, settings);
-    markPassEnd(cmd, Pass::Sky);
-    bool const retro = retroFrame(settings);
-    if (settings.shadows and not retro)
-        recordShadowPass(cmd, frame, input);
-    markPassEnd(cmd, Pass::Shadows);
-    bool const drawGrass = settings.grass and d_grassHeights.buffer;
-    if (drawGrass)
-        recordGrassCulling(cmd, frame, settings);
-    markPassEnd(cmd, Pass::GrassCulling);
-    if (d_mirrorVisible)
-    {
-        Frame mirrored = frame;
-        mirrored.sceneData = frame.mirrorScene;
-        recordReflection(cmd, mirrored, input, d_mirror, d_mirrorExtent, d_mirrorViewProj, false);
-    }
-    if (d_waterReflectionVisible)
-    {
-        Frame mirrored = frame;
-        mirrored.sceneData = frame.waterScene;
-        recordReflection(
-            cmd,
-            mirrored,
-            input,
-            d_waterReflection,
-            d_waterReflection.color.extent,
-            d_waterViewProj,
-            drawGrass);
-    }
-    markPassEnd(cmd, Pass::Reflections);
-    recordScenePass(cmd, frame, input); // marks Scene and Grass itself
-    if (aoEnabled(settings))
-        recordAmbientOcclusion(cmd, frame, settings);
-    markPassEnd(cmd, Pass::AmbientOcclusion);
-    recordIndirect(cmd, settings);
-    markPassEnd(cmd, Pass::IndirectLight);
-    if (d_hasLake and settings.water)
-        recordWater(cmd, frame);
-    markPassEnd(cmd, Pass::Water);
-    if (not retro) // retro light is display-ready already
-        recordExposure(cmd, frame, input);
-    if (settings.bloom and not retro)
-        recordBloom(cmd);
-    markPassEnd(cmd, Pass::Bloom);
-    recordPresentPass(cmd, input, imageIndex);
-    if (input.capturePath)
-        recordCapture(cmd, imageIndex);
-    markPassEnd(cmd, Pass::Present);
-    VK_CHECK(vkEndCommandBuffer(cmd));
-
+    prepareGrassBuffers(settings);
+    FrameResources const res = importResources(frame, imageIndex);
+    addSkyPasses(res, frame, input);
+    addGeometryPasses(res, frame, input);
+    addLightingPasses(res, frame, input);
+    addOutputPasses(res, frame, input, imageIndex);
     d_cpuTimings[2].milliseconds = lap(clock);
-    submitAndPresent(cmd, frame, imageIndex, input);
+    d_graph.execute();
+    d_cpuTimings[3].milliseconds = lap(clock);
+
+    present(imageIndex, input);
+    d_cpuTimings[4].milliseconds = lap(clock);
     if (acquire == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, settings.vsync);
 
     if (input.capturePath)
     {
-        d_context.waitIdle();
+        d_graph.waitIdle();
         writePng(*input.capturePath, d_swapchain->extent(), d_swapchain->format());
     }
+}
+
+// Tells the render graph about this frame's images and buffers. Only what is rebuilt every
+// frame is frame-local; the rest (persistent) keeps contents a later frame reads.
+Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t imageIndex)
+{
+    auto const image = [&](char const *name, Image const &target, bool storage)
+    {
+        return d_graph.importImage(name, {.image = target.image, .storage = storage});
+    };
+    auto const persistent = [&](char const *name, VkImage target, VkImageLayout initial)
+    {
+        return d_graph.importImage(
+            name,
+            {.image = target, .storage = true, .persistent = true, .initialLayout = initial});
+    };
+    FrameResources res;
+    res.transmittance = image("Transmittance LUT", d_transmittanceLut, true);
+    res.skyView = image("Sky view LUT", d_skyViewLut, true);
+    res.clouds = image("Clouds", d_cloudTarget, true);
+    res.cloudShadow = image("Cloud shadow", d_cloudShadow, true);
+    res.cloudEnvironment = image("Cloud environment", d_cloudEnvironment, true);
+    res.cloudNoise = d_graph.importImage(
+        "Cloud noise",
+        {.image = d_cloudNoise.image,
+         .persistent = true,
+         .initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    res.environment = image("Environment", d_environment, true);
+    res.skyIrradiance = image("Sky irradiance", d_skyIrradiance, true);
+    res.brdfLut = persistent("BRDF LUT", d_brdfLut.image, VK_IMAGE_LAYOUT_UNDEFINED);
+    res.shadowMap = d_graph.importImage(
+        "Shadow map", {.image = d_shadowMap.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+    res.hdr = image("HDR", d_hdrTarget, true);
+    res.depth = d_graph.importImage(
+        "Depth", {.image = d_depthTarget.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+    res.indirectDiffuse = image("Indirect diffuse", d_indirectDiffuse, false);
+    res.indirectSpecular = image("Indirect specular", d_indirectSpecular, false);
+    res.indirectReflectance = image("Indirect reflectance", d_indirectReflectance, false);
+    res.ao = image("Ambient occlusion", d_aoTarget, true);
+    res.bloom = image("Bloom", d_bloom, true);
+    res.sceneCopy = image("Scene copy", d_sceneCopy, false);
+    res.reflectionClouds = image("Reflection clouds", d_reflectionClouds, true);
+    if (d_mirrorVisible)
+        res.mirror = importReflection("Mirror", d_mirror);
+    if (d_waterReflectionVisible)
+        res.waterReflection = importReflection("Water reflection", d_waterReflection);
+    std::array<char const *, 4> const waveNames{
+        "Wave displacement", "Wave derivatives", "Wave moments", "Ripples"};
+    std::array<VkImage, 4> const waves = d_waves.outputs();
+    for (size_t idx = 0; idx != waves.size(); ++idx)
+        res.waves[idx] = persistent(waveNames[idx], waves[idx], VK_IMAGE_LAYOUT_UNDEFINED);
+    res.swapchain = d_graph.importSwapchain(
+        d_swapchain->image(imageIndex), frame.imageAvailable, d_swapchain->renderFinished(imageIndex));
+
+    if (frame.grassBlades.buffer)
+    {
+        res.grassBlades = d_graph.importBuffer("Grass blades", {.buffer = frame.grassBlades.buffer});
+        res.grassCommands =
+            d_graph.importBuffer("Grass draws", {.buffer = frame.grassCommands.buffer});
+    }
+    res.exposure = d_graph.importBuffer(
+        "Exposure state", {.buffer = d_exposure.buffer, .persistent = true});
+    res.exposureReadback = d_graph.importBuffer(
+        "Exposure readback", {.buffer = frame.exposure.buffer, .persistent = true});
+    return res;
+}
+
+Renderer::ReflectionHandles
+Renderer::importReflection(char const *name, ReflectionTargets const &targets)
+{
+    ReflectionHandles handles;
+    handles.color = d_graph.importImage(name, {.image = targets.color.image});
+    for (size_t idx = 0; idx != targets.discard.size(); ++idx)
+        handles.discard[idx] =
+            d_graph.importImage("Reflection (unused outputs)", {.image = targets.discard[idx].image});
+    handles.depth = d_graph.importImage(
+        "Reflection depth", {.image = targets.depth.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+    return handles;
+}
+
+// What the scene's shaders read besides their own inputs: the sky, its lighting and the
+// shadows (shaders/lighting.slang, atmosphere.slang, shadows.slang).
+void Renderer::readSceneInputs(
+    RenderGraph::PassBuilder &pass, FrameResources const &res, RenderSettings const &settings) const
+{
+    pass.read(res.transmittance, Access::Sampled)
+        .read(res.skyView, Access::Sampled)
+        .read(res.cloudShadow, Access::Sampled)
+        .read(res.environment, Access::Sampled)
+        .read(res.skyIrradiance, Access::Sampled)
+        .read(res.brdfLut, Access::Sampled);
+    if (settings.shadows and not retroFrame(settings))
+        pass.read(res.shadowMap, Access::Sampled);
+}
+
+// The atmosphere, clouds and image-based lighting: compute work that depends only on the
+// frame's constants, so it may run on the async compute queue beside the shadow pass.
+void Renderer::addSkyPasses(FrameResources const &res, Frame const &frame, FrameInput const &input)
+{
+    RenderSettings const &settings = *input.settings;
+    d_graph.addPass("Atmosphere LUTs", PassType::Compute)
+        .write(res.transmittance, Access::StorageWrite)
+        .write(res.skyView, Access::StorageWrite)
+        .async()
+        .record([this, &frame](VkCommandBuffer cmd) { recordAtmosphere(cmd, frame); });
+
+    RenderGraph::PassBuilder clouds = d_graph.addPass("Clouds", PassType::Compute);
+    clouds.read(res.transmittance, Access::Sampled)
+        .read(res.skyView, Access::Sampled)
+        .read(res.cloudNoise, Access::Sampled)
+        .write(res.clouds, Access::StorageWrite)
+        .write(res.cloudShadow, Access::StorageWrite)
+        .write(res.cloudEnvironment, Access::StorageWrite)
+        .async()
+        .record([this, &frame, &settings](VkCommandBuffer cmd)
+                { recordClouds(cmd, frame, settings); });
+    if (d_waterReflectionVisible)
+        clouds.write(res.reflectionClouds, Access::StorageWrite);
+
+    if (d_brdfLutStale)
+    {
+        d_graph.addPass("BRDF LUT", PassType::Compute)
+            .write(res.brdfLut, Access::StorageWrite)
+            .async()
+            .record([this](VkCommandBuffer cmd) { recordBrdfLut(cmd); });
+        d_brdfLutStale = false;
+    }
+
+    d_graph.addPass("Environment", PassType::Compute)
+        .read(res.transmittance, Access::Sampled)
+        .read(res.skyView, Access::Sampled)
+        .read(res.cloudEnvironment, Access::Sampled)
+        .write(res.environment, Access::StorageReadWrite) // mips read mip 0
+        .write(res.skyIrradiance, Access::StorageWrite)
+        .async()
+        .record([this, &frame](VkCommandBuffer cmd) { recordEnvironment(cmd, frame); });
+}
+
+// Shadows, grass culling, the planar reflections and the scene itself.
+void Renderer::addGeometryPasses(
+    FrameResources const &res, Frame const &frame, FrameInput const &input)
+{
+    RenderSettings const &settings = *input.settings;
+    bool const retro = retroFrame(settings);
+    if (settings.shadows and not retro)
+        d_graph.addPass("Shadows", PassType::Graphics)
+            .write(res.shadowMap, Access::DepthAttachment)
+            .record([this, &frame, &input](VkCommandBuffer cmd)
+                    { recordShadowPass(cmd, frame, input); });
+
+    bool const grass = settings.grass and d_grassHeights.buffer and frame.grassBlades.buffer;
+    if (grass)
+        d_graph.addPass("Grass culling", PassType::Compute)
+            .write(res.grassBlades, Access::StorageWrite)
+            .write(res.grassCommands, Access::TransferWrite) // reset, then counted up
+            .write(res.grassCommands, Access::StorageReadWrite)
+            .async()
+            .record([this, &frame, &settings](VkCommandBuffer cmd)
+                    { recordGrassCulling(cmd, frame, settings); });
+
+    auto const reflection =
+        [&](char const *name,
+            ReflectionTargets const &targets,
+            ReflectionHandles const &handles,
+            Buffer const &scene,
+            VkExtent2D extent,
+            glm::mat4 const &viewProj,
+            bool withGrass)
+    {
+        RenderGraph::PassBuilder pass = d_graph.addPass(name, PassType::Graphics);
+        readSceneInputs(pass, res, settings);
+        pass.write(handles.color, Access::ColorAttachment)
+            .write(handles.depth, Access::DepthAttachment);
+        for (ImageHandle const discard : handles.discard)
+            pass.write(discard, Access::ColorAttachment);
+        if (withGrass)
+            pass.read(res.grassBlades, Access::StorageRead)
+                .read(res.grassCommands, Access::IndirectRead)
+                .read(res.grassCommands, Access::StorageRead);
+        if (&targets == &d_waterReflection)
+            pass.read(res.reflectionClouds, Access::Sampled);
+        pass.record(
+            [this, &frame, &input, &targets, &scene, extent, viewProj, withGrass](
+                VkCommandBuffer cmd)
+            {
+                Frame mirrored = frame;
+                mirrored.sceneData = scene;
+                recordReflection(cmd, mirrored, input, targets, extent, viewProj, withGrass);
+            });
+    };
+    if (d_mirrorVisible)
+        reflection(
+            "Mirror reflection",
+            d_mirror,
+            res.mirror,
+            frame.mirrorScene,
+            d_mirrorExtent,
+            d_mirrorViewProj,
+            false);
+    if (d_waterReflectionVisible)
+    {
+        reflection(
+            "Water reflection",
+            d_waterReflection,
+            res.waterReflection,
+            frame.waterScene,
+            d_waterReflection.color.extent,
+            d_waterViewProj,
+            grass);
+        // Blurred copies for rough water: every mip from the one above, by blits.
+        ImageHandle const color = res.waterReflection.color;
+        d_graph.addPass("Water reflection mips", PassType::Transfer)
+            .modify(color, Access::TransferRead)
+            .modify(color, Access::TransferWrite)
+            .record([this, color](VkCommandBuffer cmd)
+                    { generateMips(cmd, d_waterReflection.color, d_graph.layout(color)); });
+    }
+
+    RenderGraph::PassBuilder scene = d_graph.addPass("Scene", PassType::Graphics);
+    readSceneInputs(scene, res, settings);
+    scene.read(res.clouds, Access::Sampled)
+        .write(res.hdr, Access::ColorAttachment)
+        .write(res.indirectDiffuse, Access::ColorAttachment)
+        .write(res.indirectSpecular, Access::ColorAttachment)
+        .write(res.indirectReflectance, Access::ColorAttachment)
+        .write(res.depth, Access::DepthAttachment)
+        .record([this, &frame, &input](VkCommandBuffer cmd)
+                { recordScenePass(cmd, frame, input); });
+    if (d_mirrorVisible)
+        scene.read(res.mirror.color, Access::Sampled);
+    if (grass)
+        scene.read(res.grassBlades, Access::StorageRead)
+            .read(res.grassCommands, Access::IndirectRead)
+            .read(res.grassCommands, Access::StorageRead);
+}
+
+// Sky light with ambient occlusion, then the lake.
+void Renderer::addLightingPasses(
+    FrameResources const &res, Frame const &frame, FrameInput const &input)
+{
+    RenderSettings const &settings = *input.settings;
+    bool const ao = aoEnabled(settings);
+    if (ao)
+    {
+        RenderGraph::PassBuilder pass = d_graph.addPass("Ambient occlusion", PassType::Compute);
+        pass.read(res.depth, Access::Sampled)
+            .write(res.ao, Access::StorageWrite)
+            .record([this, &frame, &settings](VkCommandBuffer cmd)
+                    { recordAmbientOcclusion(cmd, frame, settings); });
+        if (bounceEnabled(settings)) // gathers the light (and packed normals) to bounce
+            pass.read(res.hdr, Access::Sampled).read(res.indirectDiffuse, Access::Sampled);
+    }
+
+    RenderGraph::PassBuilder indirect = d_graph.addPass("Indirect light", PassType::Compute);
+    indirect.modify(res.hdr, Access::StorageReadWrite)
+        .read(res.indirectDiffuse, Access::Sampled)
+        .read(res.indirectSpecular, Access::Sampled)
+        .read(res.indirectReflectance, Access::Sampled)
+        .read(res.depth, Access::Sampled)
+        .record([this, &settings](VkCommandBuffer cmd) { recordIndirect(cmd, settings); });
+    if (ao)
+        indirect.read(res.ao, Access::Sampled);
+
+    if (not d_hasLake or not settings.water)
+        return;
+    RenderGraph::PassBuilder waves = d_graph.addPass("Waves", PassType::Compute);
+    for (ImageHandle const wave : res.waves) // written, and the lower mips by blits
+        waves.modify(wave, Access::StorageReadWrite).modify(wave, Access::TransferWrite);
+    waves.record([this](VkCommandBuffer cmd) { d_waves.record(cmd, d_pipelines.waves); });
+    if (not d_waterVisible and not d_cameraUnderwater)
+        return;
+
+    // The water refracts the finished scene, so it reads a copy of the image it draws into.
+    d_graph.addPass("Scene copy", PassType::Transfer)
+        .read(res.hdr, Access::TransferRead)
+        .write(res.sceneCopy, Access::TransferWrite)
+        .record([this](VkCommandBuffer cmd) { recordSceneCopy(cmd); });
+    RenderGraph::PassBuilder water = d_graph.addPass("Water", PassType::Graphics);
+    readSceneInputs(water, res, settings);
+    water.modify(res.hdr, Access::ColorAttachment)
+        .read(res.sceneCopy, Access::Sampled)
+        .read(res.depth, Access::Sampled)
+        .record([this, &frame](VkCommandBuffer cmd) { recordWater(cmd, frame); });
+    for (ImageHandle const wave : res.waves)
+        water.read(wave, Access::Sampled);
+    if (d_waterReflectionVisible)
+        water.read(res.waterReflection.color, Access::Sampled)
+            .read(res.waterReflection.depth, Access::Sampled);
+}
+
+// Exposure, bloom, the final image, and what the CPU reads back.
+void Renderer::addOutputPasses(
+    FrameResources const &res, Frame const &frame, FrameInput const &input, uint32_t imageIndex)
+{
+    RenderSettings const &settings = *input.settings;
+    bool const retro = retroFrame(settings); // retro light is display-ready already
+    if (not retro)
+        d_graph.addPass("Exposure", PassType::Compute)
+            .read(res.hdr, Access::Sampled)
+            .read(res.depth, Access::Sampled)
+            .modify(res.exposure, Access::StorageReadWrite)
+            .modify(res.exposure, Access::TransferRead)
+            .write(res.exposureReadback, Access::TransferWrite)
+            .record([this, &frame, &input](VkCommandBuffer cmd)
+                    { recordExposure(cmd, frame, input); });
+    bool const bloom = settings.bloom and not retro;
+    if (bloom)
+        d_graph.addPass("Bloom", PassType::Compute)
+            .read(res.hdr, Access::Sampled)
+            .write(res.bloom, Access::StorageReadWrite) // each mip reads the one before
+            .record([this](VkCommandBuffer cmd) { recordBloom(cmd); });
+
+    RenderGraph::PassBuilder output = d_graph.addPass("Present + UI", PassType::Graphics);
+    output.read(res.hdr, Access::Sampled)
+        .read(res.exposure, Access::StorageRead)
+        .write(res.swapchain, Access::ColorAttachment)
+        .record([this, &input, imageIndex](VkCommandBuffer cmd)
+                { recordPresentPass(cmd, input, imageIndex); });
+    if (bloom)
+        output.read(res.bloom, Access::Sampled);
+    if (aoEnabled(settings) and (settings.debugView == DebugView::AmbientOcclusion or
+                                 settings.debugView == DebugView::BounceLight))
+        output.read(res.ao, Access::Sampled).read(res.depth, Access::Sampled);
+
+    BufferHandle capture;
+    if (input.capturePath)
+    {
+        VkExtent2D const extent = d_swapchain->extent();
+        VkDeviceSize const size = VkDeviceSize{extent.width} * extent.height * 4;
+        if (d_captureBuffer.size != size)
+        {
+            d_graph.waitIdle();
+            d_graph.forget(d_captureBuffer.buffer);
+            d_context.destroyBuffer(d_captureBuffer);
+            d_captureBuffer = d_context.createBuffer(
+                size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback);
+        }
+        capture = d_graph.importBuffer(
+            "Screenshot", {.buffer = d_captureBuffer.buffer, .persistent = true});
+        d_graph.addPass("Screenshot", PassType::Transfer)
+            .read(res.swapchain, Access::TransferRead)
+            .write(capture, Access::TransferWrite)
+            .record([this, imageIndex](VkCommandBuffer cmd) { recordCapture(cmd, imageIndex); });
+    }
+    // Make what the CPU reads after the frame visible to it (no commands of its own).
+    RenderGraph::PassBuilder readback = d_graph.addPass("CPU readback", PassType::Transfer);
+    readback.read(capture, Access::HostRead).sideEffects();
+    if (not retro)
+        readback.read(res.exposureReadback, Access::HostRead);
+    // Hand the image to the display (a layout change, no commands of its own).
+    d_graph.addPass("Present", PassType::Graphics).read(res.swapchain, Access::Present).sideEffects();
 }
 
 void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
@@ -1777,22 +1958,11 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
 {
     ZoneScoped;
     d_shadowDraws = 0;
-    imageBarrier(
-        cmd,
-        d_shadowMap.image,
-        VK_IMAGE_ASPECT_DEPTH_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // previous frame's shadow lookups
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-
+    VkImageLayout const layout = d_graph.layout(d_shadowMap.image);
     for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
     {
-        VkRenderingAttachmentInfo const depth =
-            depthAttachment(d_shadowLayerViews[cascade], VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
+        VkRenderingAttachmentInfo const depth = depthAttachment(
+            d_shadowLayerViews[cascade], layout, VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
         VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, {kShadowResolution, kShadowResolution}};
         rendering.layerCount = 1;
@@ -1809,19 +1979,7 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
             cascade);
         vkCmdEndRendering(cmd);
     }
-
-    imageBarrier(
-        cmd,
-        d_shadowMap.image,
-        VK_IMAGE_ASPECT_DEPTH_BIT,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
-
 // A planar reflection: the scene from a mirrored camera (whose constants are in
 // frame.sceneData), into `targets`. The mirror glass itself is left out, and so is the water.
 void Renderer::recordReflection(
@@ -1834,40 +1992,15 @@ void Renderer::recordReflection(
     bool grass)
 {
     ZoneScoped;
-    for (Image const *image :
-         {&targets.color, &targets.discard[0], &targets.discard[1], &targets.discard[2]})
-        imageBarrier(
-            cmd,
-            image->image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    constexpr VkPipelineStageFlags2 kDepthStages =
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-    imageBarrier(
-        cmd,
-        targets.depth.image,
-        VK_IMAGE_ASPECT_DEPTH_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        kDepthStages | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // and last frame's water
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        kDepthStages,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = targets.colorTarget;
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.imageLayout = d_graph.layout(targets.color.image);
     color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     bool const blurred = targets.color.mipLevels > 1; // the water's: its depth is read too
     VkRenderingAttachmentInfo const depth = depthAttachment(
         targets.depth.view,
+        d_graph.layout(targets.depth.image),
         blurred ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
         0.0f);
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -1877,6 +2010,7 @@ void Renderer::recordReflection(
     for (size_t idx = 1; idx != colors.size(); ++idx)
     {
         colors[idx].imageView = targets.discard[idx - 1].view;
+        colors[idx].imageLayout = d_graph.layout(targets.discard[idx - 1].image);
         colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     }
     rendering.colorAttachmentCount = static_cast<uint32_t>(colors.size());
@@ -1892,88 +2026,32 @@ void Renderer::recordReflection(
         cmd, frame, input, d_pipelines.mesh, d_pipelines.skinned, viewProj, kCascadeCount + 1);
     // The blades the main camera kept: the reflection mostly shows the same shore, further away
     // than the nearest, densest ring (half the cost of the reflection).
-    if (grass and frame.grassCommands.buffer)
+    if (grass)
         recordGrass(cmd, frame, *input.settings, 1);
     vkCmdEndRendering(cmd);
-    if (blurred)
-    {
-        generateMips(cmd, targets.color);
-        imageBarrier(
-            cmd,
-            targets.depth.image,
-            VK_IMAGE_ASPECT_DEPTH_BIT,
-            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            kDepthStages,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        return;
-    }
-    imageBarrier(
-        cmd,
-        targets.color.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
-
 void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
 {
     ZoneScoped;
     RenderSettings const &settings = *input.settings;
     VkExtent2D const extent = d_swapchain->extent();
 
-    for (VkImage image :
-         {d_hdrTarget.image,
-          d_indirectDiffuse.image,
-          d_indirectSpecular.image,
-          d_indirectReflectance.image})
-        imageBarrier(
-            cmd,
-            image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    imageBarrier(
-        cmd,
-        d_depthTarget.image,
-        VK_IMAGE_ASPECT_DEPTH_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-
     // The sky covers every pixel, so nothing needs clearing. Reserve the other attachments for
     // indirect light and reflectance (SceneOutput in shaders/lighting.slang).
     std::array<VkRenderingAttachmentInfo, 4> colors{};
-    std::array<VkImageView, 4> const views{
-        d_hdrTarget.view,
-        d_indirectDiffuse.view,
-        d_indirectSpecular.view,
-        d_indirectReflectance.view};
+    std::array<Image const *, 4> const targets{
+        &d_hdrTarget, &d_indirectDiffuse, &d_indirectSpecular, &d_indirectReflectance};
     for (size_t idx = 0; idx != colors.size(); ++idx)
     {
         colors[idx].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        colors[idx].imageView = views[idx];
-        colors[idx].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colors[idx].imageView = targets[idx]->view;
+        colors[idx].imageLayout = d_graph.layout(targets[idx]->image);
         colors[idx].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
     // Reverse-Z: 0 is infinitely far away. Depth is kept for ambient occlusion.
-    VkRenderingAttachmentInfo const depth =
-        depthAttachment(d_depthTarget.view, VK_ATTACHMENT_STORE_OP_STORE, 0.0f);
+    VkRenderingAttachmentInfo const depth = depthAttachment(
+        d_depthTarget.view, d_graph.layout(d_depthTarget.image), VK_ATTACHMENT_STORE_OP_STORE, 0.0f);
 
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
@@ -1990,57 +2068,19 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
     vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
 
+    bool const wireframe = settings.wireframe and d_pipelines.meshWireframe;
     d_sceneDraws = recordDraws(
         cmd,
         frame,
         input,
-        settings.wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
-        settings.wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
+        wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
+        wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
         d_viewProj,
         kCascadeCount);
-    markPassEnd(cmd, Pass::Scene);
-    if (settings.grass and frame.grassCommands.buffer)
+    if (settings.grass and d_grassHeights.buffer and frame.grassCommands.buffer)
         recordGrass(cmd, frame, settings);
-    markPassEnd(cmd, Pass::Grass);
-
     vkCmdEndRendering(cmd);
-
-    // The HDR scene is read and written by the indirect light pass, then read by bloom and present.
-    imageBarrier(
-        cmd,
-        d_hdrTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    for (VkImage image :
-         {d_indirectDiffuse.image, d_indirectSpecular.image, d_indirectReflectance.image})
-        imageBarrier(
-            cmd,
-            image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    imageBarrier(
-        cmd,
-        d_depthTarget.image,
-        VK_IMAGE_ASPECT_DEPTH_BIT,
-        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
-
 uint32_t Renderer::recordDraws(
     VkCommandBuffer cmd,
     Frame const &frame,
@@ -2106,49 +2146,57 @@ uint32_t Renderer::recordDraws(
     return drawn;
 }
 
-void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSettings const &settings)
+// Makes room for every cell of every ring (only when the density grows, e.g. in the dev panel).
+void Renderer::prepareGrassBuffers(RenderSettings const &settings)
+{
+    if (not settings.grass or not d_grassHeights.buffer)
+        return;
+    uint32_t capacity = 0;
+    for (GrassRing const &ring : kGrassRings)
+    {
+        GrassRingLayout const layout = grassRingLayout(ring, settings.grassDensity);
+        capacity += layout.cells * layout.cells;
+    }
+    if (capacity <= d_grassCapacity)
+        return;
+    d_graph.waitIdle();
+    for (Frame &each : d_frames)
+    {
+        d_graph.forget(each.grassBlades.buffer);
+        d_graph.forget(each.grassCommands.buffer);
+        d_context.destroyBuffer(each.grassBlades);
+        d_context.destroyBuffer(each.grassCommands);
+        each.grassBlades = d_context.createBuffer(
+            capacity * kBladeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
+        each.grassCommands = d_context.createBuffer(
+            kGrassRings.size() * sizeof(VkDrawIndirectCommand),
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            MemoryUsage::GpuOnly);
+    }
+    d_grassCapacity = capacity;
+}
+
+void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
     std::array<GrassRingLayout, kGrassRings.size()> layouts{};
-    uint32_t capacity = 0;
     for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
-    {
         layouts[idx] = grassRingLayout(kGrassRings[idx], settings.grassDensity);
-        capacity += layouts[idx].cells * layouts[idx].cells;
-    }
-
-    // Room for every cell of every ring (only when density grows, e.g. from the dev panel).
-    if (capacity > d_grassCapacity)
-    {
-        d_context.waitIdle();
-        for (Frame &each : d_frames)
-        {
-            d_context.destroyBuffer(each.grassBlades);
-            d_context.destroyBuffer(each.grassCommands);
-            each.grassBlades = d_context.createBuffer(
-                capacity * kBladeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
-            each.grassCommands = d_context.createBuffer(
-                kGrassRings.size() * sizeof(VkDrawIndirectCommand),
-                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                MemoryUsage::GpuOnly);
-        }
-        d_grassCapacity = capacity;
-    }
 
     // Reset the draws: blade shape per ring, no blades yet.
     std::array<VkDrawIndirectCommand, kGrassRings.size()> commands{};
     for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
         commands[idx] = {6 * layouts[idx].segments - 3, 0, 0, 0}; // quads per segment + tip
     vkCmdUpdateBuffer(cmd, frame.grassCommands.buffer, 0, sizeof(commands), commands.data());
-    // Culling only updates instance counts; indirect draws read the fields set by the reset too.
+    // Culling counts the blades up from the reset (inside this pass: the graph only orders
+    // passes).
     memoryBarrier(
         cmd,
         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
         VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
-            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.grassCulling);
     VkDeviceSize offset = 0;
@@ -2172,15 +2220,7 @@ void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSetti
         vkCmdDispatch(cmd, (cellCount + 63) / 64, 1, 1);
         offset += cellCount;
     }
-
-    memoryBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
-        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
-
 void Renderer::recordGrass(
     VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings, size_t firstRing)
 {
@@ -2223,17 +2263,6 @@ void Renderer::recordAmbientOcclusion(
 {
     ZoneScoped;
     VkExtent2D const extent = d_aoTarget.extent;
-    imageBarrier(
-        cmd,
-        d_aoTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
     bool const bitmask = settings.aoMethod == AoMethod::VisibilityBitmask;
     AoPush const push{
         frame.sceneData.address,
@@ -2254,19 +2283,7 @@ void Renderer::recordAmbientOcclusion(
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
-
-    imageBarrier(
-        cmd,
-        d_aoTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
-
 // Adds the sky light onto the HDR scene, occluded by the AO; see shaders/indirect.slang.
 void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &settings)
 {
@@ -2288,42 +2305,13 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
-    computeBarrier(
-        cmd,
-        d_hdrTarget.image,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
-
 // The lake: this frame's waves, then the water surface over a copy of the finished scene (it
 // refracts what lies below, so it can't render into the image it reads).
-void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
+// The copy of the finished scene the water refracts (a pass can't read the image it draws into).
+void Renderer::recordSceneCopy(VkCommandBuffer cmd)
 {
-    ZoneScoped;
-    d_waves.record(cmd, d_pipelines.waves);
-    if (not d_waterVisible and not d_cameraUnderwater)
-        return;
-
     VkExtent2D const extent = d_hdrTarget.extent;
-    imageBarrier(
-        cmd,
-        d_hdrTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_TRANSFER_READ_BIT);
-    imageBarrier(
-        cmd,
-        d_sceneCopy.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // last frame's water
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_TRANSFER_WRITE_BIT);
     VkImageCopy region{};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -2331,35 +2319,21 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
     vkCmdCopyImage(
         cmd,
         d_hdrTarget.image,
-        VK_IMAGE_LAYOUT_GENERAL,
+        d_graph.layout(d_hdrTarget.image),
         d_sceneCopy.image,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        d_graph.layout(d_sceneCopy.image),
         1,
         &region);
-    imageBarrier(
-        cmd,
-        d_sceneCopy.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    imageBarrier(
-        cmd,
-        d_hdrTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
 
+// The lake's surface (and, under water, the water in front of everything) over the scene.
+void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
+{
+    ZoneScoped;
+    VkExtent2D const extent = d_hdrTarget.extent;
     VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = d_hdrTarget.view;
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.imageLayout = d_graph.layout(d_hdrTarget.image);
     color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -2401,69 +2375,13 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
         vkCmdDrawIndexed(cmd, d_waterIndexCount, 1, 0, 0, 0);
     }
     vkCmdEndRendering(cmd);
-
-    // Back to how bloom and the present pass read it.
-    imageBarrier(
-        cmd,
-        d_hdrTarget.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
-void Renderer::markPassEnd(VkCommandBuffer cmd, Pass pass)
-{
-    vkCmdWriteTimestamp2(
-        cmd,
-        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        d_timestampPool,
-        d_timestampBase + static_cast<uint32_t>(pass) + 1);
-}
 
-void Renderer::readPassTimings(uint32_t slot)
-{
-    std::array<uint64_t, kTimestampsPerFrame> timestamps{};
-    if (vkGetQueryPoolResults(
-            d_context.device(),
-            d_timestampPool,
-            slot * kTimestampsPerFrame,
-            kTimestampsPerFrame,
-            sizeof(timestamps),
-            timestamps.data(),
-            sizeof(uint64_t),
-            VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
-        return;
-    float const toMs = d_context.properties().limits.timestampPeriod / 1e6f;
-    for (size_t idx = 0; idx != kPassCount; ++idx)
-        d_passTimings[idx].milliseconds =
-            static_cast<float>(timestamps[idx + 1] - timestamps[idx]) * toMs;
-    d_gpuFrameMs = static_cast<float>(timestamps[kPassCount] - timestamps[0]) * toMs;
-}
-
-void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+// The atmosphere's lookup tables: transmittance first, since the sky view reads it.
+void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame)
 {
     ZoneScoped;
-    for (VkImage image :
-         {d_transmittanceLut.image,
-          d_skyViewLut.image,
-          d_cloudTarget.image,
-          d_cloudShadow.image,
-          d_cloudEnvironment.image})
-        imageBarrier(
-            cmd,
-            image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
     auto const lut = [&](VkPipeline pipeline, uint32_t target, VkExtent2D size)
     {
         LutPush const push{frame.sceneData.address, target, size.width, size.height};
@@ -2472,20 +2390,20 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     };
-    VkPipelineStageFlags2 const readers =
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-
-    // Transmittance first: the sky view, the clouds and the scene's sunlight all read it.
     lut(d_pipelines.transmittanceLut, d_transmittanceStorage, kTransmittanceSize);
-    computeBarrier(cmd, d_transmittanceLut.image, readers);
+    computeToCompute(cmd);
     lut(d_pipelines.skyViewLut, d_skyViewStorage, kSkyViewSize);
-    computeBarrier(cmd, d_skyViewLut.image, readers);
+}
 
-    // The clouds themselves, and the shadow they cast on the ground.
-    auto const clouds = [&](VkPipeline pipeline, uint32_t target, VkExtent2D size)
+// The clouds as the camera sees them, the shadow they cast, the clouds in every direction (for
+// the environment map) and, for the water's reflection, the clouds as its camera sees them.
+void Renderer::recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+{
+    ZoneScoped;
+    auto const clouds = [&](VkDeviceAddress scene, uint32_t target, VkExtent2D size)
     {
         CloudPush const push{
-            frame.sceneData.address,
+            scene,
             target,
             d_cloudNoiseIndex,
             d_repeatSamplerIndex,
@@ -2497,55 +2415,35 @@ void Renderer::recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings
              settings.cloudThickness,
              settings.cloudDensity},
             {settings.cloudSpeed, 0.0f, 0.0f, 0.0f}};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     };
-    clouds(d_pipelines.clouds, d_cloudStorage, d_cloudTarget.extent);
-    computeBarrier(cmd, d_cloudTarget.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    clouds(d_pipelines.cloudShadow, d_cloudShadowStorage, kCloudShadowSize);
-    computeBarrier(cmd, d_cloudShadow.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    clouds(d_pipelines.cloudEnvironment, d_cloudEnvironmentStorage, kCloudEnvironmentSize);
-    computeBarrier(cmd, d_cloudEnvironment.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    if (d_waterReflectionVisible) // the clouds once more, as the water reflection's camera sees
-                                  // them
-    {
-        imageBarrier(
-            cmd,
-            d_reflectionClouds.image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        CloudPush push{
-            frame.waterScene.address,
-            d_reflectionCloudStorage,
-            d_cloudNoiseIndex,
-            d_repeatSamplerIndex,
-            d_reflectionClouds.extent.width,
-            d_reflectionClouds.extent.height,
-            0,
-            {settings.cloudCoverage,
-             settings.cloudAltitude,
-             settings.cloudThickness,
-             settings.cloudDensity},
-            {settings.cloudSpeed, 0.0f, 0.0f, 0.0f}};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.clouds);
-        vkCmdPushConstants(
-            cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, (push.width + 7) / 8, (push.height + 7) / 8, 1);
-        computeBarrier(cmd, d_reflectionClouds.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    }
-    recordEnvironment(cmd, frame); // needs the sky view and the clouds
+    VkDeviceAddress const scene = frame.sceneData.address;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.clouds);
+    clouds(scene, d_cloudStorage, d_cloudTarget.extent);
+    if (d_waterReflectionVisible)
+        clouds(frame.waterScene.address, d_reflectionCloudStorage, d_reflectionClouds.extent);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.cloudShadow);
+    clouds(scene, d_cloudShadowStorage, kCloudShadowSize);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.cloudEnvironment);
+    clouds(scene, d_cloudEnvironmentStorage, kCloudEnvironmentSize);
 }
 
+// The split-sum BRDF table (shaders/environment.slang); only when the shaders changed.
+void Renderer::recordBrdfLut(VkCommandBuffer cmd)
+{
+    EnvironmentPush const push{0, 0, d_brdfLutStorage, 0, kBrdfLutSize, 0.0f};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.brdfLut);
+    vkCmdPushConstants(
+        cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, (kBrdfLutSize + 7) / 8, (kBrdfLutSize + 7) / 8, 1);
+}
+// Image-based lighting from this frame's sky; see shaders/environment.slang.
 // Image-based lighting from this frame's sky; see shaders/environment.slang.
 void Renderer::recordEnvironment(VkCommandBuffer cmd, Frame const &frame)
 {
+    ZoneScoped;
     auto const dispatch = [&](VkPipeline pipeline, EnvironmentPush const &push, uint32_t groups)
     {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -2554,40 +2452,6 @@ void Renderer::recordEnvironment(VkCommandBuffer cmd, Frame const &frame)
         vkCmdDispatch(cmd, groups, groups, 1);
     };
     auto const groupsFor = [](uint32_t size) { return (size + 7) / 8; };
-    VkPipelineStageFlags2 const readers =
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-
-    if (d_brdfLutStale)
-    {
-        imageBarrier(
-            cmd,
-            d_brdfLut.image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        dispatch(
-            d_pipelines.brdfLut,
-            {0, 0, d_brdfLutStorage, 0, kBrdfLutSize, 0.0f},
-            groupsFor(kBrdfLutSize));
-        computeBarrier(cmd, d_brdfLut.image, readers);
-        d_brdfLutStale = false;
-    }
-
-    for (VkImage image : {d_environment.image, d_skyIrradiance.image})
-        imageBarrier(
-            cmd,
-            image,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
     VkDeviceAddress const scene = frame.sceneData.address;
     dispatch(
@@ -2599,7 +2463,7 @@ void Renderer::recordEnvironment(VkCommandBuffer cmd, Frame const &frame)
          kEnvironmentSize,
          0.0f},
         groupsFor(kEnvironmentSize));
-    computeBarrier(cmd, d_environment.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    computeToCompute(cmd);
 
     // Every further mip and the irradiance read only mip 0, so they can run without barriers.
     for (uint32_t mip = 1; mip != kEnvironmentMips; ++mip)
@@ -2622,8 +2486,6 @@ void Renderer::recordEnvironment(VkCommandBuffer cmd, Frame const &frame)
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(irradiance), &irradiance);
     vkCmdDispatch(cmd, 1, 1, 1); // one group of 64 threads sums all samples
-    computeBarrier(cmd, d_environment.image, readers);
-    computeBarrier(cmd, d_skyIrradiance.image, readers);
 }
 
 // Meters the finished HDR scene and eases the exposure towards it (shaders/exposure.slang), then
@@ -2635,14 +2497,6 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
     float const deltaTime = std::clamp(input.time - d_lastTime, 0.0f, 0.25f);
     d_lastTime = input.time;
 
-    // The previous frame's present pass and copy read the state this pass rewrites.
-    memoryBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-            VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     ExposurePush const push{
         d_exposure.address,
         d_hdrTextureIndex,
@@ -2661,23 +2515,15 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, 1, 1, 1);
-    memoryBarrier(
+    memoryBarrier( // within the pass: the copy reads what the dispatch wrote
         cmd,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
-
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_READ_BIT);
     VkBufferCopy const region{.size = sizeof(ExposureState)};
     vkCmdCopyBuffer(cmd, d_exposure.buffer, frame.exposure.buffer, 1, &region);
-    memoryBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_HOST_BIT,
-        VK_ACCESS_2_HOST_READ_BIT);
 }
-
 // Picks this frame's pre-exposure: with auto exposure, what the GPU settled on the last time this
 // frame slot ran (two frames ago); otherwise the manual exposure.
 void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
@@ -2712,17 +2558,6 @@ void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
 void Renderer::recordBloom(VkCommandBuffer cmd)
 {
     ZoneScoped;
-    imageBarrier(
-        cmd,
-        d_bloom.image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, // previous frame's present pass
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-
     auto dispatch = [&](VkPipeline pipeline, uint32_t source, uint32_t mip, uint32_t mode)
     {
         uint32_t const width = std::max(1u, d_bloom.extent.width >> mip);
@@ -2733,7 +2568,7 @@ void Renderer::recordBloom(VkCommandBuffer cmd)
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
-        computeBarrier(cmd, d_bloom.image, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+        computeToCompute(cmd); // the next step reads this mip
     };
 
     // Down: each mip is a filtered, half-size copy of the one above (the first from the scene).
@@ -2746,30 +2581,16 @@ void Renderer::recordBloom(VkCommandBuffer cmd)
     // Up: add each smaller, blurrier mip onto the next larger one; mip 0 ends up with all of them.
     for (uint32_t mip = kBloomMips - 1; mip-- != 0;)
         dispatch(d_pipelines.bloomUpsample, d_bloomTextures[mip + 1], mip, 2);
-
-    computeBarrier(cmd, d_bloom.image, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
-
 void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex)
 {
     ZoneScoped;
     RenderSettings const &settings = *input.settings;
     VkExtent2D const extent = d_swapchain->extent();
 
-    imageBarrier(
-        cmd,
-        d_swapchain->image(imageIndex),
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-
     VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = d_swapchain->view(imageIndex);
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.imageLayout = d_graph.layout(d_swapchain->image(imageIndex));
     color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
@@ -2783,10 +2604,11 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
 
     bool const unormSwapchain = d_swapchain->format() == VK_FORMAT_B8G8R8A8_UNORM or
         d_swapchain->format() == VK_FORMAT_R8G8B8A8_UNORM;
+    // The AO views need this frame's AO (not computed in some modes, e.g. Retro).
     int aoMode = 0;
-    if (settings.ambientOcclusion and settings.debugView == DebugView::AmbientOcclusion)
+    if (aoEnabled(settings) and settings.debugView == DebugView::AmbientOcclusion)
         aoMode = 2;
-    if (settings.ambientOcclusion and settings.debugView == DebugView::BounceLight)
+    if (aoEnabled(settings) and settings.debugView == DebugView::BounceLight)
         aoMode = 3;
     PresentPush const push{
         d_exposure.address,
@@ -2813,89 +2635,19 @@ void Renderer::recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, u
     if (input.overlay)
         input.overlay(cmd);
     vkCmdEndRendering(cmd);
-
-    if (input.capturePath)
-        return; // recordCapture moves the image to the present layout
-    imageBarrier(
-        cmd,
-        d_swapchain->image(imageIndex),
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_NONE,
-        VK_ACCESS_2_NONE);
 }
-
 void Renderer::recordCapture(VkCommandBuffer cmd, uint32_t imageIndex)
 {
     VkExtent2D const extent = d_swapchain->extent();
     VkImage const image = d_swapchain->image(imageIndex);
-    VkDeviceSize const size = VkDeviceSize{extent.width} * extent.height * 4;
-    if (d_captureBuffer.size != size)
-    {
-        d_context.destroyBuffer(d_captureBuffer);
-        d_captureBuffer =
-            d_context.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback);
-    }
-    imageBarrier(
-        cmd,
-        image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_TRANSFER_READ_BIT);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {extent.width, extent.height, 1};
     vkCmdCopyImageToBuffer(
-        cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d_captureBuffer.buffer, 1, &region);
-    imageBarrier(
-        cmd,
-        image,
-        VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_PIPELINE_STAGE_2_COPY_BIT,
-        VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_NONE,
-        VK_ACCESS_2_NONE);
+        cmd, image, d_graph.layout(image), d_captureBuffer.buffer, 1, &region);
 }
-
-void Renderer::submitAndPresent(
-    VkCommandBuffer cmd, Frame const &frame, uint32_t imageIndex, FrameInput const &input)
+void Renderer::present(uint32_t imageIndex, FrameInput const &input)
 {
-    // Wait for the swapchain image, signal "render finished" + the frame timeline.
-    VkSemaphoreSubmitInfo waitInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .semaphore = frame.imageAvailable,
-        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT};
-    std::array<VkSemaphoreSubmitInfo, 2> signalInfos{{
-        {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-         .semaphore = d_swapchain->renderFinished(imageIndex),
-         .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-        {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-         .semaphore = d_frameTimeline,
-         .value = d_frameNumber,
-         .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-    }};
-    VkCommandBufferSubmitInfo cmdInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd};
-    VkSubmitInfo2 submit{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-    submit.waitSemaphoreInfoCount = 1;
-    submit.pWaitSemaphoreInfos = &waitInfo;
-    submit.commandBufferInfoCount = 1;
-    submit.pCommandBufferInfos = &cmdInfo;
-    submit.signalSemaphoreInfoCount = static_cast<uint32_t>(signalInfos.size());
-    submit.pSignalSemaphoreInfos = signalInfos.data();
-    auto clock = std::chrono::steady_clock::now();
-    VK_CHECK(vkQueueSubmit2(d_context.graphicsQueue(), 1, &submit, VK_NULL_HANDLE));
-    d_cpuTimings[3].milliseconds = lap(clock);
-
     VkSemaphore const renderFinished = d_swapchain->renderFinished(imageIndex);
     VkSwapchainKHR const swapchainHandle = d_swapchain->handle();
     VkPresentInfoKHR present{.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -2905,7 +2657,6 @@ void Renderer::submitAndPresent(
     present.pSwapchains = &swapchainHandle;
     present.pImageIndices = &imageIndex;
     VkResult const result = vkQueuePresentKHR(d_context.graphicsQueue(), &present);
-    d_cpuTimings[4].milliseconds = lap(clock);
     if (result == VK_ERROR_OUT_OF_DATE_KHR or result == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, input.settings->vsync);
     else if (result != VK_SUCCESS)

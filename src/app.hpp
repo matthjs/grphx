@@ -18,6 +18,7 @@ enum class WindowMode : int
 struct AppOptions
 {
     bool validation = true;
+    bool syncValidation = false; // also check barriers (slow)
     bool devModeVisible = false;
     // Automation (used for testing and screenshots): quit after N frames, optionally saving the
     // last one.
@@ -46,6 +47,14 @@ struct AppOptions
     std::optional<int> shadingStyle;
     // Initial sun height above the horizon in degrees (e.g. a few degrees for a sunset).
     std::optional<float> sunElevation;
+    // Every frame advances the game by exactly 1/60 s, so captures are reproducible.
+    bool fixedTimestep = false;
+    // Render graph switches (also in dev mode), for comparing and debugging.
+    std::optional<bool> asyncCompute; // default: on if the GPU has a compute-only queue
+    bool passCulling = true;
+    bool fullBarriers = false;
+    // The display (1 = first) to open the window on; the primary display if not set.
+    std::optional<int> display;
 };
 
 int run(AppOptions const &options);

@@ -180,6 +180,7 @@ void DevUI::frameStatsPanel(DevModeState &state)
     if (not ImGui::CollapsingHeader("Performance", ImGuiTreeNodeFlags_DefaultOpen))
         return;
     frameTimings(state);
+    renderGraphPanel(state);
     ImGui::Checkbox("VSync", &state.settings.vsync);
     ImGui::SameLine();
     if (ImGui::Button("Screenshot (F12)"))
@@ -207,7 +208,40 @@ void DevUI::frameTimings(DevModeState const &state) const
         33.3f,
         {-1, 50});
     for (gfx::PassTiming const &pass : state.passTimings)
-        ImGui::Text("  %-18s %6.3f ms", pass.name, pass.milliseconds);
+        ImGui::Text(
+            "  %-22s %6.3f ms%s", pass.name, pass.milliseconds, pass.async ? "  (async)" : "");
+}
+
+// The render graph's switches, and what it did last frame (see gfx/render_graph.hpp).
+void DevUI::renderGraphPanel(DevModeState &state)
+{
+    if (not state.graph or not ImGui::TreeNode("Render graph"))
+        return;
+    gfx::RenderGraph &graph = *state.graph;
+    gfx::RenderGraphOptions &options = graph.options();
+    ImGui::BeginDisabled(not graph.hasAsyncQueue());
+    ImGui::Checkbox("Async compute", &options.asyncCompute);
+    ImGui::EndDisabled();
+    if (not graph.hasAsyncQueue())
+        ImGui::TextDisabled("(no second queue on this GPU)");
+    ImGui::Checkbox("Cull unused passes", &options.cullPasses);
+    ImGui::Checkbox("Full barriers (debug)", &options.fullBarriers);
+    ImGui::Text(
+        "Image layouts: %s",
+        graph.unifiedLayouts() ? "unified (GENERAL)" : "tracked per use");
+    gfx::RenderGraphStats const &stats = graph.stats();
+    ImGui::Text(
+        "%u passes (%u async, %u culled), %u submits",
+        stats.passes,
+        stats.asyncPasses,
+        stats.culled,
+        stats.submits);
+    ImGui::Text(
+        "%u barriers, %u image/buffer barriers, %u queue transfers",
+        stats.barriers,
+        stats.imageBarriers,
+        stats.queueTransfers);
+    ImGui::TreePop();
 }
 
 void DevUI::renderingPanel(DevModeState &state)

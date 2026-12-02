@@ -127,10 +127,17 @@ class WaveSimulation
             glm::vec3 center,
             std::span<WaterBody const> bodies,
             float waterLevel);
-        // Records this frame's simulation; afterwards the textures are readable by shaders.
+        // Records this frame's simulation. Barriers between it and the passes that read the
+        // outputs are the render graph's; only those between its own steps are recorded here.
         void record(VkCommandBuffer cmd, WavePipelines const &pipelines);
 
         WaveTextures const &textures() const { return d_textures; }
+        // The images other passes read (for the render graph): displacement, derivatives,
+        // moments and the ripple field, whose older states the next frame reads again.
+        std::array<VkImage, 4> outputs() const
+        {
+            return {d_displacement.image, d_derivatives.image, d_moments.image, d_ripples.image};
+        }
 
     private:
         uint32_t addLayerStorage(Image const &image, uint32_t layers);

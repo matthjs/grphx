@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace grphx::gfx
 {
@@ -29,7 +30,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 
 } // namespace
 
-Context::Context(SDL_Window *window, bool enableValidation)
+Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
 {
     // --- Instance ---
     Uint32 sdlExtensionCount = 0;
@@ -39,8 +40,11 @@ Context::Context(SDL_Window *window, bool enableValidation)
     instanceBuilder.set_app_name("grphx").set_engine_name("grphx").require_api_version(1, 4, 0);
     for (Uint32 idx = 0; idx < sdlExtensionCount; ++idx)
         instanceBuilder.enable_extension(sdlExtensions[idx]);
-    if (enableValidation)
+    if (enableValidation or syncValidation)
         instanceBuilder.request_validation_layers(true).set_debug_callback(debugCallback);
+    if (syncValidation)
+        instanceBuilder.add_validation_feature_enable(
+            VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT);
 
     auto instanceResult = instanceBuilder.build();
     if (not instanceResult)
@@ -81,7 +85,6 @@ Context::Context(SDL_Window *window, bool enableValidation)
 
     VkPhysicalDeviceFeatures features{};
     features.shaderInt64 = VK_TRUE;      // needed for GPU pointers
-    features.fillModeNonSolid = VK_TRUE; // wireframe debug view
     features.samplerAnisotropy = VK_TRUE;
     features.shaderStorageImageWriteWithoutFormat = VK_TRUE; // compute writes to any format
 
@@ -107,6 +110,23 @@ Context::Context(SDL_Window *window, bool enableValidation)
     d_properties12.pNext = nullptr;
     d_gpuName = d_properties.deviceName;
 
+    // Optional: line fill for the wireframe debug view (e.g. not on KosmicKrisp).
+    VkPhysicalDeviceFeatures lines{};
+    lines.fillModeNonSolid = VK_TRUE;
+    d_wireframe = d_vkbPhysicalDevice.enable_features_if_present(lines);
+
+    // Optional: images may stay in the GENERAL layout for every use (the render graph then skips
+    // layout transitions). Compiled in only with Vulkan headers that know the extension.
+#ifdef VK_KHR_unified_image_layouts
+    VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
+    unified.unifiedImageLayouts = VK_TRUE;
+    d_unifiedImageLayouts =
+        d_vkbPhysicalDevice.enable_extension_if_present(
+            VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) and
+        d_vkbPhysicalDevice.enable_extension_features_if_present(unified);
+#endif
+
     // --- Logical d_device + queue ---
     auto deviceResult = vkb::DeviceBuilder{d_vkbPhysicalDevice}.build();
     if (not deviceResult)
@@ -115,6 +135,7 @@ Context::Context(SDL_Window *window, bool enableValidation)
     d_device = d_vkbDevice.device;
     d_graphicsQueue = d_vkbDevice.get_queue(vkb::QueueType::graphics).value();
     d_graphicsQueueFamily = d_vkbDevice.get_queue_index(vkb::QueueType::graphics).value();
+    selectComputeQueue();
 
     // --- Memory d_allocator ---
     VmaAllocatorCreateInfo allocatorInfo{};
@@ -441,6 +462,71 @@ Image Context::createImage(
     return image;
 }
 
+namespace
+{
+
+VkImageCreateInfo imageCreateInfo(ImageSpec const &spec)
+{
+    VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = spec.format;
+    info.extent = {spec.extent.width, spec.extent.height, 1};
+    info.mipLevels = spec.mipLevels;
+    info.arrayLayers = spec.layers;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = spec.usage;
+    return info;
+}
+
+} // namespace
+
+// How much memory (and which alignment and memory types) an image would need.
+VkMemoryRequirements Context::memoryRequirements(ImageSpec const &spec) const
+{
+    VkImageCreateInfo const info = imageCreateInfo(spec);
+    VkDeviceImageMemoryRequirements query{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &info};
+    VkMemoryRequirements2 requirements{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    vkGetDeviceImageMemoryRequirements(d_device, &query, &requirements);
+    return requirements.memoryRequirements;
+}
+
+VmaAllocation Context::allocateShared(VkMemoryRequirements const &requirements)
+{
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    allocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    VmaAllocation memory = nullptr;
+    VK_CHECK(vmaAllocateMemory(d_allocator, &requirements, &allocInfo, &memory, nullptr));
+    return memory;
+}
+
+Image Context::createImageAt(ImageSpec const &spec, VmaAllocation memory, VkDeviceSize offset)
+{
+    VkImageCreateInfo const info = imageCreateInfo(spec);
+    Image image;
+    image.format = spec.format;
+    image.extent = spec.extent;
+    image.mipLevels = spec.mipLevels;
+    VK_CHECK(vmaCreateAliasingImage2(d_allocator, memory, offset, &info, &image.image));
+
+    VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.image = image.image;
+    viewInfo.viewType = spec.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = spec.format;
+    viewInfo.subresourceRange = {spec.aspect, 0, spec.mipLevels, 0, spec.layers};
+    VK_CHECK(vkCreateImageView(d_device, &viewInfo, nullptr, &image.view));
+    return image; // no allocation of its own: destroyImage leaves the memory alone
+}
+
+void Context::freeShared(VmaAllocation &memory)
+{
+    if (memory)
+        vmaFreeMemory(d_allocator, memory);
+    memory = nullptr;
+}
+
 VkImageView Context::createLayerView(Image const &image, VkImageAspectFlags aspect, uint32_t layer)
 {
     VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -478,6 +564,38 @@ void Context::waitIdle() const
 {
     if (d_device)
         vkDeviceWaitIdle(d_device);
+}
+
+// A queue for async compute: from a compute-only family if there is one (it then runs beside
+// graphics work on separate hardware queues), else from any other family that can compute.
+// vk-bootstrap creates one queue in every family.
+void Context::selectComputeQueue()
+{
+    std::vector<VkQueueFamilyProperties> const families = d_vkbPhysicalDevice.get_queue_families();
+    auto const pick = [&](bool computeOnly) -> bool
+    {
+        for (size_t idx = 0; idx != families.size(); ++idx)
+        {
+            VkQueueFlags const flags = families[idx].queueFlags;
+            bool const compute = (flags & VK_QUEUE_COMPUTE_BIT) != 0;
+            bool const graphics = (flags & VK_QUEUE_GRAPHICS_BIT) != 0;
+            if (idx == d_graphicsQueueFamily or not compute or (computeOnly and graphics))
+                continue;
+            d_computeQueueFamily = static_cast<uint32_t>(idx);
+            vkGetDeviceQueue(d_device, d_computeQueueFamily, 0, &d_computeQueue);
+            d_computeTimestamps = families[idx].timestampValidBits != 0;
+            d_computeDedicated = not graphics;
+            return true;
+        }
+        return false;
+    };
+    if (not pick(true))
+        pick(false);
+    if (d_computeQueue)
+        log::info(
+            "Async compute queue: family {}{}",
+            d_computeQueueFamily,
+            d_computeDedicated ? " (compute only)" : " (shares the graphics hardware)");
 }
 
 void memoryBarrier(

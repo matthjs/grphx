@@ -241,14 +241,28 @@ void applyWindowMode(SDL_Window *window, WindowMode mode)
         log::warn("Could not change the window mode: {}", SDL_GetError());
 }
 
+// The display to open the window on: the requested one (1 = first) if it exists, else the primary.
+SDL_DisplayID chooseDisplay(std::optional<int> requested)
+{
+    int count = 0;
+    SDL_DisplayID *displays = SDL_GetDisplays(&count);
+    SDL_DisplayID chosen = SDL_GetPrimaryDisplay();
+    if (displays and requested and *requested >= 1 and *requested <= count)
+        chosen = displays[*requested - 1];
+    else if (requested)
+        log::warn("Display {} not found ({} connected); using the primary display", *requested, count);
+    SDL_free(displays);
+    return chosen;
+}
+
 // The initial window size: 1600x900, scaled down to leave some room on smaller (laptop) screens.
-SDL_Point initialWindowSize()
+SDL_Point initialWindowSize(SDL_DisplayID display)
 {
     constexpr float kWidth = 1600.0f;
     constexpr float kHeight = 900.0f;
     constexpr float kScreenFraction = 0.8f;
     SDL_Rect usable{};
-    if (not SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
+    if (not SDL_GetDisplayUsableBounds(display, &usable))
         return {static_cast<int>(kWidth), static_cast<int>(kHeight)};
     float const scale = std::min(
         {1.0f,
@@ -363,17 +377,29 @@ std::filesystem::path screenshotPath()
 
 int run(AppOptions const &options)
 {
+    // Automated runs (--frames) stay in the background: on macOS the app would otherwise
+    // become the active one and take the focus from whatever the user is doing.
+    if (options.frameLimit)
+        SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     if (not SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         fatal(std::format("SDL_Init failed: {}", SDL_GetError()));
 
-    SDL_Point const windowSize = initialWindowSize();
+    SDL_DisplayID const display = chooseDisplay(options.display);
+    SDL_Point const windowSize = initialWindowSize(display);
+    // Automated runs (--frames) don't take the keyboard focus from whatever the user is doing.
+    SDL_WindowFlags const background =
+        options.frameLimit ? SDL_WINDOW_NOT_FOCUSABLE : SDL_WindowFlags{0};
+    if (options.frameLimit)
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
     SDL_Window *window = SDL_CreateWindow(
         "grphx",
         windowSize.x,
         windowSize.y,
-        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | background);
     if (not window)
         fatal(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
+    SDL_SetWindowPosition(
+        window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
 
     {
         auto startup = std::chrono::steady_clock::now();
@@ -387,9 +413,14 @@ int run(AppOptions const &options)
             startup = now;
         };
 
-        gfx::Context context(window, options.validation);
+        gfx::Context context(window, options.validation, options.syncValidation);
         startupStep("Vulkan context");
         gfx::Renderer renderer(context, windowPixelSize(window), true);
+        gfx::RenderGraphOptions &graphOptions = renderer.graph().options();
+        if (options.asyncCompute)
+            graphOptions.asyncCompute = *options.asyncCompute and renderer.graph().hasAsyncQueue();
+        graphOptions.cullPasses = options.passCulling;
+        graphOptions.fullBarriers = options.fullBarriers;
         startupStep("Renderer + shaders");
         DevUI devUI(
             window, context, renderer.swapchain().format(), renderer.swapchain().imageCount());
@@ -749,7 +780,9 @@ int run(AppOptions const &options)
 
             // Playing: the mouse controls the camera. Dev mode: the mouse is free unless right
             // mouse is held.
-            bool const wantCapture = (not devUI.visible() or mouseLook) and not options.autopilot;
+            // Automated runs (--frames) leave the mouse alone: someone may be working meanwhile.
+            bool const wantCapture = (not devUI.visible() or mouseLook) and
+                not options.autopilot and not options.frameLimit;
             if (wantCapture != mouseCaptured)
             {
                 SDL_SetWindowRelativeMouseMode(window, wantCapture);
@@ -767,8 +800,10 @@ int run(AppOptions const &options)
             uint64_t const nowTicks = SDL_GetTicksNS();
             double const rawSeconds = static_cast<double>(nowTicks - lastTicks) * 1e-9;
             lastTicks = nowTicks;
-            auto const frameSeconds = static_cast<float>(
-                framePacer.step(rawSeconds, refreshSeconds(window, settings.vsync)));
+            auto const frameSeconds = options.fixedTimestep
+                ? 1.0f / 60.0f
+                : static_cast<float>(
+                      framePacer.step(rawSeconds, refreshSeconds(window, settings.vsync)));
             float const dt = std::min(frameSeconds, 1.0f / 20.0f); // avoid huge steps after a hitch
             gameSeconds += frameSeconds;
             auto const time = static_cast<float>(gameSeconds);
@@ -867,6 +902,7 @@ int run(AppOptions const &options)
             devState.frameMs = frameSeconds * 1000.0f;
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devState.passTimings = renderer.passTimings();
+            devState.graph = &renderer.graph();
             devState.ev100 = renderer.ev100();
             devState.meteredEv100 = renderer.meteredEv100();
             devState.shadersCompiling = renderer.shadersCompiling();
@@ -950,6 +986,17 @@ int run(AppOptions const &options)
                     "  exposure: EV100 {:.2f} (scene meters {:.2f})",
                     renderer.ev100(),
                     renderer.meteredEv100());
+                gfx::RenderGraphStats const &graph = renderer.graph().stats();
+                log::info(
+                    "  render graph: {} passes ({} async, {} culled), {} submits, {} barriers "
+                    "({} image/buffer), {} queue transfers",
+                    graph.passes,
+                    graph.asyncPasses,
+                    graph.culled,
+                    graph.submits,
+                    graph.barriers,
+                    graph.imageBarriers,
+                    graph.queueTransfers);
                 cpuProfile.log();
                 for (gfx::PassTiming const &step : renderer.cpuTimings())
                     log::info("    {:<16} {:6.3f} ms", step.name, step.milliseconds);

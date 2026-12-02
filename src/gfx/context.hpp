@@ -38,6 +38,17 @@ struct Image
     uint32_t      mipLevels = 1;
 };
 
+// What an image is, before it has memory: for images that share an allocation (aliasing).
+struct ImageSpec
+{
+    VkExtent2D         extent{};
+    VkFormat           format = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags  usage = 0;
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    uint32_t           layers = 1;
+    uint32_t           mipLevels = 1;
+};
+
 // Owns the core Vulkan objects: instance, surface, GPU, device, queue and memory allocator.
 class Context
 {
@@ -51,6 +62,12 @@ class Context
     VkDevice         d_device = VK_NULL_HANDLE;
     VkQueue          d_graphicsQueue = VK_NULL_HANDLE;
     uint32_t         d_graphicsQueueFamily = 0;
+    VkQueue          d_computeQueue = VK_NULL_HANDLE; // a second queue for async compute, if any
+    uint32_t         d_computeQueueFamily = 0;
+    bool             d_computeTimestamps = false; // its family supports timestamp queries
+    bool             d_computeDedicated = false;  // its family can't do graphics: own hardware
+    bool             d_unifiedImageLayouts = false;
+    bool             d_wireframe = false; // fillModeNonSolid
     VmaAllocator     d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};
@@ -61,7 +78,9 @@ class Context
     VkFence       d_uploadFence = VK_NULL_HANDLE;
 
     public:
-        Context(SDL_Window *window, bool enableValidation);
+        // Synchronization validation also checks barriers (slow; implies validation). With
+        // bindless resources it sees attachments and copies, not what shaders read.
+        Context(SDL_Window *window, bool enableValidation, bool syncValidation = false);
         ~Context();
         Context(Context const &) = delete;
         Context &operator=(Context const &) = delete;
@@ -93,6 +112,11 @@ class Context
             VkImageAspectFlags aspect,
             uint32_t layers = 1,
             uint32_t mipLevels = 1);
+        // Images placed in a shared allocation, which they don't own (render graph aliasing).
+        VkMemoryRequirements memoryRequirements(ImageSpec const &spec) const;
+        VmaAllocation allocateShared(VkMemoryRequirements const &requirements);
+        Image createImageAt(ImageSpec const &spec, VmaAllocation memory, VkDeviceSize offset);
+        void freeShared(VmaAllocation &memory);
         // A 2D view of one layer of an array image (e.g. to render into one shadow cascade).
         VkImageView createLayerView(Image const &image, VkImageAspectFlags aspect, uint32_t layer);
         // A 2D view of one mip level (e.g. one step of the bloom chain).
@@ -107,9 +131,20 @@ class Context
         VkDevice device() const { return d_device; }
         VkQueue graphicsQueue() const { return d_graphicsQueue; }
         uint32_t graphicsQueueFamily() const { return d_graphicsQueueFamily; }
+        // VK_NULL_HANDLE if the device has no queue besides the graphics queue.
+        VkQueue computeQueue() const { return d_computeQueue; }
+        uint32_t computeQueueFamily() const { return d_computeQueueFamily; }
+        bool computeTimestamps() const { return d_computeTimestamps; }
+        bool computeDedicated() const { return d_computeDedicated; }
+        // VK_KHR_unified_image_layouts: images may stay in VK_IMAGE_LAYOUT_GENERAL for every use.
+        bool unifiedImageLayouts() const { return d_unifiedImageLayouts; }
+        bool wireframe() const { return d_wireframe; }
         VkPhysicalDeviceProperties const &properties() const { return d_properties; }
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }
+
+    private:
+        void selectComputeQueue();
 };
 
 // Execution + memory dependency for buffers (and anything else without a layout).

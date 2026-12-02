@@ -18,6 +18,7 @@ void printUsage()
         "Usage: grphx [options]\n"
         "  --no-validation       disable Vulkan validation layers\n"
         "  --validation          enable Vulkan validation layers\n"
+        "  --sync-validation     also validate synchronization (barriers; slow)\n"
         "  --frames <n>          quit after n frames\n"
         "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
         "  --frame-log <file.csv> write every frame's timings (CPU steps and GPU)\n"
@@ -29,6 +30,12 @@ void printUsage()
         "                        5 cloud shadows, 6 white furnace, 7 bounce light\n"
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
+        "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
+        "  --display <n>         open the window on display n (1 = first)\n"
+        "  --async-compute       run passes marked async on a second queue, if there is one\n"
+        "  --no-async-compute    run every pass on the graphics queue\n"
+        "  --no-pass-culling     record passes even if nothing uses their results\n"
+        "  --full-barriers       a full barrier before every pass (debugging)\n"
         "  --start-at-landmark   start next to the tea table\n"
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
@@ -59,6 +66,8 @@ try
             options.validation = false;
         else if (arg == "--validation")
             options.validation = true;
+        else if (arg == "--sync-validation")
+            options.syncValidation = true;
         else if (arg == "--frames" and hasValue)
         {
             std::string_view const value = argv[++idx];
@@ -90,6 +99,18 @@ try
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--shading" and hasValue)
             options.shadingStyle = std::stoi(std::string(argv[++idx]));
+        else if (arg == "--display" and hasValue)
+            options.display = std::stoi(std::string(argv[++idx]));
+        else if (arg == "--async-compute")
+            options.asyncCompute = true;
+        else if (arg == "--no-async-compute")
+            options.asyncCompute = false;
+        else if (arg == "--no-pass-culling")
+            options.passCulling = false;
+        else if (arg == "--full-barriers")
+            options.fullBarriers = true;
+        else if (arg == "--fixed-timestep")
+            options.fixedTimestep = true;
         else if (arg == "--sun-elevation" and hasValue)
             options.sunElevation = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)

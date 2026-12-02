@@ -26,6 +26,7 @@ struct DevModeState
     float                             frameMs = 0.0f; // paced: whole display refreshes with vsync
     float                             gpuFrameMs = 0.0f;
     std::span<gfx::PassTiming const>  passTimings;
+    gfx::RenderGraph                 *graph = nullptr; // its switches and last frame's numbers
     float                             ev100 = 0.0f; // exposure in use
     float                             meteredEv100 = 0.0f; // what the scene asks for
     bool                              autoReloadShaders = true;
@@ -83,6 +84,7 @@ class DevUI
         void noticeOverlay();
         void crosshairOverlay() const;
         void frameTimings(DevModeState const &state) const;
+        void renderGraphPanel(DevModeState &state);
         void renderingPanel(DevModeState &state);
         void cameraPanel(DevModeState &state);
 };

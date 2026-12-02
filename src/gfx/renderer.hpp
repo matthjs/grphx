@@ -3,6 +3,7 @@
 #include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
 #include "gfx/mesh.hpp"
+#include "gfx/render_graph.hpp"
 #include "gfx/render_settings.hpp"
 #include "gfx/shader_compiler.hpp"
 #include "gfx/swapchain.hpp"
@@ -66,13 +67,6 @@ struct Lake
     float     level = 0.0f;
 };
 
-// GPU time of one render pass, measured with timestamp queries.
-struct PassTiming
-{
-    char const *name;
-    float       milliseconds;
-};
-
 class Renderer
 {
     static constexpr uint32_t   kFramesInFlight = 2;
@@ -94,29 +88,8 @@ class Renderer
     static constexpr float      kCloudShadowArea = 6000.0f; // metres covered around the camera
     static constexpr uint32_t   kInvalidIndex = ~0u;
 
-    // Render passes in recording order; a timestamp is written after each.
-    enum class Pass : uint32_t
-    {
-        Sky,
-        Shadows,
-        GrassCulling,
-        Reflections,
-        Scene,
-        Grass,
-        AmbientOcclusion,
-        IndirectLight,
-        Water,
-        Bloom,
-        Present,
-        Count,
-    };
-    static constexpr uint32_t kPassCount = static_cast<uint32_t>(Pass::Count);
-    static constexpr uint32_t kTimestampsPerFrame = kPassCount + 1;
-
     struct Frame
     {
-        VkCommandPool   commandPool = VK_NULL_HANDLE;
-        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         VkSemaphore     imageAvailable = VK_NULL_HANDLE;
         Buffer          sceneData;     // per-frame constants, read by shaders through a GPU pointer
         Buffer          mirrorScene;   // the same, seen by the mirror's camera
@@ -170,6 +143,48 @@ class Renderer
         Image                depth;
     };
 
+    // A planar reflection's images as the render graph knows them this frame.
+    struct ReflectionHandles
+    {
+        ImageHandle                color;
+        std::array<ImageHandle, 3> discard;
+        ImageHandle                depth;
+    };
+
+    // This frame's images and buffers as the render graph knows them. Handles of what doesn't
+    // take part this frame stay invalid; passes ignore those.
+    struct FrameResources
+    {
+        ImageHandle                transmittance;
+        ImageHandle                skyView;
+        ImageHandle                clouds;
+        ImageHandle                cloudShadow;
+        ImageHandle                cloudEnvironment;
+        ImageHandle                cloudNoise;
+        ImageHandle                reflectionClouds;
+        ImageHandle                environment;
+        ImageHandle                skyIrradiance;
+        ImageHandle                brdfLut;
+        ImageHandle                shadowMap;
+        ImageHandle                hdr;
+        ImageHandle                depth;
+        ImageHandle                indirectDiffuse;
+        ImageHandle                indirectSpecular;
+        ImageHandle                indirectReflectance;
+        ImageHandle                ao;
+        ImageHandle                bloom;
+        ImageHandle                sceneCopy;
+        ImageHandle                swapchain;
+        ReflectionHandles          mirror;
+        ReflectionHandles          waterReflection;
+        std::array<ImageHandle, 4> waves; // displacement, derivatives, moments, ripples
+        BufferHandle               grassBlades;
+        BufferHandle               grassCommands;
+        BufferHandle               exposure;
+        BufferHandle               exposureReadback;
+        BufferHandle               capture;
+    };
+
     struct GpuMesh
     {
         Buffer    vertices;
@@ -185,11 +200,10 @@ class Renderer
     ShaderCompiler              d_shaders;
     std::unique_ptr<Swapchain>  d_swapchain;
     WaveSimulation              d_waves;
+    RenderGraph                 d_graph;
 
     std::array<Frame, kFramesInFlight> d_frames{};
-    // value N = frame N finished on the GPU
-    VkSemaphore d_frameTimeline = VK_NULL_HANDLE;
-    uint64_t    d_frameNumber = 0;
+    uint64_t                           d_frameNumber = 0;
 
     // Fixed-size planar reflection, independent of the window resolution.
     // The reflection is rendered at about the size the mirror covers on screen, up to this.
@@ -322,35 +336,18 @@ class Renderer
     std::string                                        d_shaderError;
     std::vector<GpuMesh>                               d_meshes;
 
-    Buffer      d_captureBuffer;
-    VkQueryPool d_timestampPool = VK_NULL_HANDLE;
-    float       d_gpuFrameMs = 0.0f;
-    // first query of the frame being recorded
-    uint32_t                             d_timestampBase = 0;
+    Buffer                               d_captureBuffer;
     glm::mat4                            d_viewProj{1.0f};
     std::array<glm::mat4, kCascadeCount> d_cascadeViewProj{};
     // after frustum culling, for the dev panel
     uint32_t d_sceneDraws = 0;
     uint32_t d_shadowDraws = 0;
-    std::array<PassTiming, kPassCount> d_passTimings{{
-        {"Sky + clouds", 0.0f},
-        {"Shadows", 0.0f},
-        {"Grass culling", 0.0f},
-        {"Reflections", 0.0f},
-        {"Scene", 0.0f},
-        {"Grass", 0.0f},
-        {"Ambient occlusion", 0.0f},
-        {"Indirect light", 0.0f},
-        {"Water", 0.0f},
-        {"Exposure + bloom", 0.0f},
-        {"Present + UI", 0.0f},
-    }};
     // CPU time inside render(), per step (milliseconds, last frame).
     std::array<PassTiming, 5> d_cpuTimings{{
         {"Wait for GPU", 0.0f},
         {"Acquire image", 0.0f},
-        {"Record commands", 0.0f},
-        {"Submit", 0.0f},
+        {"Declare passes", 0.0f},
+        {"Record + submit", 0.0f},
         {"Present", 0.0f},
     }};
 
@@ -378,8 +375,9 @@ class Renderer
         std::string const &shaderError() const { return d_shaderError; }
 
         Swapchain const &swapchain() const { return *d_swapchain; }
-        float gpuFrameMs() const { return d_gpuFrameMs; }
-        std::span<PassTiming const> passTimings() const { return d_passTimings; }
+        float gpuFrameMs() const { return d_graph.gpuFrameMs(); }
+        std::span<PassTiming const> passTimings() const { return d_graph.timings(); }
+        RenderGraph &graph() { return d_graph; }
         std::span<PassTiming const> cpuTimings() const { return d_cpuTimings; }
         // Draw calls in the last frame after frustum culling: camera, and all shadow cascades.
         uint32_t sceneDraws() const { return d_sceneDraws; }
@@ -400,6 +398,25 @@ class Renderer
 
         void updateSceneData(Frame &frame, FrameInput const &input);
         void updateWaterData(SceneData &scene, FrameInput const &input);
+
+        // The frame as render graph passes (see docs/engine/03-vulkan.md and gfx/render_graph).
+        FrameResources importResources(Frame const &frame, uint32_t imageIndex);
+        ReflectionHandles importReflection(char const *name, ReflectionTargets const &targets);
+        void readSceneInputs(
+            RenderGraph::PassBuilder &pass,
+            FrameResources const &res,
+            RenderSettings const &settings) const;
+        void addSkyPasses(FrameResources const &res, Frame const &frame, FrameInput const &input);
+        void addGeometryPasses(
+            FrameResources const &res, Frame const &frame, FrameInput const &input);
+        void addLightingPasses(
+            FrameResources const &res, Frame const &frame, FrameInput const &input);
+        void addOutputPasses(
+            FrameResources const &res,
+            Frame const &frame,
+            FrameInput const &input,
+            uint32_t imageIndex);
+
         void recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         void recordReflection(
             VkCommandBuffer cmd,
@@ -410,9 +427,11 @@ class Renderer
             glm::mat4 const &viewProj,
             bool grass);
         void recordWater(VkCommandBuffer cmd, Frame const &frame);
+        void recordSceneCopy(VkCommandBuffer cmd);
         void createWaterTargets(VkExtent2D extent);
         ReflectionTargets createReflectionTargets(VkExtent2D extent, uint32_t mips);
         void destroyReflectionTargets(ReflectionTargets &targets);
+        void destroyImage(Image &image);
         void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         uint32_t recordDraws(
             VkCommandBuffer cmd,
@@ -422,7 +441,8 @@ class Renderer
             VkPipeline skinnedPipeline,
             glm::mat4 const &viewProj,
             uint32_t cascade);
-        void recordGrassCulling(VkCommandBuffer cmd, Frame &frame, RenderSettings const &settings);
+        void prepareGrassBuffers(RenderSettings const &settings);
+        void recordGrassCulling(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordGrass(
             VkCommandBuffer cmd,
             Frame const &frame,
@@ -436,13 +456,12 @@ class Renderer
         void createEnvironmentResources();
         void recordIndirect(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);
-        void recordSky(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
-        void markPassEnd(VkCommandBuffer cmd, Pass pass);
-        void readPassTimings(uint32_t slot);
+        void recordAtmosphere(VkCommandBuffer cmd, Frame const &frame);
+        void recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void recordBrdfLut(VkCommandBuffer cmd);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
         void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);
-        void submitAndPresent(
-            VkCommandBuffer cmd, Frame const &frame, uint32_t imageIndex, FrameInput const &input);
+        void present(uint32_t imageIndex, FrameInput const &input);
         void writePng(std::filesystem::path const &path, VkExtent2D extent, VkFormat format);
 };
 

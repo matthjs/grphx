@@ -16,8 +16,6 @@ namespace
 
 constexpr VkFormat kSpectrumFormat = VK_FORMAT_R32G32B32A32_SFLOAT; // FFT input needs the range
 constexpr VkFormat kOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkPipelineStageFlags2 kShaderStages = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 
 // Barrier on some mip levels of an image that stays in the GENERAL layout.
 void mipBarrier(
@@ -234,19 +232,6 @@ void WaveSimulation::recordWindWaves(VkCommandBuffer cmd, WavePipelines const &p
     Push push = d_windPush;
     glm::uvec3 const texels{kSize / 8, kSize / 8, kCascades};
 
-    // Mips of last frame's outputs are still being read by last frame's water: wait for it.
-    for (Image const *image : {&d_displacement, &d_derivatives, &d_moments})
-        mipBarrier(
-            cmd,
-            image->image,
-            0,
-            VK_REMAINING_MIP_LEVELS,
-            kShaderStages | VK_PIPELINE_STAGE_2_BLIT_BIT,
-            VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT,
-            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
-                VK_ACCESS_2_TRANSFER_WRITE_BIT);
-
     if (d_rebuildSpectrum)
     {
         push.target = d_initialStorage;
@@ -318,15 +303,6 @@ void WaveSimulation::recordMips(VkCommandBuffer cmd)
                 VK_PIPELINE_STAGE_2_BLIT_BIT,
                 VK_ACCESS_2_TRANSFER_READ_BIT);
         }
-        mipBarrier(
-            cmd,
-            image->image,
-            0,
-            VK_REMAINING_MIP_LEVELS,
-            VK_PIPELINE_STAGE_2_BLIT_BIT,
-            VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            kShaderStages,
-            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
 }
 
@@ -398,15 +374,6 @@ void WaveSimulation::recordRipples(VkCommandBuffer cmd, WavePipelines const &pip
         dispatch(cmd, pipelines.ripples, step, {kRippleSize / 8, kRippleSize / 8, 1});
         computeToCompute(cmd, d_ripples.image);
     }
-    mipBarrier(
-        cmd,
-        d_ripples.image,
-        0,
-        1,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-        kShaderStages,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 } // namespace grphx::gfx

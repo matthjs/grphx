@@ -28,6 +28,8 @@ add_executable(grphx
     src/gfx/shader_compiler.cpp
     src/gfx/pipelines.cpp
     src/gfx/renderer.cpp
+    src/gfx/render_graph.cpp
+    src/gfx/transient_memory.cpp
     src/gfx/cloud_noise.cpp
     src/gfx/wave_simulation.cpp
     src/gfx/vma_impl.cpp
