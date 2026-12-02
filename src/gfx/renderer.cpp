@@ -280,6 +280,17 @@ constexpr std::array<GrassRing, 4> kGrassRings{{
     {76.0f, 170.0f, 0.85f, 2.0f},
 }};
 
+// The planar reflections' images, named alike for the render graph and the transient memory:
+// colour, depth, and the three outputs a reflection doesn't keep.
+constexpr std::array<char const *, 5> kMirrorNames{
+    "Mirror", "Mirror depth", "Mirror unused 1", "Mirror unused 2", "Mirror unused 3"};
+constexpr std::array<char const *, 5> kWaterReflectionNames{
+    "Water reflection",
+    "Water reflection depth",
+    "Water reflection unused 1",
+    "Water reflection unused 2",
+    "Water reflection unused 3"};
+
 constexpr VkDeviceSize kBladeSize = 16; // float3 root + packed seed/fade, see grass.slang
 
 // Grid layout of one grass ring at the current density.
@@ -595,7 +606,8 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_bindless(context),
     d_shaders(paths::shaderDirectory()),
     d_waves(context, d_bindless),
-    d_graph(context)
+    d_graph(context),
+    d_transient(context)
 {
     d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);
     // Every command buffer the graph starts sees the bindless set (compute only on a compute
@@ -660,6 +672,8 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_waveSampler));
     d_waveSamplerIndex = d_bindless.addSampler(d_waveSampler);
 
+    d_bloomTextures.fill(kInvalidIndex); // registered by createRenderTargets
+    d_bloomStorage.fill(kInvalidIndex);
     createShadowMap();
     createSkyResources();
     createEnvironmentResources();
@@ -692,7 +706,6 @@ Renderer::~Renderer()
     destroyRenderTargets();
     for (VkImageView view : d_shadowLayerViews)
         vkDestroyImageView(d_context.device(), view, nullptr);
-    destroyReflectionTargets(d_mirror);
     d_context.destroyBuffer(d_waterIndices);
     d_context.destroyImage(d_shadowMap);
     d_context.destroyImage(d_transmittanceLut);
@@ -924,7 +937,8 @@ void Renderer::createEnvironmentResources()
     d_environmentSource = d_bindless.addTexture(d_environmentViews[0], d_graph.sampledLayout(true));
 
     d_skyIrradiance = d_context.createImage({9, 1}, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
-    d_skyIrradianceTexture = d_bindless.addTexture(d_skyIrradiance.view, d_graph.sampledLayout(true));
+    d_skyIrradianceTexture =
+        d_bindless.addTexture(d_skyIrradiance.view, d_graph.sampledLayout(true));
     d_skyIrradianceStorage = d_bindless.addStorageImage(d_skyIrradiance.view);
 
     d_brdfLut = d_context.createImage(
@@ -941,15 +955,15 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
     constexpr VkImageUsageFlags kTarget =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    constexpr VkImageUsageFlags kStorage =
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkImageUsageFlags kStorage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     // The scene renders into an HDR image; a final pass tonemaps it into the swapchain.
     // (Later this is where upscalers like DLSS/FSR slot in: render small, output big.)
     d_transient.add(
         "HDR",
         {extent,
          kHdrFormat,
-         kTarget | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, // copied for water
+         kTarget | VK_IMAGE_USAGE_STORAGE_BIT |
+             VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, // copied for water
         d_hdrTarget);
     d_transient.add("Indirect diffuse", {extent, kHdrFormat, kTarget}, d_indirectDiffuse);
     d_transient.add("Indirect specular", {extent, kHdrFormat, kTarget}, d_indirectSpecular);
@@ -984,8 +998,7 @@ void Renderer::createRenderTargets(VkExtent2D extent)
         d_bloomViews[mip] = d_context.createMipView(d_bloom, VK_IMAGE_ASPECT_COLOR_BIT, mip);
 
     // Written on the async compute queue: memory of their own.
-    d_cloudTarget =
-        d_context.createImage(half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT);
+    d_cloudTarget = d_context.createImage(half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_reflectionClouds = d_context.createImage(
         {std::max(1u, half.width / 2), std::max(1u, half.height / 2)},
         kHdrFormat,
@@ -1402,11 +1415,20 @@ void Renderer::render(FrameInput const &input)
     // The frame, declared as passes; the graph then orders, synchronises and records them.
     updateSceneData(frame, input);
     prepareGrassBuffers(settings);
-    FrameResources const res = importResources(frame, imageIndex);
-    addSkyPasses(res, frame, input);
-    addGeometryPasses(res, frame, input);
-    addLightingPasses(res, frame, input);
-    addOutputPasses(res, frame, input, imageIndex);
+    FrameResources res;
+    declareFrame(res, frame, input, imageIndex);
+    // Frame-local images that this frame keeps alive together must not share memory: if the
+    // current placement lets them (or aliasing was switched), place them again first.
+    bool const aliasingChanged = d_transient.enabled() != d_graph.options().aliasing;
+    if (d_transient.learn(d_graph.aliveTogether()) or aliasingChanged)
+    {
+        ZoneScopedN("Place transient images");
+        d_graph.waitIdle();
+        destroyRenderTargets();
+        createRenderTargets(d_swapchain->extent());
+        d_graph.restart();
+        declareFrame(res, frame, input, imageIndex);
+    }
     d_cpuTimings[2].milliseconds = lap(clock);
     d_graph.execute();
     d_cpuTimings[3].milliseconds = lap(clock);
@@ -1423,19 +1445,41 @@ void Renderer::render(FrameInput const &input)
     }
 }
 
+void Renderer::declareFrame(
+    FrameResources &res, Frame &frame, FrameInput const &input, uint32_t imageIndex)
+{
+    res = importResources(frame, imageIndex);
+    addSkyPasses(res, frame, input);
+    addGeometryPasses(res, frame, input);
+    addLightingPasses(res, frame, input);
+    addOutputPasses(res, frame, input, imageIndex);
+    d_graph.compile();
+}
+
+// A frame-local image in the transient memory: the graph orders it after the images whose
+// memory it shares.
+ImageHandle Renderer::importTransient(char const *name, Image const &image, bool storage)
+{
+    return d_graph.importImage(
+        name,
+        {.image = image.image,
+         .aspect =
+             image.format == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+         .storage = storage,
+         .transient = true,
+         .aliases = d_transient.aliases(image.image)});
+}
+
 // Tells the render graph about this frame's images and buffers. Only what is rebuilt every
 // frame is frame-local; the rest (persistent) keeps contents a later frame reads.
 Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t imageIndex)
 {
     auto const image = [&](char const *name, Image const &target, bool storage)
-    {
-        return d_graph.importImage(name, {.image = target.image, .storage = storage});
-    };
+    { return d_graph.importImage(name, {.image = target.image, .storage = storage}); };
     auto const persistent = [&](char const *name, VkImage target, VkImageLayout initial)
     {
         return d_graph.importImage(
-            name,
-            {.image = target, .storage = true, .persistent = true, .initialLayout = initial});
+            name, {.image = target, .storage = true, .persistent = true, .initialLayout = initial});
     };
     FrameResources res;
     res.transmittance = image("Transmittance LUT", d_transmittanceLut, true);
@@ -1453,51 +1497,51 @@ Renderer::FrameResources Renderer::importResources(Frame const &frame, uint32_t 
     res.brdfLut = persistent("BRDF LUT", d_brdfLut.image, VK_IMAGE_LAYOUT_UNDEFINED);
     res.shadowMap = d_graph.importImage(
         "Shadow map", {.image = d_shadowMap.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
-    res.hdr = image("HDR", d_hdrTarget, true);
-    res.depth = d_graph.importImage(
-        "Depth", {.image = d_depthTarget.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
-    res.indirectDiffuse = image("Indirect diffuse", d_indirectDiffuse, false);
-    res.indirectSpecular = image("Indirect specular", d_indirectSpecular, false);
-    res.indirectReflectance = image("Indirect reflectance", d_indirectReflectance, false);
-    res.ao = image("Ambient occlusion", d_aoTarget, true);
-    res.bloom = image("Bloom", d_bloom, true);
-    res.sceneCopy = image("Scene copy", d_sceneCopy, false);
+    res.hdr = importTransient("HDR", d_hdrTarget, true);
+    res.depth = importTransient("Depth", d_depthTarget, false);
+    res.indirectDiffuse = importTransient("Indirect diffuse", d_indirectDiffuse, false);
+    res.indirectSpecular = importTransient("Indirect specular", d_indirectSpecular, false);
+    res.indirectReflectance = importTransient("Indirect reflectance", d_indirectReflectance, false);
+    res.ao = importTransient("Ambient occlusion", d_aoTarget, true);
+    res.bloom = importTransient("Bloom", d_bloom, true);
+    res.sceneCopy = importTransient("Scene copy", d_sceneCopy, false);
     res.reflectionClouds = image("Reflection clouds", d_reflectionClouds, true);
     if (d_mirrorVisible)
-        res.mirror = importReflection("Mirror", d_mirror);
+        res.mirror = importReflection(kMirrorNames, d_mirror);
     if (d_waterReflectionVisible)
-        res.waterReflection = importReflection("Water reflection", d_waterReflection);
+        res.waterReflection = importReflection(kWaterReflectionNames, d_waterReflection);
     std::array<char const *, 4> const waveNames{
         "Wave displacement", "Wave derivatives", "Wave moments", "Ripples"};
     std::array<VkImage, 4> const waves = d_waves.outputs();
     for (size_t idx = 0; idx != waves.size(); ++idx)
         res.waves[idx] = persistent(waveNames[idx], waves[idx], VK_IMAGE_LAYOUT_UNDEFINED);
     res.swapchain = d_graph.importSwapchain(
-        d_swapchain->image(imageIndex), frame.imageAvailable, d_swapchain->renderFinished(imageIndex));
+        d_swapchain->image(imageIndex),
+        frame.imageAvailable,
+        d_swapchain->renderFinished(imageIndex));
 
     if (frame.grassBlades.buffer)
     {
-        res.grassBlades = d_graph.importBuffer("Grass blades", {.buffer = frame.grassBlades.buffer});
+        res.grassBlades =
+            d_graph.importBuffer("Grass blades", {.buffer = frame.grassBlades.buffer});
         res.grassCommands =
             d_graph.importBuffer("Grass draws", {.buffer = frame.grassCommands.buffer});
     }
-    res.exposure = d_graph.importBuffer(
-        "Exposure state", {.buffer = d_exposure.buffer, .persistent = true});
+    res.exposure =
+        d_graph.importBuffer("Exposure state", {.buffer = d_exposure.buffer, .persistent = true});
     res.exposureReadback = d_graph.importBuffer(
         "Exposure readback", {.buffer = frame.exposure.buffer, .persistent = true});
     return res;
 }
 
-Renderer::ReflectionHandles
-Renderer::importReflection(char const *name, ReflectionTargets const &targets)
+Renderer::ReflectionHandles Renderer::importReflection(
+    std::array<char const *, 5> const &names, ReflectionTargets const &targets)
 {
     ReflectionHandles handles;
-    handles.color = d_graph.importImage(name, {.image = targets.color.image});
+    handles.color = importTransient(names[0], targets.color, false);
+    handles.depth = importTransient(names[1], targets.depth, false);
     for (size_t idx = 0; idx != targets.discard.size(); ++idx)
-        handles.discard[idx] =
-            d_graph.importImage("Reflection (unused outputs)", {.image = targets.discard[idx].image});
-    handles.depth = d_graph.importImage(
-        "Reflection depth", {.image = targets.depth.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+        handles.discard[idx] = importTransient(names[idx + 2], targets.discard[idx], false);
     return handles;
 }
 
@@ -1545,8 +1589,12 @@ void Renderer::addSkyPasses(FrameResources const &res, Frame const &frame, Frame
         d_graph.addPass("BRDF LUT", PassType::Compute)
             .write(res.brdfLut, Access::StorageWrite)
             .async()
-            .record([this](VkCommandBuffer cmd) { recordBrdfLut(cmd); });
-        d_brdfLutStale = false;
+            .record(
+                [this](VkCommandBuffer cmd)
+                {
+                    recordBrdfLut(cmd);
+                    d_brdfLutStale = false; // only once recorded: a frame may be declared twice
+                });
     }
 
     d_graph.addPass("Environment", PassType::Compute)
@@ -1581,14 +1629,13 @@ void Renderer::addGeometryPasses(
             .record([this, &frame, &settings](VkCommandBuffer cmd)
                     { recordGrassCulling(cmd, frame, settings); });
 
-    auto const reflection =
-        [&](char const *name,
-            ReflectionTargets const &targets,
-            ReflectionHandles const &handles,
-            Buffer const &scene,
-            VkExtent2D extent,
-            glm::mat4 const &viewProj,
-            bool withGrass)
+    auto const reflection = [&](char const *name,
+                                ReflectionTargets const &targets,
+                                ReflectionHandles const &handles,
+                                Buffer const &scene,
+                                VkExtent2D extent,
+                                glm::mat4 const &viewProj,
+                                bool withGrass)
     {
         RenderGraph::PassBuilder pass = d_graph.addPass(name, PassType::Graphics);
         readSceneInputs(pass, res, settings);
@@ -1741,8 +1788,9 @@ void Renderer::addOutputPasses(
                 { recordPresentPass(cmd, input, imageIndex); });
     if (bloom)
         output.read(res.bloom, Access::Sampled);
-    if (aoEnabled(settings) and (settings.debugView == DebugView::AmbientOcclusion or
-                                 settings.debugView == DebugView::BounceLight))
+    if (aoEnabled(settings) and
+        (settings.debugView == DebugView::AmbientOcclusion or
+         settings.debugView == DebugView::BounceLight))
         output.read(res.ao, Access::Sampled).read(res.depth, Access::Sampled);
 
     BufferHandle capture;
@@ -1771,7 +1819,9 @@ void Renderer::addOutputPasses(
     if (not retro)
         readback.read(res.exposureReadback, Access::HostRead);
     // Hand the image to the display (a layout change, no commands of its own).
-    d_graph.addPass("Present", PassType::Graphics).read(res.swapchain, Access::Present).sideEffects();
+    d_graph.addPass("Present", PassType::Graphics)
+        .read(res.swapchain, Access::Present)
+        .sideEffects();
 }
 
 void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
@@ -2051,7 +2101,10 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
     }
     // Reverse-Z: 0 is infinitely far away. Depth is kept for ambient occlusion.
     VkRenderingAttachmentInfo const depth = depthAttachment(
-        d_depthTarget.view, d_graph.layout(d_depthTarget.image), VK_ATTACHMENT_STORE_OP_STORE, 0.0f);
+        d_depthTarget.view,
+        d_graph.layout(d_depthTarget.image),
+        VK_ATTACHMENT_STORE_OP_STORE,
+        0.0f);
 
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
@@ -2177,7 +2230,8 @@ void Renderer::prepareGrassBuffers(RenderSettings const &settings)
     d_grassCapacity = capacity;
 }
 
-void Renderer::recordGrassCulling(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
+void Renderer::recordGrassCulling(
+    VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
     std::array<GrassRingLayout, kGrassRings.size()> layouts{};
@@ -2376,7 +2430,6 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
     }
     vkCmdEndRendering(cmd);
 }
-
 
 // The atmosphere's lookup tables: transmittance first, since the sky view reads it.
 void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame)
@@ -2643,8 +2696,7 @@ void Renderer::recordCapture(VkCommandBuffer cmd, uint32_t imageIndex)
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {extent.width, extent.height, 1};
-    vkCmdCopyImageToBuffer(
-        cmd, image, d_graph.layout(image), d_captureBuffer.buffer, 1, &region);
+    vkCmdCopyImageToBuffer(cmd, image, d_graph.layout(image), d_captureBuffer.buffer, 1, &region);
 }
 void Renderer::present(uint32_t imageIndex, FrameInput const &input)
 {

@@ -36,6 +36,7 @@ void printUsage()
         "  --no-async-compute    run every pass on the graphics queue\n"
         "  --no-pass-culling     record passes even if nothing uses their results\n"
         "  --full-barriers       a full barrier before every pass (debugging)\n"
+        "  --no-aliasing         give every transient image memory of its own\n"
         "  --start-at-landmark   start next to the tea table\n"
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
@@ -109,6 +110,8 @@ try
             options.passCulling = false;
         else if (arg == "--full-barriers")
             options.fullBarriers = true;
+        else if (arg == "--no-aliasing")
+            options.aliasing = false;
         else if (arg == "--fixed-timestep")
             options.fixedTimestep = true;
         else if (arg == "--sun-elevation" and hasValue)

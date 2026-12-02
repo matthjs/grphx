@@ -7,6 +7,7 @@
 #include "gfx/render_settings.hpp"
 #include "gfx/shader_compiler.hpp"
 #include "gfx/swapchain.hpp"
+#include "gfx/transient_memory.hpp"
 #include "gfx/wave_simulation.hpp"
 
 #include <glm/glm.hpp>
@@ -90,14 +91,14 @@ class Renderer
 
     struct Frame
     {
-        VkSemaphore     imageAvailable = VK_NULL_HANDLE;
-        Buffer          sceneData;     // per-frame constants, read by shaders through a GPU pointer
-        Buffer          mirrorScene;   // the same, seen by the mirror's camera
-        Buffer          waterScene;    // and by the water reflection's camera
-        Buffer          joints;        // per-frame skinning matrices
-        Buffer          grassBlades;   // visible blades, written by grass culling
-        Buffer          grassCommands; // one indirect draw per grass ring
-        Buffer          exposure;      // this frame's exposure, copied back for the CPU
+        VkSemaphore imageAvailable = VK_NULL_HANDLE;
+        Buffer      sceneData;     // per-frame constants, read by shaders through a GPU pointer
+        Buffer      mirrorScene;   // the same, seen by the mirror's camera
+        Buffer      waterScene;    // and by the water reflection's camera
+        Buffer      joints;        // per-frame skinning matrices
+        Buffer      grassBlades;   // visible blades, written by grass culling
+        Buffer      grassCommands; // one indirect draw per grass ring
+        Buffer      exposure;      // this frame's exposure, copied back for the CPU
     };
 
     struct Pipelines
@@ -201,6 +202,7 @@ class Renderer
     std::unique_ptr<Swapchain>  d_swapchain;
     WaveSimulation              d_waves;
     RenderGraph                 d_graph;
+    TransientMemory             d_transient; // frame-local images that share memory
 
     std::array<Frame, kFramesInFlight> d_frames{};
     uint64_t                           d_frameNumber = 0;
@@ -378,6 +380,9 @@ class Renderer
         float gpuFrameMs() const { return d_graph.gpuFrameMs(); }
         std::span<PassTiming const> passTimings() const { return d_graph.timings(); }
         RenderGraph &graph() { return d_graph; }
+        // Memory of the frame-local images: shared, and what it would be without sharing.
+        VkDeviceSize transientMemory() const { return d_transient.size(); }
+        VkDeviceSize transientMemoryUnshared() const { return d_transient.separateSize(); }
         std::span<PassTiming const> cpuTimings() const { return d_cpuTimings; }
         // Draw calls in the last frame after frustum culling: camera, and all shadow cascades.
         uint32_t sceneDraws() const { return d_sceneDraws; }
@@ -401,16 +406,18 @@ class Renderer
 
         // The frame as render graph passes (see docs/engine/03-vulkan.md and gfx/render_graph).
         FrameResources importResources(Frame const &frame, uint32_t imageIndex);
-        ReflectionHandles importReflection(char const *name, ReflectionTargets const &targets);
+        ReflectionHandles importReflection(
+            std::array<char const *, 5> const &names, ReflectionTargets const &targets);
+        ImageHandle importTransient(char const *name, Image const &image, bool storage);
         void readSceneInputs(
             RenderGraph::PassBuilder &pass,
             FrameResources const &res,
             RenderSettings const &settings) const;
         void addSkyPasses(FrameResources const &res, Frame const &frame, FrameInput const &input);
-        void addGeometryPasses(
-            FrameResources const &res, Frame const &frame, FrameInput const &input);
-        void addLightingPasses(
-            FrameResources const &res, Frame const &frame, FrameInput const &input);
+        void
+        addGeometryPasses(FrameResources const &res, Frame const &frame, FrameInput const &input);
+        void
+        addLightingPasses(FrameResources const &res, Frame const &frame, FrameInput const &input);
         void addOutputPasses(
             FrameResources const &res,
             Frame const &frame,
@@ -428,9 +435,17 @@ class Renderer
             bool grass);
         void recordWater(VkCommandBuffer cmd, Frame const &frame);
         void recordSceneCopy(VkCommandBuffer cmd);
-        void createWaterTargets(VkExtent2D extent);
-        ReflectionTargets createReflectionTargets(VkExtent2D extent, uint32_t mips);
+        void addReflectionTargets(
+            std::array<char const *, 5> const &names,
+            ReflectionTargets &targets,
+            VkExtent2D extent,
+            uint32_t mips);
+        void finishReflectionTargets(ReflectionTargets &targets);
         void destroyReflectionTargets(ReflectionTargets &targets);
+        void setTexture(uint32_t &slot, VkImageView view, bool storage);
+        void setStorageImage(uint32_t &slot, VkImageView view);
+        void declareFrame(
+            FrameResources &res, Frame &frame, FrameInput const &input, uint32_t imageIndex);
         void destroyImage(Image &image);
         void recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input);
         uint32_t recordDraws(
@@ -442,7 +457,8 @@ class Renderer
             glm::mat4 const &viewProj,
             uint32_t cascade);
         void prepareGrassBuffers(RenderSettings const &settings);
-        void recordGrassCulling(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        void
+        recordGrassCulling(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordGrass(
             VkCommandBuffer cmd,
             Frame const &frame,

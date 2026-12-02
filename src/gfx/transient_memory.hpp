@@ -18,23 +18,23 @@ class TransientMemory
 {
     struct Entry
     {
-        std::string          name;
-        ImageSpec            spec;
-        Image               *target = nullptr;
-        VkMemoryRequirements requirements{};
-        size_t               group = 0;  // images in one group share an allocation
-        VkDeviceSize         offset = 0; // within it
+        std::string           name;
+        ImageSpec             spec;
+        Image                *target = nullptr;
+        VkMemoryRequirements  requirements{};
+        size_t                group = 0;  // images in one group share an allocation
+        VkDeviceSize          offset = 0; // within it
     };
 
-    Context                                      &d_context;
-    std::vector<Entry>                            d_entries;
-    std::vector<VmaAllocation>                    d_memory; // one per group
-    std::vector<std::vector<VkImage>>             d_aliases; // per entry: images overlapping it
-    std::set<std::pair<std::string, std::string>> d_together; // ever alive at the same time
-    bool                                          d_enabled = true;
-    bool                                          d_learned = false;
-    VkDeviceSize                                  d_size = 0;     // all allocations together
-    VkDeviceSize                                  d_separate = 0; // without sharing
+    Context                                       &d_context;
+    std::vector<Entry>                             d_entries;
+    std::vector<VmaAllocation>                     d_memory; // one per group
+    std::vector<std::vector<VkImage>>              d_aliases; // per entry: images overlapping it
+    std::set<std::pair<std::string, std::string>>  d_together; // ever alive at the same time
+    bool                                           d_enabled = true;
+    bool                                           d_learned = false;
+    VkDeviceSize                                   d_size = 0; // all allocations together
+    VkDeviceSize                                   d_separate = 0; // without sharing
 
     public:
         explicit TransientMemory(Context &context);
@@ -62,6 +62,7 @@ class TransientMemory
 
     private:
         bool share(Entry const &first, Entry const &second) const;
+        VkImage imageNamed(char const *name) const;
         void place();
 };
 

@@ -250,7 +250,8 @@ SDL_DisplayID chooseDisplay(std::optional<int> requested)
     if (displays and requested and *requested >= 1 and *requested <= count)
         chosen = displays[*requested - 1];
     else if (requested)
-        log::warn("Display {} not found ({} connected); using the primary display", *requested, count);
+        log::warn(
+            "Display {} not found ({} connected); using the primary display", *requested, count);
     SDL_free(displays);
     return chosen;
 }
@@ -421,6 +422,7 @@ int run(AppOptions const &options)
             graphOptions.asyncCompute = *options.asyncCompute and renderer.graph().hasAsyncQueue();
         graphOptions.cullPasses = options.passCulling;
         graphOptions.fullBarriers = options.fullBarriers;
+        graphOptions.aliasing = options.aliasing;
         startupStep("Renderer + shaders");
         DevUI devUI(
             window, context, renderer.swapchain().format(), renderer.swapchain().imageCount());
@@ -903,6 +905,9 @@ int run(AppOptions const &options)
             devState.gpuFrameMs = renderer.gpuFrameMs();
             devState.passTimings = renderer.passTimings();
             devState.graph = &renderer.graph();
+            devState.transientMb = static_cast<float>(renderer.transientMemory()) / 1048576.0f;
+            devState.transientUnsharedMb =
+                static_cast<float>(renderer.transientMemoryUnshared()) / 1048576.0f;
             devState.ev100 = renderer.ev100();
             devState.meteredEv100 = renderer.meteredEv100();
             devState.shadersCompiling = renderer.shadersCompiling();

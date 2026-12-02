@@ -226,9 +226,13 @@ void DevUI::renderGraphPanel(DevModeState &state)
         ImGui::TextDisabled("(no second queue on this GPU)");
     ImGui::Checkbox("Cull unused passes", &options.cullPasses);
     ImGui::Checkbox("Full barriers (debug)", &options.fullBarriers);
+    ImGui::Checkbox("Share memory between transient images", &options.aliasing);
     ImGui::Text(
-        "Image layouts: %s",
-        graph.unifiedLayouts() ? "unified (GENERAL)" : "tracked per use");
+        "Transient images: %.0f MB (%.0f MB unshared)",
+        state.transientMb,
+        state.transientUnsharedMb);
+    ImGui::Text(
+        "Image layouts: %s", graph.unifiedLayouts() ? "unified (GENERAL)" : "tracked per use");
     gfx::RenderGraphStats const &stats = graph.stats();
     ImGui::Text(
         "%u passes (%u async, %u culled), %u submits",

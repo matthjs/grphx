@@ -32,7 +32,7 @@ Live sliders for rendering and gameplay values, Slang shader hot-reload, shading
 - **HDR → present:** the scene renders to an HDR target, then a final pass tonemaps it into the swapchain.
 - **Reverse-Z** with an infinite far plane, for precision across a large open world.
 - **Upscaler-ready:** a separate render resolution, plus (later) motion vectors and a jittered camera for DLSS / FSR / MetalFX.
-- **Planned:** a render graph (automatic barriers) once there are several passes, and GPU-driven rendering for grass.
+- **Render graph:** passes declare what they read and write; barriers, layout transitions, async compute and memory sharing between frame-local images follow from that (`gfx/render_graph.*`). GPU-driven rendering for grass.
 - **Optional advanced features** (ray tracing, mesh shaders) behind capability checks, with fallbacks on platforms without them (e.g. macOS via MoltenVK).
 
 ## Platforms

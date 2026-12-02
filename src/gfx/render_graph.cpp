@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-constexpr VkAccessFlags2        kWriteAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
+constexpr VkAccessFlags2 kWriteAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
     VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 
@@ -58,7 +58,8 @@ Scope scopeOf(Access access, PassType type, bool image, bool reads)
             return {shaders, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
         case Access::StorageReadWrite:
             return {
-                shaders, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+                shaders,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
         case Access::ColorAttachment:
             return {
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -91,7 +92,8 @@ Scope scopeOf(Access access, PassType type, bool image, bool reads)
 RenderGraph::PassBuilder::PassBuilder(RenderGraph &graph, uint32_t pass) :
     d_graph(graph),
     d_pass(pass)
-{}
+{
+}
 
 RenderGraph::PassBuilder &RenderGraph::PassBuilder::read(ImageHandle image, Access access)
 {
@@ -519,8 +521,7 @@ void RenderGraph::linkNextUses()
             auto const found = last.find(resource.handle);
             if (found != last.end())
             {
-                Resource &previous =
-                    d_passes[found->second.first].resources[found->second.second];
+                Resource &previous = d_passes[found->second.first].resources[found->second.second];
                 previous.nextPass = passIndex;
                 previous.nextResource = idx;
             }
@@ -707,7 +708,7 @@ void RenderGraph::waitForOtherQueues(
             state.releasedFrom = state.layout;
             state.releasedLayout = resource.layout;
         }
-        size_t const queueIndex = static_cast<size_t>(from);
+        auto const queueIndex = static_cast<size_t>(from);
         if (resource.image)
         {
             VkImageMemoryBarrier2 barrier = imageBarrier(resource);
@@ -757,13 +758,12 @@ void RenderGraph::waitForOtherQueues(
         VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dependency.imageMemoryBarrierCount = static_cast<uint32_t>(lateImages[queueIndex].size());
         dependency.pImageMemoryBarriers = lateImages[queueIndex].data();
-        dependency.bufferMemoryBarrierCount =
-            static_cast<uint32_t>(lateBuffers[queueIndex].size());
+        dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(lateBuffers[queueIndex].size());
         dependency.pBufferMemoryBarriers = lateBuffers[queueIndex].data();
         vkCmdPipelineBarrier2(commandBuffer(from), &dependency);
         ++d_stats.barriers;
-        d_stats.imageBarriers += dependency.imageMemoryBarrierCount +
-            dependency.bufferMemoryBarrierCount;
+        d_stats.imageBarriers +=
+            dependency.imageMemoryBarrierCount + dependency.bufferMemoryBarrierCount;
         for (size_t idx : crossing)
         {
             State &state = d_states[pass.resources[idx].handle];
@@ -781,7 +781,7 @@ void RenderGraph::waitForOtherQueues(
     for (size_t idx : crossing)
     {
         State const &state = d_states[pass.resources[idx].handle];
-        size_t const queueIndex = static_cast<size_t>(state.queue);
+        auto const queueIndex = static_cast<size_t>(state.queue);
         if (state.submission > queue.waited[queueIndex])
             waitFor[queueIndex] = std::max(waitFor[queueIndex], state.submission);
     }
@@ -906,8 +906,7 @@ void RenderGraph::validate(Pass const &pass) const
             if (not earlier.needed)
                 continue;
             for (Use const &other : earlier.uses)
-                if (other.writes and other.image == use.image and
-                    handleOf(other) == handleOf(use))
+                if (other.writes and other.image == use.image and handleOf(other) == handleOf(use))
                     written = true;
         }
         char const *name = use.image ? d_images[use.resource].name : d_buffers[use.resource].name;
@@ -962,8 +961,12 @@ void RenderGraph::recordPass(uint32_t passIndex)
     {
         Resource const &resource = pass.resources[idx];
         State &current = d_states[resource.handle];
-        bool const transition =
-            resource.image and not acquired[idx] and current.layout != resource.layout;
+        // An image whose memory other images used meanwhile starts over from UNDEFINED, even in
+        // the same layout: that lets the driver reset what it keeps per image (e.g. compression).
+        bool const reinitialise = resource.image and resource.writes and not resource.reads and
+            not d_images[resource.index].desc.aliases.empty();
+        bool const transition = resource.image and not acquired[idx] and
+            (current.layout != resource.layout or reinitialise);
         VkPipelineStageFlags2 srcStages = 0;
         VkAccessFlags2 srcAccess = 0;
         if (resource.writes or transition) // wait for earlier reads too (write after read)
@@ -971,8 +974,9 @@ void RenderGraph::recordPass(uint32_t passIndex)
             srcStages = current.writeStages | current.readStages;
             srcAccess = current.writeAccess;
         }
-        else if ((resource.stages & ~current.visibleStages) != 0 or
-                 (resource.access & ~current.visibleAccess) != 0)
+        else if (
+            (resource.stages & ~current.visibleStages) != 0 or
+            (resource.access & ~current.visibleAccess) != 0)
         {
             srcStages = current.writeStages;
             srcAccess = current.writeAccess;

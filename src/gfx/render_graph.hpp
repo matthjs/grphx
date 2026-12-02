@@ -16,17 +16,17 @@ namespace grphx::gfx
 // accesses and image layout from this; passes never place barriers between each other.
 enum class Access : uint8_t
 {
-    Sampled,          // read through a texture, in any shader of the pass
-    StorageRead,      // storage image or buffer
+    Sampled,     // read through a texture, in any shader of the pass
+    StorageRead, // storage image or buffer
     StorageWrite,
     StorageReadWrite,
-    ColorAttachment,  // rendered into
-    DepthAttachment,  // depth tested and written
-    TransferRead,     // copy or blit source
-    TransferWrite,    // copy, blit, fill or update destination
-    IndirectRead,     // draw arguments
-    HostRead,         // read by the CPU once the frame is done
-    Present,          // handed to the display
+    ColorAttachment, // rendered into
+    DepthAttachment, // depth tested and written
+    TransferRead,    // copy or blit source
+    TransferWrite,   // copy, blit, fill or update destination
+    IndirectRead,    // draw arguments
+    HostRead,        // read by the CPU once the frame is done
+    Present,         // handed to the display
 };
 
 // What a pass records; decides its shader stages and which queue may run it.
@@ -86,8 +86,8 @@ struct PassTiming
 // Switches for comparing and debugging (dev mode).
 struct RenderGraphOptions
 {
-    bool asyncCompute = true; // run passes marked async on the compute queue, if there is one
-    bool cullPasses = true;   // skip passes whose results nothing uses
+    bool asyncCompute = true;  // run passes marked async on the compute queue, if there is one
+    bool cullPasses = true;    // skip passes whose results nothing uses
     bool fullBarriers = false; // debug: a full barrier before every pass
     bool aliasing = true;      // frame-local images that are never alive together share memory
 };
@@ -126,8 +126,8 @@ class RenderGraph
     // One resource as a pass uses it: its declared uses combined, and its next user this frame.
     struct Resource
     {
-        uint64_t              handle = 0; // VkImage or VkBuffer
-        uint32_t              index = 0;  // into d_images or d_buffers
+        uint64_t              handle = 0;     // VkImage or VkBuffer
+        uint32_t              index = 0;      // into d_images or d_buffers
         bool                  image = false;
         bool                  reads = false;
         bool                  writes = false;
@@ -140,30 +140,30 @@ class RenderGraph
 
     struct Pass
     {
-        char const                           *name;
-        PassType                              type;
-        bool                                  async = false;
-        bool                                  sideEffects = false;
-        bool                                  needed = true;
-        QueueType                             queue = QueueType::Graphics;
-        std::vector<Use>                      uses;
-        std::vector<Resource>                 resources; // compiled from the uses
-        std::function<void(VkCommandBuffer)>  record;
+        char const            *name;
+        PassType               type;
+        bool                   async = false;
+        bool                   sideEffects = false;
+        bool                   needed = true;
+        QueueType              queue = QueueType::Graphics;
+        std::vector<Use>       uses;
+        std::vector<Resource>  resources; // compiled from the uses
+        std::function<void(VkCommandBuffer)> record;
     };
 
     // Where a resource stands: its layout, the accesses not yet made visible, and who owns it.
     struct State
     {
         VkImageLayout         layout = VK_IMAGE_LAYOUT_UNDEFINED;
-        VkPipelineStageFlags2 writeStages = 0;   // the last write
+        VkPipelineStageFlags2 writeStages = 0; // the last write
         VkAccessFlags2        writeAccess = 0;
-        VkPipelineStageFlags2 readStages = 0;    // reads since the last write
+        VkPipelineStageFlags2 readStages = 0; // reads since the last write
         VkPipelineStageFlags2 visibleStages = 0; // stages the last write is visible to
         VkAccessFlags2        visibleAccess = 0;
         QueueType             queue = QueueType::Graphics;
-        uint64_t              submission = 0;    // timeline value of the submission that used it
-        bool                  owned = false;     // used by a queue since its contents last mattered
-        bool                  released = false;  // released to another queue family, ...
+        uint64_t              submission = 0; // timeline value of the submission that used it
+        bool                  owned = false; // used by a queue since its contents last mattered
+        bool                  released = false; // released to another queue family, ...
         VkImageLayout         releasedLayout = VK_IMAGE_LAYOUT_UNDEFINED; // ... into this layout
         VkImageLayout         releasedFrom = VK_IMAGE_LAYOUT_UNDEFINED;
     };
@@ -180,52 +180,57 @@ class RenderGraph
         char const *name;
     };
 
-    // One queue: its timeline semaphore, and per frame slot a command pool and timestamp queries.
+    // One queue: its timeline semaphore, and per frame slot a command pool and timestamp
+    // queries.
     struct QueueContext
     {
-        VkQueue                                       queue = VK_NULL_HANDLE;
-        uint32_t                                      family = 0;
-        VkSemaphore                                   timeline = VK_NULL_HANDLE;
-        uint64_t                                      value = 0; // last value submitted
-        VkQueryPool                                   timestamps = VK_NULL_HANDLE;
-        std::array<VkCommandPool, kFramesInFlight>    pools{};
+        VkQueue                                                   queue = VK_NULL_HANDLE;
+        uint32_t                                                  family = 0;
+        VkSemaphore                                               timeline = VK_NULL_HANDLE;
+        uint64_t                                                  value = 0; // last value submitted
+        VkQueryPool                                               timestamps = VK_NULL_HANDLE;
+        std::array<VkCommandPool, kFramesInFlight>                pools{};
         std::array<std::vector<VkCommandBuffer>, kFramesInFlight> buffers;
-        size_t                                        nextBuffer = 0;
-        VkCommandBuffer                               open = VK_NULL_HANDLE; // being recorded
-        uint64_t                                      openValue = 0; // it will signal this
-        std::vector<VkSemaphoreSubmitInfo>            waits;  // for the open command buffer
+        size_t                                                    nextBuffer = 0;
+        // being recorded
+        VkCommandBuffer open = VK_NULL_HANDLE;
+        // it will signal this
+        uint64_t openValue = 0;
+        // for the open command buffer
+        std::vector<VkSemaphoreSubmitInfo> waits;
         // What this queue already waits for, per other queue: work in order needs no more.
-        std::array<uint64_t, kQueueCount>             waited{};
-        uint32_t                                      queries = 0; // used this frame
-        bool                                          queriesReset = false;
+        std::array<uint64_t, kQueueCount> waited{};
+        uint32_t                          queries = 0; // used this frame
+        bool                              queriesReset = false;
     };
 
     // What one pass's timestamps were, read back two frames later.
     struct TimingSlot
     {
         std::vector<char const *> names;
-        std::vector<QueueType>    queues;
-        std::vector<uint32_t>     firstQuery;
+        std::vector<QueueType>            queues;
+        std::vector<uint32_t>             firstQuery;
         std::array<uint64_t, kQueueCount> lastValue{}; // the frame is done at these values
-        bool                      submitted = false;
+        bool                              submitted = false;
     };
 
-    Context                                &d_context;
-    RenderGraphOptions                      d_options;
-    std::array<QueueContext, kQueueCount>   d_queues;
-    bool                                    d_hasAsyncQueue = false;
-    uint32_t                                d_slot = 0;
+    Context                               &d_context;
+    RenderGraphOptions                     d_options;
+    std::array<QueueContext, kQueueCount>  d_queues;
+    bool                                   d_hasAsyncQueue = false;
+    uint32_t                               d_slot = 0;
 
-    std::vector<Pass>                       d_passes;
-    std::vector<ImageEntry>                 d_images;
-    std::vector<BufferEntry>                d_buffers;
-    std::unordered_map<uint64_t, State>     d_states; // by VkImage / VkBuffer handle, persistent
+    std::vector<Pass>                   d_passes;
+    std::vector<ImageEntry>             d_images;
+    std::vector<BufferEntry>            d_buffers;
+    std::unordered_map<uint64_t, State> d_states; // by VkImage / VkBuffer handle, persistent
 
-    // The swapchain image of this frame: waits for acquisition, signals when rendering finished.
-    ImageHandle                             d_swapchainImage;
-    VkSemaphore                             d_acquired = VK_NULL_HANDLE;
-    VkSemaphore                             d_finished = VK_NULL_HANDLE;
-    bool                                    d_acquireWaited = false;
+    // The swapchain image of this frame: waits for acquisition, signals when rendering
+    // finished.
+    ImageHandle d_swapchainImage;
+    VkSemaphore d_acquired = VK_NULL_HANDLE;
+    VkSemaphore d_finished = VK_NULL_HANDLE;
+    bool        d_acquireWaited = false;
 
     // Called on every command buffer the graph starts (e.g. to bind the bindless set).
     std::function<void(VkCommandBuffer, QueueType)> d_setup;
@@ -261,8 +266,8 @@ class RenderGraph
                 PassBuilder &record(std::function<void(VkCommandBuffer)> record);
 
             private:
-                PassBuilder &use(uint32_t resource, bool image, Access access, bool reads,
-                                 bool writes);
+                PassBuilder &
+                use(uint32_t resource, bool image, Access access, bool reads, bool writes);
         };
 
         explicit RenderGraph(Context &context);
@@ -320,11 +325,14 @@ class RenderGraph
         VkCommandBuffer commandBuffer(QueueType queue);
         void submit(QueueType queue, bool lastOfFrame);
         void recordPass(uint32_t passIndex);
-        void waitForOtherQueues(Pass &pass, std::vector<VkImageMemoryBarrier2> &images,
-                                std::vector<VkBufferMemoryBarrier2> &buffers,
-                                std::vector<bool> &acquired);
+        void waitForOtherQueues(
+            Pass &pass,
+            std::vector<VkImageMemoryBarrier2> &images,
+            std::vector<VkBufferMemoryBarrier2> &buffers,
+            std::vector<bool> &acquired);
         void resetCrossing(
-            Pass const &pass, std::vector<size_t> const &crossing,
+            Pass const &pass,
+            std::vector<size_t> const &crossing,
             std::vector<bool> const &acquired);
         void releaseEarly(Pass const &pass, VkCommandBuffer cmd);
         void validate(Pass const &pass) const;

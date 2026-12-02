@@ -51,8 +51,9 @@ struct AppOptions
     bool fixedTimestep = false;
     // Render graph switches (also in dev mode), for comparing and debugging.
     std::optional<bool> asyncCompute; // default: on if the GPU has a compute-only queue
-    bool passCulling = true;
-    bool fullBarriers = false;
+    bool                passCulling = true;
+    bool                fullBarriers = false;
+    bool                aliasing = true;
     // The display (1 = first) to open the window on; the primary display if not set.
     std::optional<int> display;
 };

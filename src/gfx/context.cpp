@@ -84,7 +84,7 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     features11.shaderDrawParameters = VK_TRUE; // SV_VertexID in Slang uses the draw's base vertex
 
     VkPhysicalDeviceFeatures features{};
-    features.shaderInt64 = VK_TRUE;      // needed for GPU pointers
+    features.shaderInt64 = VK_TRUE; // needed for GPU pointers
     features.samplerAnisotropy = VK_TRUE;
     features.shaderStorageImageWriteWithoutFormat = VK_TRUE; // compute writes to any format
 
@@ -121,9 +121,8 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
     unified.unifiedImageLayouts = VK_TRUE;
-    d_unifiedImageLayouts =
-        d_vkbPhysicalDevice.enable_extension_if_present(
-            VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) and
+    d_unifiedImageLayouts = d_vkbPhysicalDevice.enable_extension_if_present(
+                                VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) and
         d_vkbPhysicalDevice.enable_extension_features_if_present(unified);
 #endif
 

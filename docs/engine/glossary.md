@@ -7,6 +7,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Albedo** ($\rho$) | The fraction of light a surface reflects diffusely, per colour channel: its base colour. | 4 |
 | **Aliasing** | Detail finer than the pixel grid shows up as flicker, crawling edges or moiré patterns. | 2 |
 | **Ambient occlusion (AO)** | How much of the sky is blocked from a point by nearby geometry. | 6 |
+| **Async compute** | Compute work on a second queue, running beside graphics work to use idle GPU units. | 3 |
 | **Barrier** | A GPU command meaning "finish writing this before anyone reads it". | 3 |
 | **Beer-Lambert law** | Light through a medium fades exponentially: $T = e^{-\sigma_t d}$. | 5 |
 | **Bindless** | All textures in one big table; shaders use them by index. | 3 |
@@ -54,6 +55,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Linear blend skinning** | Moving mesh vertices by a weighted mix of joint matrices. | 11 |
 | **Lookup table (LUT)** | A precomputed image of answers, read instead of computing them. | 5 |
 | **Lux** | Unit of illuminance (light on a surface). The sun gives ~128 000 lux. | 4 |
+| **Memory aliasing** | Images that are never alive at the same time sharing the same memory. | 3 |
 | **Microfacets** | The tiny mirror-like facets PBR imagines every surface is made of. | 4 |
 | **Mip levels** | Smaller copies of an image (½, ¼, ...), used for distant or blurred lookups. | 2 |
 | **MSAA** | *Multisample anti-aliasing*: testing triangle coverage at several points per pixel. | 1 |
@@ -71,9 +73,11 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Pre-exposure** | Applying exposure to the lights before shading, to keep values in range. | 9 |
 | **Push constants** | Up to 128 bytes of data attached directly to a draw. | 3 |
 | **Quaternion** | Four numbers describing a rotation; blends smoothly. | 11 |
+| **Queue ownership transfer** | Handing a resource from one queue family to another: a release barrier, then an acquire barrier. | 3 |
 | **Radiance** ($L$) | Brightness of a single ray of light; what a pixel measures. | 4 |
 | **Rasterisation** | Finding the pixels a triangle covers and interpolating vertex outputs across them. | 2 |
 | **Raymarching** | Stepping along a ray, adding up what happens at each step. | 5 |
+| **Render graph** | The frame as passes that declare their inputs and outputs; barriers and scheduling are derived from that. | 3 |
 | **Render target** | An image the GPU draws into. | 2 |
 | **Rendering equation** | Light leaving a point = emitted + all incoming light reflected towards the viewer. | 4 |
 | **Reverse-Z** | Storing depth as 1 near and 0 far, for better precision. | 2 |

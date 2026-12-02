@@ -30,6 +30,8 @@ how to add things, and the sources of every technique. For explanations, see the
 | `src/gfx/shader_compiler.*` | Parallel Slang → SPIR-V, change detection |
 | `src/gfx/pipelines.*` | `createGraphicsPipeline` (dynamic rendering), `createComputePipeline` |
 | `src/gfx/renderer.*` | Every pass, render target and per-frame resource; `SceneData` and all `...Push` structs |
+| `src/gfx/render_graph.*` | `RenderGraph`: pass declarations, culling, barriers, async compute, timestamps |
+| `src/gfx/transient_memory.*` | `TransientMemory`: frame-local images placed to share memory |
 | `src/gfx/render_settings.hpp` | `RenderSettings`: everything the dev mode tweaks; `ShadingStyle`, `DebugView`, `Tonemapper`, `AoMethod` |
 | `src/gfx/mesh.hpp` | `Vertex`, `SkinnedVertex`, `MeshData`, `DrawItem` |
 | `src/gfx/wave_simulation.*` | Lake FFT and ripple simulation (CPU planning, GPU recording) |
@@ -43,21 +45,29 @@ how to add things, and the sources of every technique. For explanations, see the
 
 ## Pass order
 
-`Renderer::render` records these in order; each ends with a GPU timestamp shown in the dev mode.
+The render graph passes in declaration order (`addSkyPasses`, `addGeometryPasses`,
+`addLightingPasses`, `addOutputPasses`); the dev mode shows each one's GPU time.
 
-| # | Pass (timing name) | Kind | Shaders | Function |
-| --- | --- | --- | --- | --- |
-| 1 | Sky + clouds | compute | `sky_luts`, `clouds`, `environment` | `recordSky`, `recordEnvironment` |
-| 2 | Shadows | graphics | `mesh`, `skinned` (`shadowVertexMain`) | `recordShadowPass` |
-| 3 | Grass culling | compute | `grass` (`cullMain`) | `recordGrassCulling` |
-| 4 | Reflections | graphics | `sky`, `mesh`, `skinned`, `grass` | `recordReflection` |
-| 5 | Scene | graphics | `sky`, `mesh`, `skinned` | `recordScenePass`, `recordDraws` |
-| 6 | Grass | graphics | `grass` | `recordGrass` |
-| 7 | Ambient occlusion | compute | `ambient_occlusion` | `recordAmbientOcclusion` |
-| 8 | Indirect light | compute | `indirect` | `recordIndirect` |
-| 9 | Water | compute + graphics | `waves`, `water` | `recordWater`, `WaveSimulation::record` |
-| 10 | Exposure + bloom | compute | `exposure`, `bloom` | `recordExposure`, `recordBloom` |
-| 11 | Present + UI | graphics | `present` | `recordPresentPass` |
+| Pass | Kind | Shaders | Function |
+| --- | --- | --- | --- |
+| Atmosphere LUTs | compute, async | `sky_luts` | `recordAtmosphere` |
+| Clouds | compute, async | `clouds` | `recordClouds` |
+| BRDF LUT (after a shader reload) | compute, async | `environment` (`brdfLutMain`) | `recordBrdfLut` |
+| Environment | compute, async | `environment` | `recordEnvironment` |
+| Shadows | graphics | `mesh`, `skinned` (`shadowVertexMain`) | `recordShadowPass` |
+| Grass culling | compute, async | `grass` (`cullMain`) | `recordGrassCulling` |
+| Mirror reflection, Water reflection | graphics | `sky`, `mesh`, `skinned`, `grass` | `recordReflection` |
+| Water reflection mips | copy | (blits) | `generateMips` |
+| Scene | graphics | `sky`, `mesh`, `skinned`, `grass` | `recordScenePass`, `recordDraws`, `recordGrass` |
+| Ambient occlusion | compute | `ambient_occlusion` | `recordAmbientOcclusion` |
+| Indirect light | compute | `indirect` | `recordIndirect` |
+| Waves | compute | `waves` | `WaveSimulation::record` |
+| Scene copy | copy | | `recordSceneCopy` |
+| Water | graphics | `water` | `recordWater` |
+| Exposure | compute | `exposure` | `recordExposure` |
+| Bloom | compute | `bloom` | `recordBloom` |
+| Present + UI | graphics | `present` | `recordPresentPass` |
+| Screenshot (on request), CPU readback, Present | copy, none | | `recordCapture` |
 
 Retro shading skips shadows, AO, reflections, exposure and bloom.
 
@@ -146,9 +156,14 @@ Compute shaders use 8 × 8 thread groups unless they need otherwise (exposure 16
 1. Write the shader in `shaders/` with its push-constant struct.
 2. Mirror the struct in `renderer.cpp`; `static_assert` its offsets and that it fits in 128 bytes.
 3. Add the module and entry points to `buildPipelines`, and the pipeline to `destroyPipelines`.
-4. Write a `record...` function with barriers before and after (stage, access, layout).
-5. Add a `Pass` value and its name in `d_passTimings`.
-6. Check: `grphx --validation --autopilot --frames 600` must report no validation errors.
+4. Write a `record...` function with no barriers to other passes; take attachment layouts from
+   `d_graph.layout(image)`.
+5. Declare it with `d_graph.addPass(...)` in one of the `add...Passes` functions: every image and
+   buffer it reads (`read`), overwrites (`write`) or updates (`modify`), with its `Access`. A
+   forgotten `read` of a texture is the one mistake no tool reliably catches.
+6. Check: `grphx --sync-validation --autopilot --frames 600` must report nothing, also with
+   `--no-async-compute` and `--async-compute`; `--full-barriers` helps to tell whether a glitch
+   is a missing declaration.
 
 **A new shading style**
 1. Implement `IShadingModel` in `shading.slang`.
@@ -187,3 +202,7 @@ that runs on macOS (MoltenVK).
 | Frustum planes | Gribb and Hartmann, 2001 |
 | Tonemapping | Sobotka (AgX); Narkowicz, *ACES Filmic Tone Mapping Curve*, 2016 |
 | Frame pacing | Ladavac, *The Elusive Frame Timing*, GDC 2018 |
+| Render graph | O'Donnell, *FrameGraph: Extensible Rendering Architecture in Frostbite*, GDC 2017; Unreal Engine Render Dependency Graph; Wihlidal, *Halcyon + Vulkan*, 2018 |
+| Barrier placement | Malyshau, *Global Pass Barriers Without Per-Resource RHI Tracking*, arXiv 2607.26506, 2026; Rákos, *Vulkan memory barriers and image layouts explained*, 2026 |
+| Unified image layouts | Khronos, `VK_KHR_unified_image_layouts` proposal, 2025 |
+| Async compute | NVIDIA, *Advanced API Performance: Async Compute and Overlap*, 2021; AMD/NVIDIA, *Asynchronous Compute Deep Dive*, GDC 2017 |

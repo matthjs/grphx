@@ -64,10 +64,10 @@ class Context
     uint32_t         d_graphicsQueueFamily = 0;
     VkQueue          d_computeQueue = VK_NULL_HANDLE; // a second queue for async compute, if any
     uint32_t         d_computeQueueFamily = 0;
-    bool             d_computeTimestamps = false; // its family supports timestamp queries
-    bool             d_computeDedicated = false;  // its family can't do graphics: own hardware
+    bool             d_computeTimestamps = false;     // its family supports timestamp queries
+    bool             d_computeDedicated = false;      // its family can't do graphics: own hardware
     bool             d_unifiedImageLayouts = false;
-    bool             d_wireframe = false; // fillModeNonSolid
+    bool             d_wireframe = false;             // fillModeNonSolid
     VmaAllocator     d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};

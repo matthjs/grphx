@@ -27,10 +27,13 @@ struct DevModeState
     float                             gpuFrameMs = 0.0f;
     std::span<gfx::PassTiming const>  passTimings;
     gfx::RenderGraph                 *graph = nullptr; // its switches and last frame's numbers
-    float                             ev100 = 0.0f; // exposure in use
-    float                             meteredEv100 = 0.0f; // what the scene asks for
-    bool                              autoReloadShaders = true;
-    bool                              shadersCompiling = false;
+    float                             transientMb = 0.0f; // frame-local images, sharing memory
+    // what they would take without sharing
+    float transientUnsharedMb = 0.0f;
+    float ev100 = 0.0f;        // exposure in use
+    float meteredEv100 = 0.0f; // what the scene asks for
+    bool  autoReloadShaders = true;
+    bool  shadersCompiling = false;
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
     std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)

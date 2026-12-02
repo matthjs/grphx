@@ -27,7 +27,8 @@ std::pair<std::string, std::string> orderedPair(std::string first, std::string s
 
 TransientMemory::TransientMemory(Context &context) :
     d_context(context)
-{}
+{
+}
 
 TransientMemory::~TransientMemory()
 {
@@ -106,12 +107,8 @@ void TransientMemory::place()
 void TransientMemory::create()
 {
     place();
-    size_t const groups = std::ranges::max(
-                              d_entries,
-                              {},
-                              [](Entry const &entry) { return entry.group; })
-                              .group +
-        1;
+    size_t const groups =
+        std::ranges::max(d_entries, {}, [](Entry const &entry) { return entry.group; }).group + 1;
     d_size = 0;
     d_separate = 0;
     for (size_t group = 0; group != groups; ++group)
@@ -141,7 +138,8 @@ void TransientMemory::create()
             Entry const &a = d_entries[first];
             Entry const &b = d_entries[second];
             if (first != second and a.group == b.group and
-                a.offset < b.offset + b.requirements.size and b.offset < a.offset + a.requirements.size)
+                a.offset < b.offset + b.requirements.size and
+                b.offset < a.offset + a.requirements.size)
                 d_aliases[first].push_back(b.target->image);
         }
     }
@@ -170,19 +168,21 @@ bool TransientMemory::learn(std::span<std::pair<char const *, char const *> cons
         if (not d_together.insert(orderedPair(first, second)).second)
             continue;
         // Newly known: a problem if the two currently overlap in memory.
-        for (size_t idx = 0; idx != d_entries.size(); ++idx)
-        {
-            if (d_entries[idx].name != first)
-                continue;
-            for (size_t other = 0; other != d_entries.size(); ++other)
-                if (d_entries[other].name == second and
-                    std::ranges::contains(d_aliases[idx], d_entries[other].target->image))
-                    conflict = true;
-        }
+        VkImage const firstImage = imageNamed(first);
+        VkImage const secondImage = imageNamed(second);
+        if (firstImage and secondImage and std::ranges::contains(aliases(firstImage), secondImage))
+            conflict = true;
     }
     bool const first = not d_learned;
     d_learned = true;
     return conflict or (first and d_enabled);
+}
+
+VkImage TransientMemory::imageNamed(char const *name) const
+{
+    auto const found =
+        std::ranges::find_if(d_entries, [name](Entry const &entry) { return entry.name == name; });
+    return found == d_entries.end() ? VK_NULL_HANDLE : found->target->image;
 }
 
 std::span<VkImage const> TransientMemory::aliases(VkImage image) const

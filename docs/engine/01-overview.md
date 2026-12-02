@@ -83,8 +83,14 @@ MoltenVK (Vulkan on macOS, via Metal).
 
 Used (ch. 3):
 
+- **Render graph**: passes declare what they read and write; the graph derives every barrier and
+  layout transition, culls unused passes, and lets frame-local images that are never alive
+  together share memory.
 - **Barriers** order passes: "finish writing this image before the next pass reads it".
-- **Timeline semaphore**: a counter the GPU raises per finished frame, which the CPU waits on.
+- **Timeline semaphores**: counters the GPU raises per submission, which other queues and the CPU
+  wait on.
+- **Async compute**: the sky, clouds and grass culling can run on a second queue beside the shadow
+  pass. On by default only on GPUs with a compute-only queue (it measured slower on Apple's).
 - **Bindless descriptors**: every texture handle in one global table, indexed by shaders; nothing
   is rebound per draw.
 
@@ -93,34 +99,33 @@ Not yet:
 - **Temporal upscaling** (TAA, FSR, DLSS, MetalFX): render at lower resolution and reconstruct from
   earlier frames, using *motion vectors* (per-pixel movement since the last frame) and a sub-pixel
   camera *jitter*. Planned; it first needs a render resolution separate from the window's.
-- **Render graph**: derive barriers and memory reuse from each pass's declared inputs and outputs.
-  Planned; barriers are now written by hand.
-- **Async compute** (a second queue running compute alongside graphics) and **device-generated
-  commands** (the GPU writing whole command sequences).
+- **Device-generated commands**: the GPU writing whole command sequences, not only draw counts.
 
 ## 1.2 The passes
 
-`Renderer::render` records these passes in order, into one command buffer (the list of GPU commands
-for the frame):
+`Renderer::render` declares these passes to the render graph, which records them in this order
+(ch. 3). *Async* passes may run on the compute queue.
 
-| # | Pass | Pipeline | Purpose |
-| --- | --- | --- | --- |
-| 1 | Sky | compute | Atmosphere lookup tables, clouds, the sky as a light source (ch. 5) |
-| 2 | Shadows | graphics, depth only | Depth from the sun's view (ch. 6) |
-| 3 | Grass culling | compute | Selects the visible grass blades and writes an indirect draw (ch. 7) |
-| 4 | Reflections | graphics | The scene from mirrored cameras, for the mirror and the lake (ch. 8) |
-| 5 | Scene + grass | graphics | Sky, meshes, characters and grass, lit by the sun; writes 4 targets (ch. 4) |
-| 6 | Ambient occlusion | compute | How much sky each pixel sees (ch. 6) |
-| 7 | Indirect light | compute | Adds sky light, attenuated by occlusion (ch. 6) |
-| 8 | Water | compute + graphics | FFT wave simulation, then the lake surface (ch. 8) |
-| 9 | Exposure, bloom | compute | Meters brightness and adds glow (ch. 9) |
-| 10 | Present | graphics | Tonemaps into the window's image; draws the UI (ch. 9) |
+| Pass | Kind | Purpose |
+| --- | --- | --- |
+| Atmosphere LUTs, Clouds, Environment | compute, async | The sky's lookup tables, the clouds, the sky as a light source (ch. 5) |
+| Shadows | graphics, depth only | Depth from the sun's view (ch. 6) |
+| Grass culling | compute, async | Selects the visible grass blades and writes an indirect draw (ch. 7) |
+| Mirror reflection, Water reflection (+ mips) | graphics | The scene from mirrored cameras (ch. 8) |
+| Scene | graphics | Sky, meshes, characters and grass, lit by the sun; writes 4 targets (ch. 4) |
+| Ambient occlusion | compute | How much sky each pixel sees (ch. 6) |
+| Indirect light | compute | Adds sky light, attenuated by occlusion (ch. 6) |
+| Waves, Scene copy, Water | compute, copy, graphics | Wave simulation, then the lake surface (ch. 8) |
+| Exposure, Bloom | compute | Meters brightness and adds glow (ch. 9) |
+| Present + UI | graphics | Tonemaps into the window's image; draws the UI (ch. 9) |
+
+Passes that don't apply to a frame (no lake in view, shadows off, Retro shading) aren't declared.
 
 Shading is a **hybrid**. *Forward* rendering lights each object completely while drawing it.
 *Deferred* rendering first stores surface properties per pixel, then computes lighting in a later
 pass. The scene pass shades sunlight directly, as in forward rendering. It also stores the inputs
-for sky light in extra render targets, which passes 6–7 use once ambient occlusion (AO) is known,
-as in deferred rendering.
+for sky light in extra render targets, which the AO and indirect-light passes use once ambient
+occlusion (AO) is known, as in deferred rendering.
 
 Light is in **physical units** (the sun is ~128 000 lux), so the image needs a virtual camera
 exposure at the end, then **tonemapping**: compressing unbounded brightness into the display's
@@ -142,11 +147,12 @@ main()                                  main.cpp: parse options
       ├─ DevUI.build                    sliders write into RenderSettings
       ├─ World.collectDraws → FrameInput (camera, settings, draws, joints)
       └─ Renderer.render(frameInput)
-         ├─ wait for the GPU to finish frame N−2 (timeline semaphore)
+         ├─ RenderGraph.beginFrame      wait for the GPU to finish frame N−2
          ├─ readExposure, acquire a swapchain image
          ├─ updateSceneData             camera, sun, cascades → SceneData buffer
-         ├─ record passes 1–10          recordSky, recordShadowPass, ...
-         └─ submitAndPresent
+         ├─ declareFrame                import resources; addSkyPasses, addGeometryPasses, ...
+         ├─ RenderGraph.execute         barriers, recordSky..., submissions per queue
+         └─ present
 ```
 
 The game knows nothing about Vulkan, and the renderer knows nothing about the game. They meet in
@@ -173,6 +179,8 @@ shaders/              Slang shaders, hot-reloaded
 | `Context` | Vulkan instance, device and queue; creates buffers and images |
 | `Swapchain` | The window's presentable images |
 | `Bindless` | Global texture table and the one pipeline layout (ch. 3) |
+| `RenderGraph` | Orders, synchronises and records the declared passes; async compute (ch. 3) |
+| `TransientMemory` | Places frame-local images so those never alive together share memory (ch. 3) |
 | `ShaderCompiler` | Slang → SPIR-V at runtime; watches files for hot reload |
 | `pipelines.cpp` | Builds graphics and compute pipeline objects from a small description |
 | `WaveSimulation` | FFT ocean simulation, recorded by the water pass (ch. 8) |
