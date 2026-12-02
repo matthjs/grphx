@@ -83,17 +83,20 @@ void DevUI::build(DevModeState &state)
 
     if (not d_visible)
     {
-        // Just a small hint in the corner.
-        ImGui::SetNextWindowPos({12, ImGui::GetIO().DisplaySize.y - 12}, ImGuiCond_Always, {0, 1});
-        ImGui::SetNextWindowBgAlpha(0.35f);
-        ImGui::Begin(
-            "##hint",
-            nullptr,
-            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
-                ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        ImGui::TextUnformatted(state.controlsHint);
-        ImGui::End();
+        if (*state.controlsHint != '\0') // a small hint in the corner, unless disabled
+        {
+            ImGui::SetNextWindowPos(
+                {12, ImGui::GetIO().DisplaySize.y - 12}, ImGuiCond_Always, {0, 1});
+            ImGui::SetNextWindowBgAlpha(0.35f);
+            ImGui::Begin(
+                "##hint",
+                nullptr,
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                    ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+            ImGui::TextUnformatted(state.controlsHint);
+            ImGui::End();
+        }
         if (d_fpsVisible)
             fpsOverlay(state);
         ImGui::Render();

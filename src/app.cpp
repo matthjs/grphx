@@ -461,6 +461,8 @@ int run(AppOptions const &options)
         if (options.shadingStyle)
             settings.shadingStyle = static_cast<gfx::ShadingStyle>(std::clamp(
                 *options.shadingStyle, 0, static_cast<int>(gfx::ShadingStyle::Count) - 1));
+        if (options.sunElevation)
+            settings.sunElevationDegrees = std::clamp(*options.sunElevation, -10.0f, 90.0f);
         WindowMode windowMode = options.windowMode;
         applyWindowMode(window, windowMode);
         FlyCamera flyCamera;
@@ -603,7 +605,7 @@ int run(AppOptions const &options)
                         "Mouse sensitivity", &playerCamera.settings().lookSensitivity, 0.02f, 0.5f);
                 }
             },
-            .controlsHint = kControlsHint,
+            .controlsHint = options.capturePath ? "" : kControlsHint, // clean automated captures
         };
 
         uint64_t const startTicks = SDL_GetTicksNS();

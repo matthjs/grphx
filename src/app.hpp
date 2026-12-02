@@ -44,6 +44,8 @@ struct AppOptions
     std::optional<int> debugView;
     // Initial shading style (see gfx::ShadingStyle).
     std::optional<int> shadingStyle;
+    // Initial sun height above the horizon in degrees (e.g. a few degrees for a sunset).
+    std::optional<float> sunElevation;
 };
 
 int run(AppOptions const &options);
