@@ -1,0 +1,80 @@
+# 6. Shadows and occlusion
+
+Where light does *not* arrive. Sunlight comes from one direction, so blocking it is a visibility
+test along that direction (shadow maps). Sky light comes from the whole hemisphere, so blocking it
+is a fraction of that hemisphere (ambient occlusion). Covers cascaded shadow maps, screen-space AO,
+and how sky light and occlusion are combined.
+
+<img src="images/debug-shadows.jpg" width="49%"> <img src="images/debug-ao.jpg" width="49%">
+
+*Debug views 3 and 4. Left: sun shadows, tinted by cascade (red, green, blue, yellow from near to
+far). Right: ambient occlusion; grass blades darken each other and the ground under the spheres.*
+
+## 6.1 Cascaded shadow maps (`computeCascades`, `recordShadowPass`, `shadows.slang`)
+
+**Shadow map:** render depth from the light with an orthographic projection (the sun's rays are
+parallel). A point is shadowed if its depth from the sun exceeds the stored depth.
+
+**Cascades.** One map can't resolve both nearby and distant shadows, so the 160 m view range is
+split into 4 slices, each with its own 2048² map (2048 × 2048 texels). Under perspective, on-screen
+size falls as $1/d$, so geometric (logarithmic) splits keep shadow texels roughly the size of screen
+pixels. Pure logarithmic splits make the first cascade tiny, so they are blended with uniform ones
+($n$ = 0.1 m, $D$ = 160 m):
+
+```math
+d_i = \operatorname{mix}\Big(n + (D - n)\tfrac{i}{4},\ n\,(D/n)^{i/4},\ 0.8\Big)
+```
+
+![Cascade splits](images/cascades.svg)
+
+**Stability.** Each cascade is fitted to a bounding sphere of its slice (rotation-invariant size),
+and its centre is snapped to whole texels in light space. Otherwise shadow edges shimmer as the
+camera moves.
+
+**Shadow acne** (a surface self-shadowing due to depth quantisation) is avoided with slope-scaled
+depth bias at render time (stored depth pushed away, more for surfaces steep to the light) and a
+1.5-texel normal offset at lookup (the lookup point moved along the normal).
+
+**Filtering.** Hardware comparison sampling bilinearly blends 2×2 depth tests; near cascades average
+a 3×3 grid of these (**PCF**, percentage-closer filtering). The last 15% of the range fades out.
+The result is multiplied by the cloud shadow (ch. 5).
+
+## 6.2 Ambient occlusion (`ambient_occlusion.slang`)
+
+**AO** is the fraction of the hemisphere above a point that is blocked; visibility = 1 − AO. It is
+estimated from the depth buffer only (**screen space**), at half resolution. Positions are
+reconstructed with $(VP)^{-1}$; normals from cross products of neighbouring position differences
+(taking the shorter difference to avoid crossing depth edges).
+
+**SSAO** (default). 12 cosine-weighted samples in the hemisphere within radius $R$, rotated per
+pixel. A sample is occluded if the depth buffer shows a surface in front of it. Occluders farther
+than ~$2R$ are ignored, which prevents halos.
+
+**Visibility bitmask** (Therrien et al. 2023). Horizon-based methods such as GTAO march along a few
+screen-space directions (slices) and track, per side, the highest *horizon angle* the depth buffer
+reaches. Everything below the horizon counts as blocked, so a thin pole in front of a wall occludes
+as if it were a solid slab. The bitmask method marches 3 slices too, but assumes each sample has a
+finite **thickness** and marks only the angular sectors it actually covers, in a 32-bit mask.
+Visibility is the fraction of unset bits. Thin occluders (grass, poles) then block only their own
+sectors.
+
+**Bounce light** (bitmask only): each newly occluded sector contributes the occluder's radiance
+(its sunlight and sky light), weighted by its cosine towards the receiver. This gives one extra
+diffuse bounce. The occluder normal is packed as two 5-bit octahedral coordinates in the HDR
+alpha channel.
+
+AO is upsampled with a depth-aware 3×3 tent filter (weights falling linearly from the centre); taps
+are faded out as their relative depth difference goes from 1% to 4%.
+
+## 6.3 Combining sky light (`indirect.slang`)
+
+```math
+\text{colour} = L_{sun} + L_{sky,diff}\cdot v + L_{sky,spec}\cdot so + \rho\cdot L_{bounce}
+```
+
+$v$ is the AO visibility. Specular reflection samples a narrow cone, so it uses **specular
+occlusion** derived from $v$, roughness $r$ and $\mathbf{n}\cdot\mathbf{v}$ (Lagarde 2014):
+
+```math
+so = \operatorname{saturate}\left((\mathbf{n}\cdot\mathbf{v} + v)^{2^{-16r - 1}} - 1 + v\right)
+```

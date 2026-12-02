@@ -1,0 +1,26 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 560 485' width='560' height='485'>
+<defs></defs>
+<rect width='560' height='485' rx='10' fill='#ffffff'/>
+<polygon points='50.2,239.9 69.6,230.4 69.6,249.6 50.2,240.1' fill='#e5534b' opacity='0.28' stroke='#e5534b'/>
+<circle cx='62.3' cy='240' r='12.0' fill='none' stroke='#e5534b' stroke-width='1.6' stroke-dasharray='5 4'/>
+<line x1='69.6' y1='452' x2='69.6' y2='458' stroke='#333'/>
+<text x='69.6' y='448.0' font-size='12' fill='#333' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>8.5 m</text>
+<polygon points='69.6,230.4 94.2,218.5 94.2,261.5 69.6,249.6' fill='#3fa66b' opacity='0.28' stroke='#3fa66b'/>
+<circle cx='89.5' cy='240' r='22.1' fill='none' stroke='#3fa66b' stroke-width='1.6' stroke-dasharray='5 4'/>
+<line x1='94.2' y1='452' x2='94.2' y2='458' stroke='#333'/>
+<text x='94.2' y='472.0' font-size='12' fill='#333' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>19 m</text>
+<polygon points='94.2,218.5 151.8,190.4 151.8,289.6 94.2,261.5' fill='#3d7fd9' opacity='0.28' stroke='#3d7fd9'/>
+<circle cx='140.3' cy='240' r='50.9' fill='none' stroke='#3d7fd9' stroke-width='1.6' stroke-dasharray='5 4'/>
+<line x1='151.8' y1='452' x2='151.8' y2='458' stroke='#333'/>
+<text x='151.8' y='448.0' font-size='12' fill='#333' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>44 m</text>
+<polygon points='151.8,190.4 418.0,60.5 418.0,419.5 151.8,289.6' fill='#c9a227' opacity='0.28' stroke='#c9a227'/>
+<circle cx='340.8' cy='240' r='195.4' fill='none' stroke='#c9a227' stroke-width='1.6' stroke-dasharray='5 4'/>
+<line x1='418.0' y1='452' x2='418.0' y2='458' stroke='#333'/>
+<text x='418.0' y='472.0' font-size='12' fill='#333' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>160 m</text>
+<circle cx='50' cy='240' r='5' fill='#222'/>
+<text x='20.0' y='244.0' font-size='12' fill='#222' font-family='Helvetica, Arial, sans-serif' text-anchor='start'>eye</text>
+<line x1='50' y1='455' x2='418.0' y2='455' stroke='#333'/>
+<text x='14.0' y='28.0' font-size='12' fill='#444' font-family='Helvetica, Arial, sans-serif' text-anchor='start'>Top view. One 2048² shadow map per slice,</text>
+<text x='14.0' y='45.0' font-size='12' fill='#444' font-family='Helvetica, Arial, sans-serif' text-anchor='start'>fitted to its bounding circle (dashed).</text>
+<text x='14.0' y='62.0' font-size='12' fill='#444' font-family='Helvetica, Arial, sans-serif' text-anchor='start'>Near slices: small area, dense texels.</text>
+</svg>

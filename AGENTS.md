@@ -6,7 +6,8 @@ changing anything. The rules are strict: code that violates them is not finished
 ## Project
 
 grphx: a fast third-person movement game in a stylized meadow, and a playground for modern
-real-time graphics. See `docs/DESIGN.md` for the design and roadmap, `README.md` for building and
+real-time graphics. See `docs/DESIGN.md` for the design and roadmap, `docs/engine/` for how the
+engine, its graphics pipeline and shaders work (with the maths), `README.md` for building and
 controls.
 
 - C++23, Vulkan 1.4, Slang shaders, CMake presets + Ninja + FetchContent

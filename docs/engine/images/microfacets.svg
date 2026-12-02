@@ -1,0 +1,43 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 330' width='640' height='330'>
+<defs><marker id='m0' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#e08a00'/></marker><marker id='m1' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#333'/></marker><marker id='m2' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#c97a00'/></marker><marker id='m3' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#2a6fd6'/></marker><marker id='m4' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#2a9d5a'/></marker></defs>
+<rect width='640' height='330' rx='10' fill='#ffffff'/>
+<rect x='40' y='190' width='560' height='80' fill='#e9e4da'/>
+<polygon points='40,230 75,208 100,226 140,200 165,222 190,204 230,228 255,206 290,224 320,196 350,220 385,202 410,227 445,205 470,221 505,200 530,225 565,209 600,230 600,270 40,270' fill='#d8d0c2'/>
+<line x1='40' y1='230' x2='75' y2='208' stroke='#e08a00' stroke-width='4'/>
+<line x1='57.5' y1='219.0' x2='41.5' y2='193.6' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='75' y1='208' x2='100' y2='226' stroke='#6b6255' stroke-width='2'/>
+<line x1='100' y1='226' x2='140' y2='200' stroke='#e08a00' stroke-width='4'/>
+<line x1='120.0' y1='213.0' x2='103.7' y2='187.8' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='140' y1='200' x2='165' y2='222' stroke='#6b6255' stroke-width='2'/>
+<line x1='165' y1='222' x2='190' y2='204' stroke='#e08a00' stroke-width='4'/>
+<line x1='177.5' y1='213.0' x2='160.0' y2='188.7' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='190' y1='204' x2='230' y2='228' stroke='#6b6255' stroke-width='2'/>
+<line x1='230' y1='228' x2='255' y2='206' stroke='#6b6255' stroke-width='2'/>
+<line x1='255' y1='206' x2='290' y2='224' stroke='#6b6255' stroke-width='2'/>
+<line x1='290' y1='224' x2='320' y2='196' stroke='#6b6255' stroke-width='2'/>
+<line x1='320' y1='196' x2='350' y2='220' stroke='#6b6255' stroke-width='2'/>
+<line x1='350' y1='220' x2='385' y2='202' stroke='#e08a00' stroke-width='4'/>
+<line x1='367.5' y1='211.0' x2='353.8' y2='184.3' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='385' y1='202' x2='410' y2='227' stroke='#6b6255' stroke-width='2'/>
+<line x1='410' y1='227' x2='445' y2='205' stroke='#e08a00' stroke-width='4'/>
+<line x1='427.5' y1='216.0' x2='411.5' y2='190.6' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='445' y1='205' x2='470' y2='221' stroke='#6b6255' stroke-width='2'/>
+<line x1='470' y1='221' x2='505' y2='200' stroke='#e08a00' stroke-width='4'/>
+<line x1='487.5' y1='210.5' x2='472.1' y2='184.8' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='505' y1='200' x2='530' y2='225' stroke='#6b6255' stroke-width='2'/>
+<line x1='530' y1='225' x2='565' y2='209' stroke='#e08a00' stroke-width='4'/>
+<line x1='547.5' y1='217.0' x2='535.0' y2='189.7' stroke='#e08a00' stroke-width='1.8' marker-end='url(#m0)'/>
+<line x1='565' y1='209' x2='600' y2='230' stroke='#6b6255' stroke-width='2'/>
+<line x1='40' y1='190' x2='600' y2='190' stroke='#9aa7b8' stroke-dasharray='5 4'/>
+<text x='604.0' y='186.0' font-size='12' fill='#5d6b7e' font-family='Helvetica, Arial, sans-serif' text-anchor='end'>macro surface</text>
+<line x1='320.0' y1='190.0' x2='320.0' y2='60.0' stroke='#333' stroke-width='2' marker-end='url(#m1)'/>
+<text x='326.0' y='70.0' font-size='18' fill='#222' font-family='Georgia, Times New Roman, serif' font-style='italic' text-anchor='start'>n</text>
+<line x1='320.0' y1='190.0' x2='186.9' y2='146.7' stroke='#c97a00' stroke-width='2.5' marker-end='url(#m2)'/>
+<text x='168.9' y='140.7' font-size='18' fill='#b86a00' font-family='Georgia, Times New Roman, serif' font-style='italic' text-anchor='start'>l</text>
+<line x1='320.0' y1='190.0' x2='339.5' y2='51.4' stroke='#2a6fd6' stroke-width='2.5' marker-end='url(#m3)'/>
+<text x='345.5' y='45.4' font-size='18' fill='#1d55a8' font-family='Georgia, Times New Roman, serif' font-style='italic' text-anchor='start'>v</text>
+<line x1='320.0' y1='190.0' x2='261.7' y2='96.7' stroke='#2a9d5a' stroke-width='2.5' marker-end='url(#m4)' stroke-dasharray='6 3'/>
+<text x='267.7' y='98.7' font-size='18' fill='#1f7a45' font-family='Georgia, Times New Roman, serif' font-style='italic' text-anchor='start'>h</text>
+<text x='320.0' y='292.0' font-size='13' fill='#444' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>Only facets whose normal equals h (orange) reflect l into v.  D counts them; V removes facets</text>
+<text x='320.0' y='310.0' font-size='13' fill='#444' font-family='Helvetica, Arial, sans-serif' text-anchor='middle'>hidden or shadowed by neighbours; F is how much each facet reflects at that angle.</text>
+</svg>
