@@ -6,6 +6,9 @@
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "dev/dev_ui.hpp"
+#include "game/emote_wheel.hpp"
+#include "game/emotes.hpp"
+#include "game/level_menu.hpp"
 #include "game/player.hpp"
 #include "game/player_camera.hpp"
 #include "gfx/context.hpp"
@@ -39,7 +42,8 @@ namespace
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
     "Mouse look  |  Alt + mouse up/down: camera height (middle click resets)\n"
-    "Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
+    "Wheel zoom  |  V first person  |  R respawn  |  Tab free camera  |  Hold B: emotes  |  "
+    "L levels\n"
     "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F5 ball gun (hold left "
     "mouse)\nF11 fullscreen  |  F12 screenshot";
 
@@ -85,9 +89,9 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-    std::unique_ptr<SkinnedModel> model;
-    std::unique_ptr<Retarget>     retarget;
-    std::string                   error;
+        std::unique_ptr<SkinnedModel> model;
+        std::unique_ptr<Retarget> retarget;
+        std::string error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -97,17 +101,17 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-    std::string                   name;
-    std::filesystem::path         path;            // empty for the mannequin
-    std::optional<SkinnedModel>   model;           // loaded on first use
-    std::optional<Retarget>       retarget;
-    gfx::MeshId                   mesh = 0;
-    std::string                   error;           // why it could not be loaded
-    CharacterLoad                 load;            // background load in flight
-    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
-    std::unique_ptr<Retarget>     pendingRetarget;
-    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
-    size_t                        nextImage = 0;
+        std::string name;
+        std::filesystem::path path;        // empty for the mannequin
+        std::optional<SkinnedModel> model; // loaded on first use
+        std::optional<Retarget> retarget;
+        gfx::MeshId mesh = 0;
+        std::string error;                          // why it could not be loaded
+        CharacterLoad load;                         // background load in flight
+        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
+        std::unique_ptr<Retarget> pendingRetarget;
+        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
+        size_t nextImage = 0;
 };
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
@@ -285,10 +289,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-    std::array<double, 6> d_totals{};
-    double                d_worstFrame = 0.0;
-    uint64_t              d_start = 0;
-    uint64_t              d_frames = 0;
+        std::array<double, 6> d_totals{};
+        double d_worstFrame = 0.0;
+        uint64_t d_start = 0;
+        uint64_t d_frames = 0;
 
     public:
         enum Section : size_t
@@ -333,7 +337,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -533,12 +537,36 @@ int run(AppOptions const &options)
         std::vector<gfx::DrawItem> draws;
         std::vector<gfx::WaterBody> waterBodies;
 
+        // Arriving somewhere, the view comes down from above onto the player.
+        constexpr float kDropIn = 12.0f;
+        // After a fall, and on travelling: back to the level's spawn point.
         auto respawn = [&]
         {
             player.teleport(world.spawnPoint());
             world.resetDynamicObjects();
+            playerCamera.dropIn(kDropIn);
+        };
+        // On request (R): back to the last checkpoint reached.
+        auto restart = [&]
+        {
+            player.teleport(world.restartPoint());
+            world.resetDynamicObjects();
+            playerCamera.dropIn(kDropIn);
         };
 
+        EmoteWheel emoteWheel;
+        LevelMenu levelMenu;
+        // Travels to a level: its start, facing along +z, with the meadow's balls put back.
+        auto const travel = [&](Level level)
+        {
+            levelMenu.close();
+            world.setLevel(level);
+            respawn();
+            playerCamera.turn(180.0f - playerCamera.yawDegrees());
+            devUI.notify(levelInfo(level).name);
+        };
+        if (options.level != Level::Meadow)
+            travel(options.level);
         DevModeState devState{
             .settings = settings,
             .camera = flyCamera,
@@ -594,21 +622,22 @@ int run(AppOptions const &options)
                     PlayerTuning &t = player.tuning();
                     if (ImGui::TreeNode("Secondary motion"))
                     {
-                        auto const slider = [](char const *label, float &strength)
+                        auto const slider =
+                            [](char const *label, float &strength, float maximum = 4.0f)
                         {
                             ImGui::SliderFloat(
                                 label,
                                 &strength,
                                 0.0f,
-                                4.0f,
+                                maximum,
                                 "%.2fx",
                                 ImGuiSliderFlags_AlwaysClamp);
                         };
                         int tissueStyle = t.secondaryMotion.stylizedTissue ? 1 : 0;
                         if (ImGui::Combo("Soft tissue", &tissueStyle, "Realistic\0Stylized\0"))
                             t.secondaryMotion.stylizedTissue = tissueStyle == 1;
-                        slider("Upper body", t.secondaryMotion.upperBody);
-                        slider("Lower body", t.secondaryMotion.lowerBody);
+                        slider("Upper body", t.secondaryMotion.upperBody, 6.0f);
+                        slider("Lower body", t.secondaryMotion.lowerBody, 6.0f);
                         slider("Hair", t.secondaryMotion.hair);
                         slider("Clothing and accessories", t.secondaryMotion.other);
                         if (ImGui::Button("Reset motion strengths"))
@@ -649,14 +678,26 @@ int run(AppOptions const &options)
                     ImGui::SliderFloat("Wall jump speed", &t.wallJumpSpeed, 0.0f, 20.0f);
                     ImGui::SliderFloat("Wall jump grace", &t.wallJumpGrace, 0.0f, 0.5f);
                     ImGui::SliderFloat("Wall slide speed", &t.wallSlideSpeed, 0.0f, 10.0f);
+                    ImGui::SeparatorText("Ledges");
+                    ImGui::SliderFloat("Hang reach", &t.hangReach, 1.5f, 3.0f);
+                    ImGui::SliderFloat("Mantle height", &t.mantleHeight, 0.4f, 2.0f);
+                    ImGui::SliderFloat("Climb duration", &t.climbDuration, 0.1f, 1.5f);
+                    ImGui::SliderFloat("Mantle duration", &t.mantleDuration, 0.1f, 1.0f);
+                    ImGui::SliderFloat("Shimmy speed", &t.shimmySpeed, 0.0f, 4.0f);
                     if (ImGui::Button("Respawn (R)"))
-                        respawn();
+                        restart();
                     ImGui::SameLine();
                     if (ImGui::Button("Parkour course"))
+                    {
+                        world.setLevel(Level::Meadow);
                         player.teleport(world.parkour());
+                    }
                     ImGui::SameLine();
                     if (ImGui::Button("Teleport to tea table"))
+                    {
+                        world.setLevel(Level::Meadow);
                         player.teleport(world.landmark() + glm::vec3(0, 2, 0));
+                    }
                 }
                 if (ImGui::CollapsingHeader("Display"))
                 {
@@ -695,6 +736,14 @@ int run(AppOptions const &options)
                         0.002f,
                         0.05f);
                 }
+            },
+            .gameOverlay =
+                [&]
+            {
+                emoteWheel.draw(devUI.scale());
+                if (std::optional<Level> const chosen =
+                        levelMenu.draw(world.level(), devUI.scale()))
+                    travel(*chosen);
             },
             .controlsHint = options.capturePath ? "" : kControlsHint, // clean automated captures
         };
@@ -739,7 +788,24 @@ int run(AppOptions const &options)
                     case SDL_EVENT_KEY_DOWN:
                         if (event.key.repeat)
                             break;
-                        if (event.key.key == SDLK_F1 or event.key.key == SDLK_ESCAPE)
+                        if (emoteWheel.isOpen() and event.key.key == SDLK_ESCAPE)
+                            emoteWheel.cancel();
+                        else if (
+                            levelMenu.isOpen() and
+                            (event.key.key == SDLK_ESCAPE or event.key.key == SDLK_L))
+                            levelMenu.close();
+                        else if (
+                            levelMenu.isOpen() and event.key.key >= SDLK_1 and
+                            event.key.key < SDLK_1 + kLevels.size())
+                            travel(kLevels[event.key.key - SDLK_1].level);
+                        else if (
+                            emoteWheel.isOpen() and event.key.key >= SDLK_1 and
+                            event.key.key < SDLK_1 + kEmotes.size())
+                        {
+                            emoteWheel.cancel();
+                            player.playEmote(kEmotes[event.key.key - SDLK_1]);
+                        }
+                        else if (event.key.key == SDLK_F1 or event.key.key == SDLK_ESCAPE)
                             devUI.toggle();
                         else if (event.key.key == SDLK_F2)
                             devUI.toggleFps();
@@ -795,9 +861,20 @@ int run(AppOptions const &options)
                         else if (event.key.key == SDLK_V)
                             playerCamera.toggleFirstPerson();
                         else if (event.key.key == SDLK_R)
-                            respawn();
+                            restart();
                         else if (event.key.key == SDLK_SPACE)
                             jumpPressed = true;
+                        else if (
+                            event.key.key == SDLK_B and not devUI.visible() and not freeCamera and
+                            not levelMenu.isOpen())
+                            emoteWheel.open();
+                        else if (event.key.key == SDLK_L and not emoteWheel.isOpen())
+                            levelMenu.open();
+                        break;
+                    case SDL_EVENT_KEY_UP:
+                        if (event.key.key == SDLK_B and emoteWheel.isOpen())
+                            if (std::optional<size_t> const chosen = emoteWheel.close())
+                                player.playEmote(kEmotes[*chosen]);
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN:
                         if (event.button.button == SDL_BUTTON_MIDDLE and not devUI.visible())
@@ -805,8 +882,14 @@ int run(AppOptions const &options)
                         if (event.button.button == SDL_BUTTON_RIGHT and devUI.visible() and
                             not devUI.wantsMouse())
                             mouseLook = true;
-                        if (event.button.button == SDL_BUTTON_LEFT and ballGun and
-                            not devUI.wantsMouse())
+                        if (event.button.button == SDL_BUTTON_LEFT and emoteWheel.isOpen())
+                        {
+                            if (std::optional<size_t> const chosen = emoteWheel.close())
+                                player.playEmote(kEmotes[*chosen]);
+                        }
+                        else if (
+                            event.button.button == SDL_BUTTON_LEFT and ballGun and
+                            not devUI.wantsMouse() and not levelMenu.isOpen())
                             firing = true;
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -849,7 +932,7 @@ int run(AppOptions const &options)
             // mouse is held.
             // Automated runs (--frames) leave the mouse alone: someone may be working meanwhile.
             bool const wantCapture = (not devUI.visible() or mouseLook) and
-                not options.autopilot and not options.frameLimit;
+                not levelMenu.isOpen() and not options.autopilot and not options.frameLimit;
             if (wantCapture != mouseCaptured)
             {
                 SDL_SetWindowRelativeMouseMode(window, wantCapture);
@@ -886,6 +969,12 @@ int run(AppOptions const &options)
             }
             else
             {
+                if (emoteWheel.isOpen()) // the mouse points into the wheel instead of looking
+                {
+                    emoteWheel.aim(mouseDx, mouseDy);
+                    mouseDx = 0.0f;
+                    mouseDy = 0.0f;
+                }
                 // Alt turns vertical mouse movement into camera height instead of look pitch.
                 bool const heightHeld = (keys[SDL_SCANCODE_LALT] or keys[SDL_SCANCODE_RALT]) and
                     not devUI.visible() and not options.autopilot and
@@ -897,7 +986,7 @@ int run(AppOptions const &options)
                 }
                 else
                     playerCamera.look(mouseDx, mouseDy);
-                if (not devUI.wantsKeyboard())
+                if (not devUI.wantsKeyboard() and not levelMenu.isOpen())
                 {
                     input.move.y =
                         (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
@@ -974,8 +1063,11 @@ int run(AppOptions const &options)
                     cpuProfile.stop(CpuProfile::Physics);
                     player.animate(kStepSeconds);
                     cpuProfile.stop(CpuProfile::Animation);
-                    if (player.position().y < -60.0f)
+                    if (player.position().y < world.fallLimit())
                         respawn();
+                    if (std::optional<char const *> const checkpoint =
+                            world.reachCheckpoint(player.position()))
+                        devUI.notify(*checkpoint);
                 }
             }
 
@@ -1024,6 +1116,7 @@ int run(AppOptions const &options)
                  gfx::kPlayerMotionKey,
                  player.blink(),
                  player.relaxed(),
+                 player.mouth(),
                  player.tissueOffset()});
 
             CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
@@ -1040,7 +1133,14 @@ int run(AppOptions const &options)
             frameInput.cameraPosition = view.position;
             frameInput.time = time;
             frameInput.windowExtent = extent;
-            frameInput.settings = &settings;
+            // The meadow's grass and lake are not part of the other levels.
+            gfx::RenderSettings levelSettings = settings;
+            if (world.level() != Level::Meadow)
+            {
+                levelSettings.grass = false;
+                levelSettings.water = false;
+            }
+            frameInput.settings = &levelSettings;
             frameInput.draws = draws;
             frameInput.joints = player.jointMatrices();
             frameInput.player = glm::vec4(player.position(), 1.2f); // grass bends within 1.2 m

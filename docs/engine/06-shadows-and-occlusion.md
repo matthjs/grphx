@@ -39,12 +39,32 @@ depth bias at render time (stored depth pushed away, more for surfaces steep to 
 a 3×3 grid of these (**PCF**, percentage-closer filtering). The last 15% of the range fades out.
 The result is multiplied by the cloud shadow (ch. 5).
 
+**Character shadow map.** The first cascade spans several metres, so a texel is about a
+centimetre: too coarse for clothing over a body, where a hem a few centimetres from the leg casts
+a stair-stepped, swimming shadow and the normal offset lets light leak under it. As in many
+engines (per-object or inset shadows), animated characters get their own map: a fifth layer of the
+shadow map array, fitted each frame to the bounding sphere of every skinned mesh (with a margin for
+motion) and snapped to whole texels. A person then gets texels of about a millimetre. Characters
+cast only into this layer, the cascades hold everything else, and every receiver multiplies the
+two. In light space the map covers the characters' whole silhouette, so it also contains their
+shadow on the ground; receivers beyond its far plane are compared at the far plane, where only
+what a character covers is stored.
+
+With texels this small the filter can be wide and smooth: 16 comparison taps on a Poisson disk
+(points spread evenly without a grid pattern), radius set in metres, rotated per point and per
+frame so the remaining pattern becomes noise that TAA averages away. It can be switched off in the
+dev panel, which puts the characters back in the cascades.
+
 ## 6.2 Ambient occlusion (`ambient_occlusion.slang`)
 
 **AO** is the fraction of the hemisphere above a point that is blocked; visibility = 1 − AO. It is
 estimated from the depth buffer only (**screen space**), at half resolution. Positions are
-reconstructed with $(VP)^{-1}$; normals from cross products of neighbouring position differences
-(taking the shorter difference to avoid crossing depth edges).
+reconstructed with $(VP)^{-1}$. The normal is the one the scene pass shaded with: interpolated
+across each triangle, stored octahedrally in the motion target's spare two channels. A normal
+rebuilt from depth (cross products of neighbouring position differences) is flat per triangle,
+so on a low-poly mesh the hemisphere, and with it the occlusion, would jump at every triangle
+edge. That one remains the fallback for surfaces that store none (grass blades, whose shading
+normals lean towards the sky).
 
 **SSAO** (default). 12 cosine-weighted samples in the hemisphere within radius $R$, rotated per
 pixel. A sample is occluded if the depth buffer shows a surface in front of it. Occluders farther

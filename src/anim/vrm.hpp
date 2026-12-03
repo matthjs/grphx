@@ -53,13 +53,21 @@ struct VrmRig
     std::vector<int>            outfitContactNodes;
 };
 
+// The facial expressions the renderer can show, each baked into its own vertex offset.
+enum class Expression
+{
+    Blink,
+    Relaxed,
+    Mouth, // open, as when saying "aa"
+};
+
 struct ExpressionBind
 {
-    int    mesh = -1; // VRM 0.x selects a mesh; VRM 1.0 selects a node
-    int    node = -1;
-    size_t target = 0;
-    float  weight = 0.0f;
-    bool   relaxed = false;
+    int        mesh = -1; // VRM 0.x selects a mesh; VRM 1.0 selects a node
+    int        node = -1;
+    size_t     target = 0;
+    float      weight = 0.0f;
+    Expression expression = Expression::Blink;
 };
 
 // Reads VRM extensions alongside fastgltf's standard glTF data.

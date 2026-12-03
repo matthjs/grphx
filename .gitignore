@@ -12,3 +12,6 @@ assets/private/*
 
 # Local release packages (cmake --install ... --prefix package/grphx)
 package/
+
+# Downloaded animation packs: the motion is extracted from them into assets/motion/.
+Universal Animation Library*.zip

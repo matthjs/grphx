@@ -23,6 +23,7 @@ struct AoPush
     uint diffuseTexture; // and its diffuse sky light (SceneOutput in lighting.slang)
     float thickness;     // metres
     int bounce;          // gather bounce light
+    uint normalTexture;  // zw: the surface's smooth normal (SceneOutput.motion in lighting.slang)
 };
 [[vk::push_constant]] ConstantBuffer<AoPush> push;
 
@@ -87,6 +88,18 @@ float3 surfaceNormal(SceneData scene, int2 pixel, float3 center)
     return normalize(dot(normal, toCamera) < 0.0 ? -normal : normal);
 }
 
+// The surface's interpolated normal, as the scene pass shaded it. A normal rebuilt from depth is
+// flat across each triangle, so on a low-poly mesh the occlusion would change in hard steps from
+// one triangle to the next; that one stays as a fallback (grass, surfaces without a normal).
+float3 sceneNormal(SceneData scene, int2 pixel, float3 center)
+{
+    float2 stored = gTextures[push.normalTexture].Load(int3(pixel, 0)).zw;
+    if (stored.x < 0.0)
+        return surfaceNormal(scene, pixel, center);
+    float3 normal = octahedralDecode(stored);
+    return dot(normal, scene.cameraPos.xyz - center) < 0.0 ? -normal : normal;
+}
+
 // Interleaved gradient noise (Jimenez 2014): a per-pixel offset that blurs away evenly.
 float pixelNoise(float2 pixel)
 {
@@ -107,7 +120,7 @@ void ssaoMain(uint3 id : SV_DispatchThreadID)
     if (depth > 0.0) // 0 = sky (reverse-Z)
     {
         float3 center = worldPosition(scene, pixel, depth);
-        float3 n = surfaceNormal(scene, pixel, center);
+        float3 n = sceneNormal(scene, pixel, center);
         float3 tangent = normalize(cross(abs(n.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), n));
         float3 bitangent = cross(n, tangent);
         // Interleaved gradient noise rotates the sample pattern per pixel.
@@ -215,7 +228,7 @@ void bitmaskMain(uint3 id : SV_DispatchThreadID)
 
     float noise = pixelNoise(float2(pixel));
     float stepNoise = pixelNoise(float2(pixel) + float2(17.0, 29.0));
-    float3 n = surfaceNormal(scene, pixel, scene.cameraPos.xyz + center);
+    float3 n = sceneNormal(scene, pixel, scene.cameraPos.xyz + center);
     float visibility = 0.0;
     float3 bounce = float3(0.0);
     float totalWeight = 0.0;

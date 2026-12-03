@@ -101,6 +101,11 @@ void PlayerCamera::update(
         d_currentFov = d_settings.fovDegrees;
         d_initialized = true;
     }
+    if (d_dropIn > 0.0f)
+    {
+        d_smoothedTarget = target + glm::vec3(0.0f, d_dropIn, 0.0f);
+        d_dropIn = 0.0f;
+    }
     // Follow exactly horizontally, smooth vertically (hides small steps and landings); no
     // smoothing in first person, where any lag is felt directly.
     float const verticalFollow = smoothingFactor(glm::mix(12.0f, 60.0f, closeness), dt);

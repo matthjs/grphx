@@ -70,7 +70,7 @@ float2 mirrorUv(SceneData scene, float2 uv)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneOutput output = shade(input);
-    output.motion = motionVector(input.currentClip, input.previousClip);
+    output.motion.xy = motionVector(input.currentClip, input.previousClip);
     return output;
 }
 

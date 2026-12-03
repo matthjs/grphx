@@ -24,12 +24,13 @@ struct SkinnedVertex
     glm::vec4  position;
     glm::vec4  normal;
     glm::vec4  color;
-    glm::uvec4 joints;   // indices into the model's joint palette
+    glm::uvec4 joints; // indices into the model's joint palette
     glm::vec4  weights;
     glm::vec4  texcoord; // xy: uv, z: 1 + texture index (0 = untextured), w: alpha cutoff
     glm::vec4  blinkPosition{0.0f};
     glm::vec4  blinkNormal{0.0f};
     glm::vec4  relaxedPosition{0.0f};
+    glm::vec4  mouthPosition{0.0f}; // xyz: offset with the mouth open ("aa")
 };
 
 // Decoded image: tightly packed RGBA8 texels (sRGB colour).
@@ -65,6 +66,7 @@ struct DrawItem
     uint64_t  motionKey = 0;
     float     blink = 0.0f;
     float     relaxed = 0.0f;
+    float     mouth = 0.0f;
     glm::vec2 tissueOffset{0.0f};
 };
 

@@ -1,6 +1,7 @@
 #include "anim/animation.hpp"
 
 #include "anim/body_colliders.hpp"
+#include "anim/garment_layers.hpp"
 #include "anim/spring_bones.hpp"
 #include "core/log.hpp"
 
@@ -192,6 +193,22 @@ void configureLegTissue(SkinnedModel &model, std::span<std::string const> names)
         vertex.relaxedPosition.w = mask * (1.0f - side);
     }
 }
+
+// The vertex offset an expression's morph targets are baked into.
+glm::vec4 &expressionOffset(gfx::SkinnedVertex &vertex, Expression expression)
+{
+    switch (expression)
+    {
+        case Expression::Relaxed:
+            return vertex.relaxedPosition;
+        case Expression::Mouth:
+            return vertex.mouthPosition;
+        case Expression::Blink:
+            break;
+    }
+    return vertex.blinkPosition;
+}
+
 std::expected<SkinnedModel, std::string>
 loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
 {
@@ -302,6 +319,7 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
     }
 
     // --- Meshes ---
+    std::vector<PrimitiveRange> primitiveRanges;
     for (size_t nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
     {
         auto const &node = asset.nodes[nodeIndex];
@@ -378,6 +396,10 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
             }
 
             auto const base = static_cast<uint32_t>(model.mesh.skinnedVertices.size());
+            primitiveRanges.push_back(
+                {.node = nodeIndex,
+                 .first = base,
+                 .count = static_cast<uint32_t>(positions.size())});
             for (size_t idx = 0; idx < positions.size(); ++idx)
             {
                 model.mesh.skinnedVertices.push_back(
@@ -400,14 +422,15 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
                 if (positionDelta != target.end() and
                     asset.accessors[positionDelta->accessorIndex].count == positions.size())
                     for (size_t idx = 0; idx < positions.size(); ++idx)
-                        (bind.relaxed ? model.mesh.skinnedVertices[base + idx].relaxedPosition
-                                      : model.mesh.skinnedVertices[base + idx].blinkPosition) +=
+                        expressionOffset(model.mesh.skinnedVertices[base + idx], bind.expression) +=
                             glm::vec4(
                                 fastgltf::getAccessorElement<glm::vec3>(
                                     asset, asset.accessors[positionDelta->accessorIndex], idx) *
                                     bind.weight,
                                 0.0f);
-                if (not bind.relaxed and normalDelta != target.end() and
+                // Only the blink bends normals: closed eyelids face a new way, a smile or an open
+                // mouth hardly does.
+                if (bind.expression == Expression::Blink and normalDelta != target.end() and
                     asset.accessors[normalDelta->accessorIndex].count == positions.size())
                     for (size_t idx = 0; idx < positions.size(); ++idx)
                         model.mesh.skinnedVertices[base + idx].blinkNormal += glm::vec4(
@@ -481,6 +504,7 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
     if (model.mesh.skinnedVertices.empty())
         return std::unexpected(std::format("{} contains no meshes", path.filename().string()));
     fitToHeight(model, *targetHeight);
+    followOuterLayers(model, primitiveRanges);
     configureLegTissue(model, nodeNames);
     fitHairColliders(model);
     measureRestClearance(model);

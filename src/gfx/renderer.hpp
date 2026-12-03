@@ -72,15 +72,21 @@ struct Lake
 
 class Renderer
 {
-    static constexpr uint32_t   kFramesInFlight = 2;
-    static constexpr VkFormat   kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    static constexpr VkFormat   kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr VkFormat   kAoFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // bounce + visibility
-    static constexpr VkFormat   kMotionFormat = VK_FORMAT_R16G16_SFLOAT; // in UV units
-    static constexpr uint32_t   kMaxDraws = 4096; // with a transform per frame (DrawTransforms)
-    static constexpr uint32_t   kJitterPhases = 8; // TAA: Halton (2, 3) points, then repeat
-    static constexpr float      kMinRenderScale = 0.25f;
-    static constexpr uint32_t   kCascadeCount = 4;
+    static constexpr uint32_t kFramesInFlight = 2;
+    static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat kAoFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // bounce + visibility
+    // xy: motion in UV units, zw: the smooth surface normal for ambient occlusion
+    static constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    static constexpr uint32_t kMaxDraws = 4096;  // with a transform per frame (DrawTransforms)
+    static constexpr uint32_t kJitterPhases = 8; // TAA: Halton (2, 3) points, then repeat
+    static constexpr float    kMinRenderScale = 0.25f;
+    static constexpr uint32_t kCascadeCount = 4;
+    // The shadow map's last layer: a tight map around the animated characters only.
+    static constexpr uint32_t   kCharacterShadowLayer = kCascadeCount;
+    static constexpr uint32_t   kShadowLayers = kCascadeCount + 1;
+    static constexpr uint32_t   kScenePass = kShadowLayers; // recordDraws: the camera's view
+    static constexpr uint32_t   kReflectionPass = kShadowLayers + 1; // recordDraws: a mirror
     static constexpr uint32_t   kShadowResolution = 2048;
     static constexpr uint32_t   kBloomMips = 6;
     static constexpr VkExtent2D kTransmittanceSize{256, 64};
@@ -348,7 +354,7 @@ class Renderer
 
     // Cascaded shadow map: one array layer per cascade.
     Image                                  d_shadowMap;
-    std::array<VkImageView, kCascadeCount> d_shadowLayerViews{};
+    std::array<VkImageView, kShadowLayers> d_shadowLayerViews{};
     uint32_t                               d_shadowMapIndex = kInvalidIndex;
     VkSampler                              d_shadowSampler = VK_NULL_HANDLE;
     uint32_t                               d_shadowSamplerIndex = 0;
@@ -376,9 +382,11 @@ class Renderer
     std::string                                        d_shaderError;
     std::vector<GpuMesh>                               d_meshes;
 
-    Buffer                               d_captureBuffer;
-    glm::mat4                            d_viewProj{1.0f};
-    std::array<glm::mat4, kCascadeCount> d_cascadeViewProj{};
+    Buffer    d_captureBuffer;
+    glm::mat4 d_viewProj{1.0f};
+    std::array<glm::mat4, kShadowLayers>
+        d_shadowViewProj{};         // the cascades, then the characters
+    bool d_characterShadow = false; // its layer is in use
     // after frustum culling, for the dev panel
     uint32_t d_sceneDraws = 0;
     uint32_t d_shadowDraws = 0;
@@ -446,6 +454,7 @@ class Renderer
 
         void updateSceneData(Frame &frame, FrameInput const &input);
         void updateWaterData(SceneData &scene, FrameInput const &input);
+        glm::vec4 fitCharacterShadow(FrameInput const &input);
         void updateMotionData(SceneData &scene, FrameInput const &input);
         void updateDrawTransforms(Frame &frame, FrameInput const &input);
         void updateJoints(Frame &frame, FrameInput const &input);

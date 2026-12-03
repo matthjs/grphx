@@ -1,7 +1,7 @@
 # 11. Gameplay systems
 
 The non-rendering systems that produce what the renderer draws. Covers the game loop and its
-timing, terrain generation, physics, player movement, and character animation.
+timing, terrain generation, levels, physics, player movement, and character animation.
 
 ## 11.1 Game loop (`app.cpp`)
 
@@ -37,6 +37,28 @@ h = h_{\text{tea hill}} + \big(18\cdot\text{fBm}_4(\mathbf{x}/260) + 0.4\cdot\te
 
 The same heights feed rendering, physics, grass and water.
 
+**Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow and a
+parkour arena. Both are built at startup in one physics world, the arena 600 m east of the
+meadow and high above it, beyond its terrain, so travelling is a teleport, not a reload. Only the current level's
+objects are drawn, and the meadow's grass and lake are switched off elsewhere. The arena floats
+150 m up with nothing below: falling off the course (40 m down) starts it over. It is a course of
+plain blocks, one colour per move: steps 0.6 m higher each (jumps), platforms with 3, 5 and 7 m gaps (running and sprinting
+jumps), a block 3 m up (a vault, or a double jump), an 18 m gap beside a wall (wall run), a shaft
+between two walls up to a high block (wall jumps), a 15° ramp down (a slide that speeds up
+downhill), a lane of 1 m boxes, pillars over the void each 0.6 m higher (running jumps; a
+sprinting one overshoots), a two-tier climbing wall (ledges), two walls over the void, the second
+across from the end of the first (a wall run, a wall jump across, a second wall run), and a 10 m
+slide down to a finish arch. Off the start platform's right a very hard course runs over the
+void: beams 0.5 m wide, a sidestep apart; 1 m pillars 3.5 m apart (a running jump overshoots, so
+they take standing jumps); a 15 m gap (a sprinting jump covers about 11.5 m, a double jump near
+its top about 18); two walls to wall run along with a wall jump between them, then off the end into
+a tower's ledge; a shaft 2.6 m wide climbed by quick wall jumps to a ledge 6.5 m up; and a 10 m
+leap down to its finish. A fall starts over at the start; respawning on request (R) goes to the
+last gold pad (checkpoint) reached, until the level is left. Pillars, a practice wall along a gap and a two-tier climbing wall (ledges) branch
+off the start platform. The distances follow from the
+movement: a running jump covers about 6.5 m, a sprinting one about 10.5 m, so a platform after
+a sprinting jump is long enough to land and slow down.
+
 ## 11.3 Physics
 
 Jolt Physics, a rigid-body physics library, with static and moving object layers. Bodies in the lake
@@ -58,9 +80,43 @@ than by forces), for precise control of feel. All parameters are tunable in dev 
   buffering (a jump pressed just before landing still happens), double jump.
 - **Walls:** wall run (reduced gravity), wall jump, wall slide, detected by ray casts (finding where
   a line first hits geometry).
+- **Ledges:** in the air, moving towards a wall, a ray cast down just beyond the capsule finds a
+  top within the hands' reach, a horizontal one just below it finds the wall's face (the edge
+  and the way it faces), and an upward one checks there is room to stand. A top up to 1.2 m above
+  the feet is vaulted onto (mantled); a higher one is hung from, with the feet 92% of the shown
+  character's overhead reach (shoulder height plus arm length) below the top. Climbing
+  moves the capsule along a scripted path, up first and then over the edge, without collision.
+  Shimmying probes for the ledge a body's width ahead, so it stops where the ledge ends. The
+  hands move hand over hand: each grips a fixed point on the edge until it lags too far behind
+  its place, then lifts and moves there in an arc, the leading hand first and never both at once.
+  The body moves faster while both hands hold and swings under the holding hand. No clip
+  has hands on a ledge, so two-bone IK (inverse kinematics: the elbow placed by the law of
+  cosines, bent towards a pole) puts them on the edge over the jump pose. The IK runs on the
+  animation rig, whose rotations the shown character takes over at its own size, so the targets
+  are scaled about the feet by the ratio of the two characters' reach.
 
 **Camera:** an orbit camera (circling the player at a distance) with collision (ray cast); full
-zoom-in becomes first person. The field of view (FOV) widens with speed.
+zoom-in becomes first person. The field of view (FOV) widens with speed. Its height follows
+smoothly, so after a respawn or travelling to a level it starts 12 m above the player and comes
+down onto them rather than rising from where it was.
+
+**Emotes** (`game/emotes.hpp`, `game/emote_wheel.*`): holding B opens a wheel of up to 8 emotes;
+the mouse aims at one (it steers the wheel, not the camera, while open) and releasing B or
+clicking plays it; number keys pick one directly, Esc cancels. An emote is a clip baked with the
+other motion (stance narrowed like the idle) and blended over the motion-matched pose with its own
+weight, fading in and out; moving, jumping or sliding ends it. The talking emote also drives the
+mouth: the VRM's "aa" expression, baked like blink and relaxed as a per-vertex offset, opens with
+a syllable rhythm (a cosine with a wobbling phase) gated by slower phrase pauses, and the face
+relaxes into a slight smile.
+
+The moonwalk is made procedurally (`moonwalkPose` in `anim/mannequin.cpp`), as the motion
+library has none. Each foot spends half the cycle flat, sliding back under the body, and half on
+its toes; the heel pops up and drops at the switches. The toe foot's ball stays planted while the
+body glides back over it, so relative to the hips it moves forward at the glide speed, and the
+flat foot slides back at the same speed relative to the hips (twice that over the ground): with a
+reach of ±r per foot and a cycle of T seconds, the glide is v = 4r / T. The clip stores v as its
+speed and the player moves backwards at it while the emote plays, without turning to face that
+way.
 
 ## 11.5 Animation (`anim/`)
 
@@ -120,3 +176,12 @@ calibration lets hair that was authored lying against the back stay there. A fas
 strand it sweeps through out within one step, a visible snap; as in a physics engine's
 depenetration speed limit, hair is pushed aside at most 1 m/s and the rest follows over the
 next steps.
+
+**Garment layers** (`anim/garment_layers.cpp`): a garment modelled in layers, such as a robe over a
+dress, often weights each layer to different spring chains. The chains swing on their own, so the
+inner layer passes through the outer one when running. At load, each simulated vertex of an inner
+layer that lies behind another layer of the same mesh takes the skin weights of the nearest vertex
+over it: fully within 8 cm, blending back to its own weights by 15 cm. Covered layers then move as
+one, as with the weight transfer clothing tools use. A spatial grid finds the nearest vertex, so
+large meshes load quickly. On a long robe over a dress, the time the dress spends in front of the
+robe while running fell from about 7% to 1%.

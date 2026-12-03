@@ -40,7 +40,7 @@ is made.
 
 - `assets/motion/locomotion.glb` (idle, walk, jog, sprint, jump, landing) comes from Quaternius'
   *Universal Animation Library*, the free Standard version with root motion
-  (`UAL1_Standard_RM.glb`).
+  (`UAL1_Standard_RM.glb`). `assets/motion/emotes.glb` (talking) comes from the same file.
   [Original assets and license](https://quaternius.itch.io/universal-animation-library)
 - `assets/motion/strafe.glb` (running sideways) comes from Kay Lousberg's *KayKit Adventurers*,
   the pack's `Knight.glb`.

@@ -60,6 +60,7 @@ endfunction()
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
+    src/anim/garment_layers.cpp
     src/anim/spring_bones.cpp
     src/anim/vrm.cpp
 )
@@ -103,6 +104,8 @@ add_executable(grphx
     src/world/perlin_noise.cpp
     src/world/terrain.cpp
     src/world/world.cpp
+    src/game/emote_wheel.cpp
+    src/game/level_menu.cpp
     src/game/player.cpp
     src/game/player_camera.cpp
 )

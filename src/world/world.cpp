@@ -16,6 +16,7 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -44,6 +45,12 @@ constexpr float kBallMass = 8.0f;   // kg
 
 // The wall-running course, on flat meadow south-east of the tea hill.
 constexpr glm::vec2 kParkourCenter{70.0f, -45.0f};
+
+// The parkour arena: a course of blocks along +z, floating high in the sky far east of the meadow
+// (beyond its terrain). Its own coordinates start at this origin, at the start platform's top.
+constexpr glm::vec3 kArenaOrigin{600.0f, 150.0f, 0.0f};
+constexpr glm::vec3 kGold{0.95f, 0.85f, 0.45f}; // checkpoints and the finish
+constexpr float kArenaBase = 2.0f; // how far the blocks reach below the start platform's top
 
 // Material test bed: rows of spheres this far apart, starting behind the tea hill.
 constexpr float kTestBedZ = 9.0f;
@@ -115,9 +122,49 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     buildDynamicObjects(renderer);
     buildTestBed(renderer);
     buildParkour(renderer);
+    buildArena(renderer);
     physics.system().OptimizeBroadPhase();
 
     log::info("World: {} static objects, {} dynamic objects", d_statics.size(), d_dynamics.size());
+}
+
+glm::vec3 World::spawnPoint() const
+{
+    return d_level == Level::Meadow ? d_spawn : d_arenaSpawn;
+}
+
+glm::vec3 World::restartPoint() const
+{
+    if (d_level == Level::Meadow or d_checkpoint == 0)
+        return spawnPoint();
+    Checkpoint const &checkpoint = d_checkpoints[d_checkpoint - 1];
+    return {
+        0.5f * (checkpoint.min.x + checkpoint.max.x),
+        checkpoint.min.y + 0.2f,
+        0.5f * (checkpoint.min.z + checkpoint.max.z)};
+}
+
+void World::setLevel(Level level)
+{
+    d_level = level;
+    d_checkpoint = 0;
+}
+
+std::optional<char const *> World::reachCheckpoint(glm::vec3 position)
+{
+    if (d_level != Level::Parkour)
+        return std::nullopt;
+    for (size_t idx = d_checkpoints.size(); idx-- > d_checkpoint;)
+    {
+        Checkpoint const &checkpoint = d_checkpoints[idx];
+        if (glm::all(glm::greaterThanEqual(position, checkpoint.min)) and
+            glm::all(glm::lessThanEqual(position, checkpoint.max)))
+        {
+            d_checkpoint = idx + 1;
+            return checkpoint.name;
+        }
+    }
+    return std::nullopt;
 }
 
 bool World::findSpot(
@@ -463,6 +510,260 @@ void World::addWall(
     d_physics.addStatic(createShape(JPH::BoxShapeSettings(toJolt(half))), position);
 }
 
+// The parkour arena's course, floating in the sky: falling off means starting over. One station
+// per move, each in its own colour. From the start platform:
+//   steps 0.6 m higher each: plain jumps
+//   platforms with gaps of 3, 5 and 7 m: running and sprinting jumps
+//   a block 3 m higher: a double jump
+//   an 18 m gap with a wall beside it: a wall run
+//   a shaft between two walls, ending at a high block: wall jumps back and forth
+//   a long ramp down: a slide that speeds up downhill
+//   a finish arch
+// Beside the course, from the start platform: pillars for precise hops, and a wall along a gap to
+// practise wall runs on.
+void World::buildArena(gfx::Renderer &renderer)
+{
+    glm::vec3 const start{0.25f, 0.92f, 0.55f};
+    glm::vec3 const steps{0.92f, 0.68f, 0.20f};
+    glm::vec3 const gaps{0.25f, 0.48f, 0.85f};
+    glm::vec3 const tower{0.95f, 0.42f, 0.18f};
+    glm::vec3 const wallRun{0.20f, 0.65f, 0.62f};
+    glm::vec3 const shaft{0.50f, 0.35f, 0.75f};
+    glm::vec3 const ramp{0.35f, 0.70f, 0.30f};
+    glm::vec3 const pillar{0.85f, 0.35f, 0.35f};
+    glm::vec3 const practice{0.82f, 0.82f, 0.80f};
+    glm::vec3 const ledges{0.80f, 0.55f, 0.85f};
+
+    auto const box = [&](glm::vec2 x, glm::vec2 z, float top, glm::vec3 color)
+    { addColumn(renderer, x, z, top, color); };
+    // The same, centred on the course.
+    auto const column = [&](float z0, float z1, float top, glm::vec3 color, float halfWidth = 2.5f)
+    { box({-halfWidth, halfWidth}, {z0, z1}, top, color); };
+
+    box({-18.0f, 18.0f}, {-80.0f, -64.0f}, 0.0f, start);
+    for (size_t idx = 0; idx != 5; ++idx)
+    {
+        float const z0 = -64.0f + 4.0f * static_cast<float>(idx);
+        float const depth = idx == 4 ? 7.0f : 4.0f; // the top one is a run-up for the gaps
+        column(z0, z0 + depth, 0.6f * static_cast<float>(idx + 1), steps);
+    }
+    column(-38.0f, -32.0f, 3.0f, gaps);
+    column(-27.0f, -21.0f, 3.0f, gaps);
+    column(-14.0f, -2.0f, 3.0f, gaps);
+    column(-2.0f, 3.0f, 6.0f, tower);
+    addBlock(renderer, {2.8f, 5.0f, 12.0f}, {0.3f, 5.0f, 10.0f}, wallRun);
+    column(21.0f, 27.0f, 5.0f, wallRun);
+    column(27.0f, 43.0f, 0.0f, shaft, 2.85f); // the shaft's floor, also caught after the wall run
+    for (float const side : {-1.0f, 1.0f})
+        addBlock(renderer, {side * 2.55f, 5.5f, 38.0f}, {0.3f, 5.5f, 5.0f}, shaft);
+    column(43.0f, 49.0f, 8.5f, shaft, 2.85f);
+
+    // The ramp's top surface runs from the shaft block's top edge down to the run-out.
+    constexpr float kRampDrop = 8.5f;
+    constexpr float kRampThickness = 0.5f;
+    float const pitch = glm::radians(15.0f);
+    float const run = kRampDrop / std::tan(pitch);
+    glm::vec3 const top{0.0f, kRampDrop, 49.0f};
+    glm::vec3 const bottom{0.0f, 0.0f, 49.0f + run};
+    glm::vec3 const normal{0.0f, std::cos(pitch), std::sin(pitch)};
+    float const length = glm::length(bottom - top) + 1.0f; // reaches into the run-out
+    addBlock(
+        renderer,
+        0.5f * (top + bottom) - normal * kRampThickness,
+        {2.5f, kRampThickness, 0.5f * length},
+        ramp,
+        pitch);
+
+    // The run-out, which carries on into the rest of the course.
+    column(bottom.z - 0.5f, 92.0f, 0.0f, ramp, 3.0f);
+    addCheckpoint(renderer, {0.0f, 0.5f * (bottom.z + 92.0f)}, {3.0f, 2.0f}, 0.0f, "Checkpoint");
+    addCheckpoint(renderer, {0.0f, 0.5f}, {2.5f, 2.5f}, 6.0f, "Checkpoint"); // on the tower
+    buildArenaFinale(renderer);
+    buildHardCourse(renderer);
+
+    // Pillars to hop between, from the start platform: each a little higher, then down again.
+    constexpr std::array<float, 8> kPillars{0.8f, 1.4f, 2.0f, 2.6f, 3.2f, 2.6f, 2.0f, 1.4f};
+    for (size_t idx = 0; idx != kPillars.size(); ++idx)
+    {
+        float const z = -60.0f + 4.0f * static_cast<float>(idx);
+        float const x = idx % 2 == 0 ? -14.0f : -16.0f;
+        box({x - 0.6f, x + 0.6f}, {z - 0.6f, z + 0.6f}, kPillars[idx], pillar);
+    }
+    // A wall along a 16 m gap on the other side: jump beside it at a run to run along it.
+    box({10.0f, 13.7f}, {-64.0f, -58.0f}, 0.0f, practice);
+    addBlock(renderer, {14.0f, 2.0f, -48.0f}, {0.3f, 4.0f, 13.0f}, practice);
+    box({10.0f, 13.7f}, {-42.0f, -34.0f}, 0.0f, practice);
+    // A climbing wall beside the start: two tiers too high to jump onto. Jump, catch the ledge,
+    // pull up (or shimmy along it), and again.
+    box({-11.0f, -5.0f}, {-70.0f, -66.0f}, 4.0f, ledges);
+    box({-11.0f, -5.0f}, {-66.0f, -64.0f}, 8.0f, ledges);
+
+    d_arenaSpawn = kArenaOrigin + glm::vec3(0.0f, 0.2f, -72.0f);
+    // Checkpoints were added where they lie; on the course they come in order along +z.
+    std::ranges::sort(
+        d_checkpoints, {}, [](Checkpoint const &checkpoint) { return checkpoint.min.z; });
+}
+
+void World::buildArenaFinale(gfx::Renderer &renderer)
+{
+    glm::vec3 const vaults{0.95f, 0.55f, 0.40f};
+    glm::vec3 const pillars{0.85f, 0.35f, 0.35f};
+    glm::vec3 const climb{0.80f, 0.55f, 0.85f};
+    glm::vec3 const chain{0.20f, 0.65f, 0.62f};
+    glm::vec3 const slide{0.35f, 0.70f, 0.30f};
+    auto const box = [&](glm::vec2 x, glm::vec2 z, float top, glm::vec3 color)
+    { addColumn(renderer, x, z, top, color); };
+
+    // A lane with low boxes across it: jump them at speed, or vault onto them.
+    box({-3.0f, 3.0f}, {92.0f, 120.0f}, 0.0f, vaults);
+    for (float const z : {100.0f, 107.0f, 114.0f})
+        box({-3.0f, 3.0f}, {z, z + 1.5f}, 1.0f, vaults);
+
+    // Pillars over the void, zigzagging and each 0.6 m higher: 3.6 m gaps, so a running jump
+    // lands a step or two in, while a sprinting one overshoots.
+    for (size_t idx = 0; idx != 4; ++idx)
+    {
+        float const x = idx % 2 == 0 ? -1.0f : 1.0f;
+        float const z = 123.6f + 6.6f * static_cast<float>(idx);
+        box({x - 1.5f, x + 1.5f}, {z, z + 3.0f}, 1.0f + 0.6f * static_cast<float>(idx), pillars);
+    }
+
+    // A climbing wall: two tiers 4 m up each, caught by the ledge and pulled up onto.
+    box({-2.5f, 2.5f}, {150.0f, 156.0f}, 3.4f, climb);
+    addCheckpoint(renderer, {0.0f, 153.2f}, {2.5f, 2.0f}, 3.4f, "Checkpoint");
+    box({-2.5f, 2.5f}, {156.0f, 160.0f}, 7.4f, climb);
+    box({-2.5f, 2.5f}, {160.0f, 170.0f}, 11.4f, climb);
+
+    // A wall-run chain over the void: along the left wall, jump across to the right one, run
+    // along that, and jump to the landing.
+    addBlock(renderer, {-2.8f, 12.0f, 174.0f}, {0.3f, 4.0f, 8.0f}, chain);
+    addBlock(renderer, {2.8f, 14.0f, 188.0f}, {0.3f, 4.5f, 8.0f}, chain); // the wall jump rises
+    box({-2.5f, 2.5f}, {198.0f, 206.0f}, 10.0f, chain);
+    addCheckpoint(renderer, {0.0f, 202.0f}, {2.5f, 2.0f}, 10.0f, "Checkpoint");
+
+    // A long slide down to the finish: a pad under an arch.
+    constexpr float kDrop = 10.0f;
+    constexpr float kThickness = 0.5f;
+    float const pitch = glm::radians(15.0f);
+    float const run = kDrop / std::tan(pitch);
+    glm::vec3 const top{0.0f, kDrop, 206.0f};
+    glm::vec3 const bottom{0.0f, 0.0f, 206.0f + run};
+    glm::vec3 const normal{0.0f, std::cos(pitch), std::sin(pitch)};
+    addBlock(
+        renderer,
+        0.5f * (top + bottom) - normal * kThickness,
+        {2.5f, kThickness, 0.5f * (glm::length(bottom - top) + 1.0f)},
+        slide,
+        pitch);
+    float const end = bottom.z + 24.0f;
+    box({-3.0f, 3.0f}, {bottom.z - 0.5f, end}, 0.0f, slide);
+    addCheckpoint(renderer, {0.0f, end - 4.0f}, {3.0f, 3.0f}, 0.0f, "Finish");
+    for (float const side : {-1.0f, 1.0f})
+        addBlock(renderer, {side * 3.3f, 2.25f, end - 4.0f}, {0.3f, 2.25f, 0.3f}, kGold);
+    addBlock(renderer, {0.0f, 4.8f, end - 4.0f}, {3.6f, 0.3f, 0.3f}, kGold);
+}
+
+void World::buildHardCourse(gfx::Renderer &renderer)
+{
+    glm::vec3 const crimson{0.62f, 0.14f, 0.16f};
+    glm::vec3 const charcoal{0.24f, 0.24f, 0.28f};
+    // Along -x from the start platform's right edge (x = -18), centred on z = -72: `d` is the
+    // distance along the course, `z` across it.
+    auto const block = [&](glm::vec2 d, glm::vec2 z, float top, glm::vec3 color)
+    { addColumn(renderer, {-18.0f - d[1], -18.0f - d[0]}, z, top, color); };
+    auto const wall = [&](glm::vec2 d, float z, glm::vec2 y, glm::vec3 color)
+    {
+        addBlock(
+            renderer,
+            {-18.0f - 0.5f * (d[0] + d[1]), 0.5f * (y[0] + y[1]), z},
+            {0.5f * (d[1] - d[0]), 0.5f * (y[1] - y[0]), 0.3f},
+            color);
+    };
+
+    // The entrance: a dark arch at the platform's edge.
+    for (float const z : {-73.6f, -70.4f})
+        addBlock(renderer, {-18.3f, 1.5f, z}, {0.3f, 1.5f, 0.3f}, crimson);
+    addBlock(renderer, {-18.3f, 3.2f, -72.0f}, {0.3f, 0.2f, 1.9f}, crimson);
+
+    // Beams half a metre wide, each a sidestep across and a little higher than the last.
+    block({0.0f, 12.0f}, {-72.25f, -71.75f}, 0.0f, charcoal);
+    block({15.0f, 25.0f}, {-70.75f, -70.25f}, 0.6f, charcoal);
+    block({28.0f, 38.0f}, {-72.25f, -71.75f}, 1.2f, charcoal);
+
+    // Pillars a metre square, 3.5 m apart: a running jump overshoots, so jump from a standstill.
+    constexpr std::array<float, 4> kPillarTops{1.2f, 1.8f, 1.2f, 2.0f};
+    for (size_t idx = 0; idx != kPillarTops.size(); ++idx)
+    {
+        float const d = 42.5f + 4.5f * static_cast<float>(idx);
+        float const z = idx % 2 == 0 ? -71.0f : -73.0f;
+        block({d - 0.5f, d + 0.5f}, {z - 0.5f, z + 0.5f}, kPillarTops[idx], crimson);
+    }
+
+    // A run-up, then 15 m to the next block: a sprinting jump with a double jump near its top.
+    block({60.0f, 70.0f}, {-73.0f, -71.0f}, 2.0f, charcoal);
+    block({85.0f, 89.0f}, {-73.0f, -71.0f}, 3.0f, charcoal);
+
+    // Wall runs: along the wall on the left, a wall jump across to the one on the right, and off
+    // its end into a tower's ledge.
+    wall({88.0f, 102.0f}, -73.3f, {3.0f, 10.0f}, crimson);
+    wall({101.0f, 115.0f}, -68.7f, {4.0f, 12.0f}, crimson);
+    block({119.0f, 123.0f}, {-73.0f, -69.0f}, 8.5f, charcoal);
+
+    // A shaft 2.6 m wide: quick wall jumps up to the summit's ledge, 6.5 m above its floor.
+    block({123.0f, 127.0f}, {-72.3f, -69.7f}, 8.5f, charcoal);
+    wall({123.0f, 127.0f}, -72.6f, {8.5f, 17.0f}, crimson);
+    wall({123.0f, 127.0f}, -69.4f, {8.5f, 17.0f}, crimson);
+    block({127.0f, 133.0f}, {-73.0f, -69.0f}, 15.0f, charcoal);
+
+    // A 10 m leap down to the finish.
+    block({143.0f, 149.0f}, {-74.5f, -69.5f}, 12.0f, charcoal);
+    addCheckpoint(renderer, {-18.0f - 146.0f, -72.0f}, {2.5f, 2.5f}, 12.0f, "Hard course done!");
+    for (float const z : {-74.8f, -69.2f})
+        addBlock(renderer, {-18.0f - 146.0f, 14.25f, z}, {0.3f, 2.25f, 0.3f}, kGold);
+    addBlock(renderer, {-18.0f - 146.0f, 16.8f, -72.0f}, {0.3f, 0.3f, 3.1f}, kGold);
+}
+
+void World::addColumn(gfx::Renderer &renderer, glm::vec2 x, glm::vec2 z, float top, glm::vec3 color)
+{
+    constexpr float kBottom = -kArenaBase;
+    addBlock(
+        renderer,
+        {0.5f * (x[0] + x[1]), 0.5f * (top + kBottom), 0.5f * (z[0] + z[1])},
+        {0.5f * (x[1] - x[0]), 0.5f * (top - kBottom), 0.5f * (z[1] - z[0])},
+        color);
+}
+
+void World::addCheckpoint(
+    gfx::Renderer &renderer, glm::vec2 center, glm::vec2 halfSize, float top, char const *name)
+{
+    // Barely above the top, so it shows without being a step to trip on.
+    addBlock(renderer, {center.x, top - 0.04f, center.y}, {halfSize.x, 0.06f, halfSize.y}, kGold);
+    glm::vec3 const low =
+        kArenaOrigin + glm::vec3(center.x - halfSize.x, top - 0.5f, center.y - halfSize.y);
+    glm::vec3 const high =
+        kArenaOrigin + glm::vec3(center.x + halfSize.x, top + 3.0f, center.y + halfSize.y);
+    d_checkpoints.push_back({low, high, name});
+}
+
+float World::fallLimit() const
+{
+    return d_level == Level::Meadow ? -60.0f : kArenaOrigin.y - 40.0f;
+}
+void World::addBlock(
+    gfx::Renderer &renderer, glm::vec3 center, glm::vec3 halfSize, glm::vec3 color, float pitch)
+{
+    MeshBuilder b;
+    b.setMaterial(kPainted);
+    b.box({0.0f, 0.0f, 0.0f}, halfSize, color);
+    glm::vec3 const position = kArenaOrigin + center;
+    glm::quat const rotation = glm::angleAxis(pitch, glm::vec3(1.0f, 0.0f, 0.0f));
+    d_statics.push_back(
+        {renderer.uploadMesh(b.data()),
+         glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation),
+         Level::Parkour});
+    d_physics.addStatic(createShape(JPH::BoxShapeSettings(toJolt(halfSize))), position, rotation);
+}
+
 void World::buildDynamicObjects(gfx::Renderer &renderer)
 {
     // A few big balls to kick around near the spawn.
@@ -582,10 +883,13 @@ void World::rememberBodyTransforms()
 
 void World::collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const
 {
-    for (gfx::MeshId const chunk : d_terrainChunks)
-        out.push_back({chunk, glm::mat4(1.0f), 0});
+    bool const meadow = d_level == Level::Meadow;
+    if (meadow)
+        for (gfx::MeshId const chunk : d_terrainChunks)
+            out.push_back({chunk, glm::mat4(1.0f), 0});
     for (auto const &s : d_statics)
-        out.push_back({s.mesh, s.model, 0});
+        if (s.level == d_level)
+            out.push_back({s.mesh, s.model, 0});
     size_t bodyIndex = 0;
     auto transform = [&](JPH::BodyID body)
     {
@@ -603,7 +907,11 @@ void World::collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const
     auto const key = [](JPH::BodyID body)
     { return uint64_t{body.GetIndexAndSequenceNumber()} + 1; };
     for (auto const &d : d_dynamics)
-        out.push_back({d.mesh, transform(d.body), 0, false, key(d.body)});
+    {
+        glm::mat4 const model = transform(d.body); // keeps the bodies in step with last frame's
+        if (meadow)                                // the balls stay in the meadow
+            out.push_back({d.mesh, model, 0, false, key(d.body)});
+    }
     for (size_t idx = 0; idx != d_shots.size(); ++idx)
         out.push_back(
             {d_ballMeshes[idx % d_ballMeshes.size()],

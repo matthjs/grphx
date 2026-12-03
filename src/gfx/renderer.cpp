@@ -49,9 +49,10 @@ struct DrawTransforms
     glm::mat4 previous;
     glm::vec4 expression;
     glm::vec4 tissueOffset;
+    glm::vec4 mouth; // x: this frame, y: last frame; zw unused
 };
-static_assert(sizeof(DrawTransforms) == 160);
-static_assert(sizeof(SkinnedVertex) == 144);
+static_assert(sizeof(DrawTransforms) == 176);
+static_assert(sizeof(SkinnedVertex) == 160);
 
 struct MeshPush
 {
@@ -111,10 +112,11 @@ struct AoPush
     float           strength;
     uint32_t        width;
     uint32_t        height;
-    uint32_t        hdrTexture; // visibility bitmask only: the light to bounce
+    uint32_t        hdrTexture;    // visibility bitmask only: the light to bounce
     uint32_t        diffuseTexture;
     float           thickness;
     int             bounce;
+    uint32_t        normalTexture; // the motion target: its zw hold the surface normal
 };
 
 struct PresentPush
@@ -380,6 +382,13 @@ struct Cascades
     glm::vec4                texels;
 };
 
+// Rotates world space into the sun's view: it looks along the sunlight.
+glm::mat4 sunRotation(glm::vec3 sunDirection)
+{
+    glm::vec3 const up = std::abs(sunDirection.y) > 0.99f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+    return glm::lookAt(glm::vec3(0.0f), -sunDirection, up);
+}
+
 // Fits one orthographic shadow map around each slice of the camera frustum. Slices grow with
 // distance (a blend of logarithmic and uniform splits). Each map is snapped to whole texels so
 // shadows don't shimmer when the camera moves.
@@ -397,8 +406,7 @@ Cascades computeCascades(
     float const tanHalfX = 1.0f / projection[0][0];
     float const tanHalfY = -1.0f / projection[1][1];
     glm::mat4 const cameraToWorld = glm::inverse(view);
-    glm::vec3 const up = std::abs(sunDirection.y) > 0.99f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
-    glm::mat4 const lightRotation = glm::lookAt(glm::vec3(0.0f), -sunDirection, up);
+    glm::mat4 const lightRotation = sunRotation(sunDirection);
 
     Cascades cascades{};
     float sliceStart = kNear;
@@ -618,10 +626,11 @@ struct alignas(16) SceneData
     int   shadingStyle;
     int   debugView;
 
-    glm::mat4 shadowViewProj[4];
+    glm::mat4 shadowViewProj[5]; // the cascades, then the characters' own map
     glm::vec4 cascadeSplits;    // view depth where each cascade ends
     glm::vec4 cascadeTexels;    // world-space size of one shadow texel per cascade
     glm::vec4 shadowParams;     // x: enabled, y: filter radius in texels, z: 1 / resolution
+    glm::vec4 characterShadow;  // x: 1 = in use, y: texel size, z: filter radius (metres)
     uint32_t  shadowMap;
     uint32_t  shadowSampler;
     uint32_t  transmittanceLut; // bindless textures, see shaders/atmosphere.slang
@@ -932,10 +941,10 @@ void Renderer::createShadowMap()
         kDepthFormat,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT,
-        kCascadeCount);
-    for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
-        d_shadowLayerViews[cascade] =
-            d_context.createLayerView(d_shadowMap, VK_IMAGE_ASPECT_DEPTH_BIT, cascade);
+        kShadowLayers);
+    for (uint32_t layer = 0; layer != kShadowLayers; ++layer)
+        d_shadowLayerViews[layer] =
+            d_context.createLayerView(d_shadowMap, VK_IMAGE_ASPECT_DEPTH_BIT, layer);
     d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view, d_graph.sampledLayout(false));
 
     // Hardware depth comparison with bilinear filtering: smooth shadow edges for free.
@@ -1881,6 +1890,7 @@ void Renderer::addLightingPasses(
     {
         RenderGraph::PassBuilder pass = d_graph.addPass("Ambient occlusion", PassType::Compute);
         pass.read(res.depth, Access::Sampled)
+            .read(res.motion, Access::Sampled)
             .write(res.ao, Access::StorageWrite)
             .record([this, &frame, &settings](VkCommandBuffer cmd)
                     { recordAmbientOcclusion(cmd, frame, settings); });
@@ -2052,9 +2062,11 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         settings.shadowDistance,
         static_cast<float>(kShadowResolution));
     for (size_t idx = 0; idx != kCascadeCount; ++idx)
-        scene.shadowViewProj[idx] = cascades.viewProj[idx];
+        d_shadowViewProj[idx] = cascades.viewProj[idx];
+    scene.characterShadow = fitCharacterShadow(input);
+    for (size_t idx = 0; idx != kShadowLayers; ++idx)
+        scene.shadowViewProj[idx] = d_shadowViewProj[idx];
     d_viewProj = viewProj;
-    d_cascadeViewProj = cascades.viewProj;
     scene.cascadeSplits = cascades.splits;
     scene.cascadeTexels = cascades.texels;
     scene.shadowParams = {
@@ -2080,7 +2092,10 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         settings.cloudShadows};
 
     float const distance = d_mirrorCenter.z - input.cameraPosition.z;
-    d_mirrorVisible = d_mirrorMesh != kInvalidIndex and distance > 0.001f and
+    // Only when drawn: levels other than the one with the mirror leave it out.
+    bool const mirrorDrawn = std::ranges::any_of(
+        input.draws, [&](DrawItem const &draw) { return draw.mesh == d_mirrorMesh; });
+    d_mirrorVisible = d_mirrorMesh != kInvalidIndex and mirrorDrawn and distance > 0.001f and
         sphereVisible(frustumPlanes(viewProj), 4, d_mirrorCenter, glm::length(d_mirrorHalfSize));
     scene.mirrorTexture = d_mirrorVisible ? d_mirrorTexture : kInvalidIndex;
     if (d_mirrorVisible)
@@ -2141,6 +2156,62 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
 
 // The camera with TAA's sub-pixel jitter for this frame, and what motion vectors need of the
 // last frame: its camera (without jitter), camera position, time and player.
+// Fits the characters' shadow map around every animated mesh. A person then gets texels of about
+// a millimetre instead of the first cascade's centimetre, so clothing casts crisp, stable shadows
+// on the body under it. Returns SceneData::characterShadow.
+glm::vec4 Renderer::fitCharacterShadow(FrameInput const &input)
+{
+    constexpr float kMotionMargin = 1.3f; // animated meshes reach outside their bind-pose bounds
+    constexpr float kMaxRadius = 4.0f;    // characters far apart: leave them to the cascades
+    RenderSettings const &settings = *input.settings;
+    d_characterShadow = false;
+    if (not settings.shadows or not settings.characterShadows)
+        return glm::vec4(0.0f);
+
+    glm::vec3 low(std::numeric_limits<float>::max());
+    glm::vec3 high(std::numeric_limits<float>::lowest());
+    size_t const count = std::min<size_t>(input.draws.size(), kMaxDraws);
+    for (size_t idx = 0; idx != count; ++idx)
+    {
+        DrawItem const &draw = input.draws[idx];
+        GpuMesh const &mesh = d_meshes[draw.mesh];
+        if (not mesh.skinned or draw.reflectionOnly)
+            continue;
+        glm::vec3 const center = glm::vec3(draw.model * glm::vec4(mesh.boundsCenter, 1.0f));
+        float const scale = std::max(
+            {glm::length(glm::vec3(draw.model[0])),
+             glm::length(glm::vec3(draw.model[1])),
+             glm::length(glm::vec3(draw.model[2]))});
+        float const radius = mesh.boundsRadius * scale * kMotionMargin;
+        low = glm::min(low, center - radius);
+        high = glm::max(high, center + radius);
+    }
+    if (low.x > high.x)
+        return glm::vec4(0.0f);
+    float radius = 0.5f * glm::length(high - low);
+    if (radius > kMaxRadius)
+        return glm::vec4(0.0f);
+    radius = std::ceil(radius * 16.0f) / 16.0f; // steady size: the texels don't resize
+
+    // As the cascades: snapped to whole texels, so a character standing still doesn't shimmer.
+    glm::mat4 const lightRotation = sunRotation(settings.sunDirection());
+    float const texel = 2.0f * radius / static_cast<float>(kShadowResolution);
+    glm::vec3 center = glm::vec3(lightRotation * glm::vec4(0.5f * (low + high), 1.0f));
+    center.x = std::floor(center.x / texel) * texel;
+    center.y = std::floor(center.y / texel) * texel;
+    // Only the characters cast into it; receivers beyond its far plane are clamped to it.
+    glm::mat4 const projection = glm::ortho(
+        center.x - radius,
+        center.x + radius,
+        center.y - radius,
+        center.y + radius,
+        -center.z - radius,
+        -center.z + radius);
+    d_shadowViewProj[kCharacterShadowLayer] = projection * lightRotation;
+    d_characterShadow = true;
+    return {1.0f, texel, settings.characterShadowSoftness, 0.0f};
+}
+
 void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
 {
     RenderSettings const &settings = *input.settings;
@@ -2220,7 +2291,8 @@ void Renderer::updateDrawTransforms(Frame &frame, FrameInput const &input)
             draw.model,
             previous->model,
             {draw.blink, previous->blink, draw.relaxed, previous->relaxed},
-            glm::vec4(draw.tissueOffset, previous->tissueOffset)};
+            glm::vec4(draw.tissueOffset, previous->tissueOffset),
+            {draw.mouth, previous->mouth, 0.0f, 0.0f}};
     }
     d_context.flush(frame.transforms);
     d_previousDraws = std::move(current);
@@ -2303,10 +2375,10 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
     ZoneScoped;
     d_shadowDraws = 0;
     VkImageLayout const layout = d_graph.layout(d_shadowMap.image);
-    for (uint32_t cascade = 0; cascade != kCascadeCount; ++cascade)
+    for (uint32_t layer = 0; layer != kShadowLayers; ++layer)
     {
-        VkRenderingAttachmentInfo const depth = depthAttachment(
-            d_shadowLayerViews[cascade], layout, VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
+        VkRenderingAttachmentInfo const depth =
+            depthAttachment(d_shadowLayerViews[layer], layout, VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
         VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, {kShadowResolution, kShadowResolution}};
         rendering.layerCount = 1;
@@ -2319,8 +2391,8 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
             input,
             d_pipelines.shadowMesh,
             d_pipelines.shadowSkinned,
-            d_cascadeViewProj[cascade],
-            cascade);
+            d_shadowViewProj[layer],
+            layer);
         vkCmdEndRendering(cmd);
     }
 }
@@ -2367,7 +2439,7 @@ void Renderer::recordReflection(
     vkCmdPushConstants(cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(sky), &sky);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     recordDraws(
-        cmd, frame, input, d_pipelines.mesh, d_pipelines.skinned, viewProj, kCascadeCount + 1);
+        cmd, frame, input, d_pipelines.mesh, d_pipelines.skinned, viewProj, kReflectionPass);
     // The blades the main camera kept: the reflection mostly shows the same shore, further away
     // than the nearest, densest ring (half the cost of the reflection).
     if (grass)
@@ -2427,7 +2499,7 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
         wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
         wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
         d_viewProj,
-        kCascadeCount);
+        kScenePass);
     if (settings.grass and d_grassHeights.buffer and frame.grassCommands.buffer)
         recordGrass(cmd, frame, settings);
     vkCmdEndRendering(cmd);
@@ -2443,7 +2515,10 @@ uint32_t Renderer::recordDraws(
 {
     // Skip what can't be seen. Shadow cascades test all six sides (their near plane reaches
     // towards the sun, so casters outside the view still count); the camera has no far plane.
-    bool const shadowPass = cascade < kCascadeCount;
+    bool const shadowPass = cascade < kShadowLayers;
+    // Animated characters cast only into their own map, which is far sharper; the cascades
+    // still hold everything else (receivers multiply the two).
+    bool const characterPass = cascade == kCharacterShadowLayer;
     std::array<glm::vec4, 6> const planes = frustumPlanes(viewProj);
     uint32_t drawn = 0;
 
@@ -2455,10 +2530,14 @@ uint32_t Renderer::recordDraws(
     {
         DrawItem const &draw = input.draws[idx];
         VkDeviceAddress const transforms = frame.transforms.address + idx * sizeof(DrawTransforms);
-        bool const mirrorPass = cascade == kCascadeCount + 1;
+        bool const mirrorPass = cascade == kReflectionPass;
         if ((mirrorPass and draw.mesh == d_mirrorMesh) or (draw.reflectionOnly and not mirrorPass))
             continue;
         GpuMesh const &mesh = d_meshes[draw.mesh];
+        if (shadowPass and mesh.skinned != characterPass and d_characterShadow)
+            continue;
+        if (characterPass and not d_characterShadow)
+            continue;
         glm::vec3 const center = glm::vec3(draw.model * glm::vec4(mesh.boundsCenter, 1.0f));
         float const scale = std::max(
             {glm::length(glm::vec3(draw.model[0])),
@@ -2633,7 +2712,8 @@ void Renderer::recordAmbientOcclusion(
         d_hdrTextureIndex,
         d_indirectDiffuseIndex,
         settings.aoThickness,
-        bounceEnabled(settings) ? 1 : 0};
+        bounceEnabled(settings) ? 1 : 0,
+        d_motionTextureIndex};
     vkCmdBindPipeline(
         cmd,
         VK_PIPELINE_BIND_POINT_COMPUTE,

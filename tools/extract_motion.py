@@ -2,9 +2,11 @@ r"""Extract an animated skeleton and some of its clips from a glTF binary (Pytho
 
 The shared motion comes from two CC0 packs (see docs/THIRD_PARTY.md):
 
-    python tools/extract_motion.py UAL1_Standard.glb assets/motion/locomotion.glb \
+    python tools/extract_motion.py UAL1_Standard_RM.glb assets/motion/locomotion.glb \
         --leaves Head hand_l hand_r ball_l ball_r \
         --clips Idle_Loop Walk_Loop Jog_Fwd_Loop Sprint_Loop Jump_Start Jump_Land
+    python tools/extract_motion.py UAL1_Standard_RM.glb assets/motion/emotes.glb \
+        --leaves Head hand_l hand_r ball_l ball_r --clips Idle_Talking_Loop
     python tools/extract_motion.py Knight.glb assets/motion/strafe.glb \
         --leaves head hand.l hand.r toes.l toes.r \
         --clips Running_Strafe_Left Running_Strafe_Right

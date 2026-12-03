@@ -24,10 +24,11 @@ public struct SceneData
     public int shadingStyle;
     public int debugView;
 
-    public float4x4 shadowViewProj[4];
+    public float4x4 shadowViewProj[5]; // the cascades, then the characters' own map
     public float4 cascadeSplits; // view depth where each cascade ends
     public float4 cascadeTexels; // world-space size of one shadow texel per cascade
     public float4 shadowParams;  // x: enabled, y: filter radius in texels, z: 1 / resolution
+    public float4 characterShadow; // x: 1 = in use, y: texel size, z: filter radius (metres)
     public uint shadowMap;
     public uint shadowSampler;
     public uint transmittanceLut; // bindless textures, see atmosphere.slang
@@ -105,6 +106,7 @@ public struct DrawTransforms
     public float4x4 previous;
     public float4 expression; // xy: current/previous blink, zw: current/previous relaxed expression
     public float4 tissueOffset; // xy: current left/right, zw: previous left/right (metres)
+    public float4 mouth;        // x: current, y: previous open mouth; zw unused
 };
 
 public struct SkinnedVertex
@@ -118,6 +120,7 @@ public struct SkinnedVertex
     public float4 blinkPosition;
     public float4 blinkNormal;
     public float4 relaxedPosition;
+    public float4 mouthPosition;
 };
 
 // Fullscreen triangle from the vertex index alone: covers the screen with 3 vertices and no buffers.

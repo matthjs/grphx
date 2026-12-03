@@ -49,7 +49,8 @@ void printUsage()
         "  --start-at-mirror     start facing the tea hill mirror\n"
         "  --start-at-testbed    start in front of the material test bed\n"
         "  --start-at-lake       start on the lake shore\n"
-        "  --start-at-parkour    start at the wall-running course\n"
+        "  --start-at-parkour    start at the meadow's wall-running course\n"
+        "  --level <name>        start in this level: meadow, parkour\n"
         "  --no-vsync            render as fast as possible (for measuring)\n"
         "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
@@ -115,6 +116,16 @@ try
             options.startAtLake = true;
         else if (arg == "--start-at-parkour")
             options.startAtParkour = true;
+        else if (arg == "--level" and hasValue)
+        {
+            std::optional<int> const level = indexOf(argv[++idx], {"meadow", "parkour"});
+            if (not level)
+            {
+                printUsage();
+                return 1;
+            }
+            options.level = static_cast<grphx::Level>(*level);
+        }
         else if (arg == "--autopilot")
             options.autopilot = true;
         else if (arg == "--debug-view" and hasValue)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/level.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -34,6 +36,7 @@ struct AppOptions
     bool       startAtTestBed = false;
     bool       startAtLake = false;
     bool       startAtParkour = false;
+    Level      level = Level::Meadow; // the level to start in
     bool       vsync = true;
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).

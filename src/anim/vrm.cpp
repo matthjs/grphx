@@ -480,22 +480,28 @@ void readSprings(
     inferSoftTissue(model, names, firstChildren, rest, assigned);
 }
 
-std::vector<ExpressionBind> readExpression(Json vrm, bool legacy, bool relaxed)
+std::vector<ExpressionBind> readExpression(Json vrm, bool legacy, Expression expression)
 {
+    // The preset names in VRM 0.x and in VRM 1.0.
+    std::array<std::pair<std::string_view, std::string_view>, 3> constexpr kPresets{{
+        {"blink", "blink"},
+        {"fun", "relaxed"},
+        {"a", "aa"},
+    }};
+    auto const &[legacyName, name] = kPresets[static_cast<size_t>(expression)];
     std::vector<simdjson::dom::element> binds;
     if (legacy)
     {
         for (simdjson::dom::element group : elements(vrm["blendShapeMaster"]["blendShapeGroups"]))
         {
-            if (string(group["presetName"]) != (relaxed ? "fun" : "blink"))
+            if (string(group["presetName"]) != legacyName)
                 continue;
             binds = elements(group["binds"]);
             break;
         }
     }
     else
-        binds = elements(
-            vrm["expressions"]["preset"][relaxed ? "relaxed" : "blink"]["morphTargetBinds"]);
+        binds = elements(vrm["expressions"]["preset"][name]["morphTargetBinds"]);
 
     constexpr auto kIndexLimit = static_cast<size_t>(std::numeric_limits<int>::max());
     std::vector<ExpressionBind> result;
@@ -510,7 +516,7 @@ std::vector<ExpressionBind> readExpression(Json vrm, bool legacy, bool relaxed)
                  legacy ? -1 : owner,
                  static_cast<size_t>(target),
                  std::min(weight, 1.0f),
-                 relaxed});
+                 expression});
     }
     return result;
 }
@@ -540,9 +546,12 @@ std::vector<ExpressionBind> loadVrmRig(
         isLegacy,
         names,
         firstChildren);
-    std::vector<ExpressionBind> binds = readExpression(vrm, isLegacy, false);
-    std::vector<ExpressionBind> const relaxed = readExpression(vrm, isLegacy, true);
-    binds.insert(binds.end(), relaxed.begin(), relaxed.end());
+    std::vector<ExpressionBind> binds;
+    for (Expression const expression : {Expression::Blink, Expression::Relaxed, Expression::Mouth})
+    {
+        std::vector<ExpressionBind> const read = readExpression(vrm, isLegacy, expression);
+        binds.insert(binds.end(), read.begin(), read.end());
+    }
     return binds;
 }
 

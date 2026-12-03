@@ -100,6 +100,8 @@ void DevUI::build(DevModeState &state)
     ImGui::NewFrame();
     noticeOverlay();
     crosshairOverlay();
+    if (state.gameOverlay)
+        state.gameOverlay();
 
     if (not d_visible)
     {
@@ -454,6 +456,9 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::Checkbox("Shadows", &s.shadows);
         ImGui::SliderFloat("Shadow distance", &s.shadowDistance, 20.0f, 400.0f);
         ImGui::SliderFloat("Shadow softness", &s.shadowSoftness, 0.0f, 4.0f);
+        ImGui::Checkbox("Character shadow map", &s.characterShadows);
+        ImGui::SliderFloat(
+            "Character shadow softness", &s.characterShadowSoftness, 0.0f, 0.03f, "%.3f m");
         ImGui::Checkbox("Ambient occlusion", &s.ambientOcclusion);
         char const *aoMethods[] = {"SSAO", "Visibility bitmask"};
         int aoMethod = static_cast<int>(s.aoMethod);

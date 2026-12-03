@@ -42,8 +42,9 @@ struct DevModeState
     char const *dlssStatus = "";
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
-    std::function<void()> gamePanels; // extra panels drawn by the game (player, world, ...)
-    char const *controlsHint = "";    // shown in a corner when dev mode is hidden
+    std::function<void()> gamePanels;  // extra panels drawn by the game (player, world, ...)
+    std::function<void()> gameOverlay; // drawn every frame, also outside dev mode
+    char const *controlsHint = "";     // shown in a corner when dev mode is hidden
 };
 
 // Dev mode: toggled with F1. ImGui panels to tweak rendering live. F2 shows only the frame
@@ -78,6 +79,7 @@ class DevUI
         bool wantsKeyboard() const;
 
         bool visible() const { return d_visible; }
+        float scale() const { return d_scale; }
         void show(bool visible) { d_visible = visible; }
         void toggle() { d_visible = not d_visible; }
         void toggleFps() { d_fpsVisible = not d_fpsVisible; }

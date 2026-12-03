@@ -123,8 +123,10 @@ struct RenderSettings
 
     // Shadows: cascaded shadow maps from the sun
     bool  shadows = true;
-    float shadowDistance = 160.0f; // metres covered by the cascades
-    float shadowSoftness = 1.0f;   // filter radius in shadow map texels
+    float shadowDistance = 160.0f;          // metres covered by the cascades
+    float shadowSoftness = 1.0f;            // filter radius in shadow map texels
+    bool  characterShadows = true;          // a tight shadow map around animated characters
+    float characterShadowSoftness = 0.006f; // its filter radius, metres
 
     // Ambient occlusion (screen space)
     bool     ambientOcclusion = true;

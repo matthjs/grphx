@@ -343,7 +343,7 @@ float3 surfaceFromBelow(SceneData scene, VSOut input, float3 n, float3 v)
 struct SurfaceOutput
 {
     float4 color : SV_Target0;
-    float2 motion : SV_Target1;
+    float4 motion : SV_Target1; // as SceneOutput.motion; drawn after ambient occlusion
 };
 
 [shader("fragment")]
@@ -351,7 +351,7 @@ SurfaceOutput fragmentMain(VSOut input)
 {
     SurfaceOutput output;
     output.color = shade(input);
-    output.motion = motionVector(input.currentClip, input.previousClip);
+    output.motion = float4(motionVector(input.currentClip, input.previousClip), -1.0, -1.0);
     return output;
 }
 

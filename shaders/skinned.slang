@@ -50,9 +50,9 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
     float3 position = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
-        v.relaxedPosition.xyz * transforms.expression.z;
+        v.relaxedPosition.xyz * transforms.expression.z + v.mouthPosition.xyz * transforms.mouth.x;
     float3 previousPosition = v.position.xyz + v.blinkPosition.xyz * transforms.expression.y +
-        v.relaxedPosition.xyz * transforms.expression.w;
+        v.relaxedPosition.xyz * transforms.expression.w + v.mouthPosition.xyz * transforms.mouth.y;
     float4 worldPos = mul(world, float4(position, 1.0));
     float2 tissueWeights = float2(v.blinkPosition.w, v.relaxedPosition.w);
     worldPos.y += dot(tissueWeights, transforms.tissueOffset.xy);
@@ -91,7 +91,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneOutput output = shade(input);
-    output.motion = motionVector(input.currentClip, input.previousClip);
+    output.motion.xy = motionVector(input.currentClip, input.previousClip);
     return output;
 }
 
@@ -126,7 +126,7 @@ float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
     DrawTransforms transforms = push.transforms[0];
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
     float3 local = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
-        v.relaxedPosition.xyz * transforms.expression.z;
+        v.relaxedPosition.xyz * transforms.expression.z + v.mouthPosition.xyz * transforms.mouth.x;
     float4 position = mul(world, float4(local, 1.0));
     position.y += dot(float2(v.blinkPosition.w, v.relaxedPosition.w), transforms.tissueOffset.xy);
     return mul(push.scene[0].shadowViewProj[push.cascade], position);

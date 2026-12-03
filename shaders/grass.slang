@@ -309,7 +309,8 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 SceneOutput fragmentMain(VSOut input)
 {
     SceneOutput output = shade(input);
-    output.motion = motionVector(input.currentClip, input.previousClip);
+    // Blades keep the normal AO rebuilds from depth: their shading normals lean towards the sky.
+    output.motion = float4(motionVector(input.currentClip, input.previousClip), kNoNormal, kNoNormal);
     return output;
 }
 

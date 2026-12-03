@@ -16,6 +16,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -382,21 +383,109 @@ void jumpPose(float phase, Pose &pose)
     setRotation(pose, Bone::Chest, rotX(0.12f + 0.07f * tuck) * rotY(0.08f * (1.0f - reach)));
     setRotation(pose, Bone::Head, rotX(-0.09f));
 }
+// Points an arm, in the figure's frame (facing +Z, left +X, up +Y): the upper arm along `upper`,
+// the elbow bent by `bend` radians towards `towards`. `parent` is the shoulder's rotation in that
+// frame. Choosing the bend's direction keeps the forearm from folding across the body.
+void aimArm(
+    Pose &pose,
+    Bone upperArm,
+    Bone lowerArm,
+    glm::quat parent,
+    glm::vec3 upper,
+    glm::vec3 towards,
+    float bend)
+{
+    glm::quat const toLocal = glm::inverse(parent);
+    glm::vec3 const along = glm::normalize(toLocal * upper);
+    glm::vec3 const side = toLocal * towards;
+    glm::vec3 const front = glm::normalize(side - along * glm::dot(side, along));
+    // The rest arm hangs along -Y, and rotX(-) bends the elbow towards +Z.
+    glm::vec3 const up = -along;
+    setRotation(pose, upperArm, glm::quat_cast(glm::mat3(glm::cross(up, front), up, front)));
+    setRotation(pose, lowerArm, rotX(-bend));
+}
+
 // Low and leaning back: the leading leg stretched forward, the other folded under.
 void slidePose(float phase, Pose &pose)
 {
     float const brace = 0.5f - 0.5f * std::cos(glm::two_pi<float>() * phase);
     pose[index(Bone::Pelvis)].translation.y -= 0.45f + 0.05f * brace;
-    setRotation(pose, Bone::Pelvis, rotY(0.12f + 0.10f * brace));
+    glm::quat const pelvis = rotY(0.12f + 0.10f * brace);
+    setRotation(pose, Bone::Pelvis, pelvis);
     float const down = 0.87f - (0.45f + 0.05f * brace);
     placeLeg(pose, Bone::ThighL, Bone::ShinL, 0.59f + 0.13f * brace, down, -0.10f);
     placeLeg(pose, Bone::ThighR, Bone::ShinR, -0.12f - 0.08f * brace, down - 0.045f, 0.48f);
-    setRotation(pose, Bone::Chest, rotY(-0.12f) * rotX(-0.30f - 0.15f * brace));
+    glm::quat const chest = rotY(-0.12f) * rotX(-0.30f - 0.15f * brace);
+    setRotation(pose, Bone::Chest, chest);
     setRotation(pose, Bone::Head, rotX(0.35f));
-    setRotation(pose, Bone::UpperArmL, rotZ(0.32f + 0.18f * brace) * rotX(0.35f + 0.15f * brace));
-    setRotation(pose, Bone::LowerArmL, rotX(-0.4f));
-    setRotation(pose, Bone::UpperArmR, rotX(-0.48f - 0.22f * brace) * rotZ(-0.22f - 0.08f * brace));
-    setRotation(pose, Bone::LowerArmR, rotX(-0.4f));
+    // The trailing (left) hand reaches down beside the hip, nearly straight. The leading arm is
+    // held out to the side and forward for balance, the forearm pointing ahead.
+    aimArm(
+        pose,
+        Bone::UpperArmL,
+        Bone::LowerArmL,
+        pelvis * chest,
+        {0.45f + 0.05f * brace, -1.0f, -0.25f},
+        {0.0f, 0.0f, 1.0f},
+        0.15f);
+    aimArm(
+        pose,
+        Bone::UpperArmR,
+        Bone::LowerArmR,
+        pelvis * chest,
+        {-0.70f, -0.35f - 0.10f * brace, 0.55f},
+        {0.3f, 0.2f, 1.0f},
+        0.8f);
+}
+
+// The moonwalk's numbers, in mannequin metres: a cycle is two steps.
+constexpr float kMoonwalkCycle = 1.1f;  // seconds
+constexpr float kMoonwalkReach = 0.15f; // each foot travels this far either side of its hip
+constexpr float kMoonwalkSpeed = 4.0f * kMoonwalkReach / kMoonwalkCycle; // the body's glide
+
+// One foot of the moonwalk: half the cycle flat, sliding back under the body; the other half
+// on its toes, the ball planted while the body glides back over it (so, relative to the hips,
+// moving forward at the glide speed). The heel pops up and drops quickly at the switches.
+void moonwalkLeg(Pose &pose, Bone thigh, Bone shin, float phase, float hipDrop)
+{
+    constexpr float kFoot = 0.14f; // ankle to ball
+    float const cycle = phase - std::floor(phase);
+    float const ball = cycle < 0.5f ? kMoonwalkReach * (1.0f - 4.0f * cycle)
+                                    : kMoonwalkReach * (4.0f * cycle - 3.0f);
+    float const toes =
+        1.0f - glm::smoothstep(-0.25f, 0.25f, std::sin(glm::two_pi<float>() * phase));
+    float const pitch = 0.8f * toes;
+    // Pivot about the planted ball: the ankle rises and comes forward as the heel lifts.
+    float const forward = ball + kFoot * (1.0f - std::cos(pitch));
+    float const lift = kFoot * std::sin(pitch);
+    placeLeg(pose, thigh, shin, forward, 0.87f - hipDrop - lift, pitch);
+}
+
+// `standing` gives the arms: a standing pose whose hanging arms already clear the body (the baked
+// idle's are spread to clear broad torsos and clothes). The moonwalk swings them from there.
+void moonwalkPose(float phase, Pose const &standing, Pose &pose)
+{
+    constexpr float kHipDrop = 0.04f; // softly bent knees
+    float const angle = glm::two_pi<float>() * phase;
+    float const swing = std::cos(angle); // the left foot's reach, smoothed
+    pose[index(Bone::Pelvis)].translation.y -= kHipDrop - 0.008f * std::cos(2.0f * angle);
+    moonwalkLeg(pose, Bone::ThighL, Bone::ShinL, phase, kHipDrop);
+    moonwalkLeg(pose, Bone::ThighR, Bone::ShinR, phase + 0.5f, kHipDrop);
+    // The hips turn a little with the feet, the chest against them, so the shoulders stay square
+    // and the skirt doesn't swing into the hands. The arms swing loosely, opposite the legs.
+    setRotation(pose, Bone::Pelvis, rotY(0.04f * swing) * rotZ(0.03f * std::sin(angle)));
+    setRotation(pose, Bone::Chest, rotX(0.07f) * rotY(-0.05f * swing));
+    setRotation(pose, Bone::Head, rotX(-0.05f) * rotY(0.03f * swing));
+    for (auto const &[shoulder, upper, lower, hand, side] :
+         {std::tuple{Bone::ShoulderL, Bone::UpperArmL, Bone::LowerArmL, Bone::HandL, 1.0f},
+          std::tuple{Bone::ShoulderR, Bone::UpperArmR, Bone::LowerArmR, Bone::HandR, -1.0f}})
+    {
+        float const reach = side * swing; // positive: this arm swings back
+        pose[index(shoulder)].rotation = standing[index(shoulder)].rotation;
+        pose[index(upper)].rotation = rotX(0.18f * reach) * standing[index(upper)].rotation;
+        pose[index(lower)].rotation = standing[index(lower)].rotation * rotX(-0.3f + 0.1f * reach);
+        pose[index(hand)].rotation = standing[index(hand)].rotation;
+    }
 }
 
 // Samples `poseAt` over one cycle into keyframes: a rotation channel per bone plus the pelvis
@@ -641,6 +730,17 @@ bool bakeLocomotion(SkinnedModel &model)
     if (not strafeRetarget or not bakeAll(*strafe, *strafeRetarget, strafeSegments))
         log::warn("Sideways motion unavailable");
 
+    // Emotes: played on request while standing. They stand like the idle, so they get its stance.
+    std::array<Segment, 1> const emoteSegments{{
+        {.source = "Idle_Talking_Loop", .name = "Talk", .start = 0.0f, .stance = 0.4f},
+    }};
+    auto const emotes = loadMotionRig(directory / "emotes.glb");
+    auto const emoteRetarget = emotes
+        ? Retarget::create(*emotes, model)
+        : std::expected<Retarget, std::string>(std::unexpected(emotes.error()));
+    if (not emoteRetarget or not bakeAll(*emotes, *emoteRetarget, emoteSegments))
+        log::warn("Emotes unavailable");
+
     model.clips = std::move(clips);
     log::info("Baked {} shared motion clips", model.clips.size());
     return true;
@@ -657,6 +757,18 @@ SkinnedModel buildMannequin(float height)
     if (bakeLocomotion(model))
     {
         model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
+        // An emote. Its speed is how fast the player glides backwards for the feet to stay put.
+        Pose standing = model.restPose;
+        if (int const idle = model.findClip("Idle"); idle >= 0)
+            sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, standing);
+        AnimationClip moonwalk = makeClip(
+            "Moonwalk",
+            kMoonwalkCycle,
+            model.restPose,
+            [&standing](float phase, Pose &pose) { moonwalkPose(phase, standing, pose); },
+            static_cast<size_t>(kMoonwalkCycle * 60.0f));
+        moonwalk.speed = kMoonwalkSpeed;
+        model.clips.push_back(std::move(moonwalk));
         fitToHeight(model, height);
         return model;
     }
