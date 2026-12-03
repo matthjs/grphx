@@ -47,7 +47,11 @@ struct DrawTransforms
 {
     glm::mat4 model;
     glm::mat4 previous;
+    glm::vec4 expression;
+    glm::vec4 tissueOffset;
 };
+static_assert(sizeof(DrawTransforms) == 160);
+static_assert(sizeof(SkinnedVertex) == 144);
 
 struct MeshPush
 {
@@ -696,8 +700,6 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
         frame.mirrorScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.waterScene = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
         frame.sceneData = context.createBuffer(sizeof(SceneData), 0, MemoryUsage::Upload);
-        frame.joints =
-            context.createBuffer(sizeof(glm::mat4) * kMaxJoints * 2, 0, MemoryUsage::Upload);
         frame.transforms =
             context.createBuffer(kMaxDraws * sizeof(DrawTransforms), 0, MemoryUsage::Upload);
         frame.exposure = context.createBuffer(
@@ -2201,37 +2203,48 @@ void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
 void Renderer::updateDrawTransforms(Frame &frame, FrameInput const &input)
 {
     size_t const count = std::min<size_t>(input.draws.size(), kMaxDraws);
-    std::unordered_map<uint64_t, glm::mat4> current;
+    std::unordered_map<uint64_t, DrawItem> current;
     auto *transforms = static_cast<DrawTransforms *>(frame.transforms.mapped);
     for (size_t idx = 0; idx != count; ++idx)
     {
         DrawItem const &draw = input.draws[idx];
-        glm::mat4 previous = draw.model;
+        DrawItem const *previous = &draw;
         if (draw.motionKey != 0)
         {
-            auto const found = d_previousModels.find(draw.motionKey);
-            if (found != d_previousModels.end())
-                previous = found->second;
-            current.emplace(draw.motionKey, draw.model);
+            auto const found = d_previousDraws.find(draw.motionKey);
+            if (found != d_previousDraws.end() and found->second.mesh == draw.mesh)
+                previous = &found->second;
+            current.emplace(draw.motionKey, draw);
         }
-        transforms[idx] = {draw.model, previous};
+        transforms[idx] = {
+            draw.model,
+            previous->model,
+            {draw.blink, previous->blink, draw.relaxed, previous->relaxed},
+            glm::vec4(draw.tissueOffset, previous->tissueOffset)};
     }
     d_context.flush(frame.transforms);
-    d_previousModels = std::move(current);
+    d_previousDraws = std::move(current);
 }
 
 // This frame's skinning matrices, then last frame's (the same if the palette changed size).
 void Renderer::updateJoints(Frame &frame, FrameInput const &input)
 {
-    std::span<glm::mat4 const> const current =
-        input.joints.first(std::min<size_t>(input.joints.size(), kMaxJoints));
+    std::span<glm::mat4 const> const current = input.joints;
     if (current.empty())
         return;
+    // This frame slot has retired. Grow both palettes together before publishing their addresses.
+    if (frame.joints.size < 2 * current.size_bytes())
+    {
+        Buffer replacement =
+            d_context.createBuffer(2 * current.size_bytes(), 0, MemoryUsage::Upload);
+        d_context.destroyBuffer(frame.joints);
+        frame.joints = replacement;
+    }
     auto *joints = static_cast<glm::mat4 *>(frame.joints.mapped);
     std::memcpy(joints, current.data(), current.size_bytes());
     bool const matches = d_previousJoints.size() == current.size();
     std::memcpy(
-        joints + kMaxJoints,
+        joints + frame.joints.size / (2 * sizeof(glm::mat4)),
         matches ? d_previousJoints.data() : current.data(),
         current.size_bytes());
     d_context.flush(frame.joints);
@@ -2470,7 +2483,7 @@ uint32_t Renderer::recordDraws(
                 frame.sceneData.address,
                 mesh.vertices.address,
                 joints,
-                joints + kMaxJoints * sizeof(glm::mat4), // last frame's (updateJoints)
+                joints + frame.joints.size / 2, // previous pose in this frame slot
                 transforms,
                 cascade,
                 d_materialSamplerIndex};

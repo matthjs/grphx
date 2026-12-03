@@ -1,5 +1,6 @@
 #include "anim/animation.hpp"
 
+#include "anim/body_colliders.hpp"
 #include "core/log.hpp"
 
 #include <fastgltf/core.hpp>
@@ -13,10 +14,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <fstream>
 #include <limits>
-#include <regex>
 #include <span>
+#include <utility>
 
 namespace grphx
 {
@@ -29,14 +29,14 @@ int SkinnedModel::findClip(std::string_view name) const
     return -1;
 }
 
-namespace
-{
-
-glm::mat4 localMatrix(NodePose const &p)
+glm::mat4 nodeMatrix(NodePose const &p)
 {
     return glm::translate(glm::mat4(1.0f), p.translation) * glm::mat4_cast(p.rotation) *
         glm::scale(glm::mat4(1.0f), p.scale);
 }
+
+namespace
+{
 
 template <class T> std::vector<T> readAccessor(fastgltf::Asset const &asset, size_t accessorIndex)
 {
@@ -84,72 +84,13 @@ decodeImage(fastgltf::Asset const &asset, fastgltf::Image const &image)
     return result;
 }
 
-// The glTF JSON text: the first chunk of a binary file, or the whole file.
-std::string readGltfJson(std::filesystem::path const &path)
-{
-    std::ifstream file(path, std::ios::binary);
-    std::string content{std::istreambuf_iterator<char>(file), {}};
-    if (content.size() < 20 or not content.starts_with("glTF"))
-        return content;
-    uint32_t length = 0;
-    std::memcpy(&length, content.data() + 12, sizeof(length));
-    return content.substr(20, length);
-}
-
-// The text from `open` up to its matching closing bracket.
-std::string_view bracketed(std::string_view text, size_t open)
-{
-    char const opening = text[open];
-    char const closing = opening == '{' ? '}' : ']';
-    int depth = 0;
-    for (size_t idx = open; idx != text.size(); ++idx)
-        if (text[idx] == opening)
-            ++depth;
-        else if (text[idx] == closing and --depth == 0)
-            return text.substr(open, idx - open + 1);
-    return {};
-}
-
-// VRM files list their humanoid bones: VRM 1.0 as {"hips": {"node": 3}, ...}, VRM 0.x as
-// [{"bone": "hips", "node": 3, ...}, ...].
-std::unordered_map<std::string, int> vrmHumanBones(std::string const &json)
-{
-    std::unordered_map<std::string, int> bones;
-    size_t const key = json.find("\"humanBones\"");
-    if (key == std::string::npos)
-        return bones;
-    size_t const open = json.find_first_of("{[", key);
-    if (open == std::string::npos)
-        return bones;
-    std::string const region(bracketed(json, open));
-
-    std::regex const vrm1(R"re("(\w+)"\s*:\s*\{\s*"node"\s*:\s*(\d+))re");
-    std::regex const vrm0Entry(R"re(\{[^{}]*\})re");
-    std::regex const vrm0Bone(R"re("bone"\s*:\s*"(\w+)")re");
-    std::regex const vrm0Node(R"re("node"\s*:\s*(\d+))re");
-    if (region.front() == '{')
-        for (std::sregex_iterator it(region.begin(), region.end(), vrm1), end; it != end; ++it)
-            bones[(*it)[1].str()] = std::stoi((*it)[2].str());
-    else
-        for (std::sregex_iterator it(region.begin(), region.end(), vrm0Entry), end; it != end; ++it)
-        {
-            std::string const entry = it->str();
-            std::smatch bone;
-            std::smatch node;
-            if (std::regex_search(entry, bone, vrm0Bone) and
-                std::regex_search(entry, node, vrm0Node))
-                bones[bone[1].str()] = std::stoi(node[1].str());
-        }
-    return bones;
-}
-
 // Without a VRM table, recognise the usual bone names (VRoid, Mixamo, Blender rigify-style).
 std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> const &names)
 {
     struct Alias
     {
-        char const *bone;
-        std::initializer_list<char const *> names;
+            char const *bone;
+            std::initializer_list<char const *> names;
     };
     static Alias const aliases[] = {
         {"hips", {"hips", "pelvis", "chips"}},
@@ -194,10 +135,61 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
     return bones;
 }
 
-} // namespace
-
+// Use the rest skeleton to taper secondary deformation away from the knees and waist.
+void configureLegTissue(SkinnedModel &model, std::span<std::string const> names)
+{
+    if (not model.humanBones.contains("hips") or not model.humanBones.contains("leftUpperLeg") or
+        not model.humanBones.contains("rightUpperLeg") or
+        not model.humanBones.contains("leftLowerLeg") or
+        not model.humanBones.contains("rightLowerLeg"))
+        return;
+    std::vector<glm::mat4> rest;
+    std::vector<glm::mat4> palette;
+    computeNodeTransforms(model, model.restPose, rest);
+    computePalette(model, model.restPose, palette);
+    int const hips = model.humanBones.at("hips");
+    int const left = model.humanBones.at("leftUpperLeg");
+    int const right = model.humanBones.at("rightUpperLeg");
+    glm::vec3 const leftHip(rest[static_cast<size_t>(left)][3]);
+    glm::vec3 const rightHip(rest[static_cast<size_t>(right)][3]);
+    glm::vec3 const middle = (leftHip + rightHip) * 0.5f;
+    glm::vec3 const down =
+        glm::vec3(rest[static_cast<size_t>(model.humanBones.at("leftLowerLeg"))][3]) - leftHip;
+    float const length = glm::length(down);
+    if (length < 1e-5f or glm::length(leftHip - rightHip) < 1e-5f)
+        return;
+    glm::vec3 const lateral = glm::normalize(leftHip - rightHip);
+    glm::vec3 const rear = glm::cross(lateral, down / length);
+    for (gfx::SkinnedVertex &vertex : model.mesh.skinnedVertices)
+    {
+        glm::vec4 point(0.0f);
+        float leg = 0.0f;
+        float pelvis = 0.0f;
+        for (glm::length_t idx = 0; idx < 4; ++idx)
+        {
+            uint32_t const joint = vertex.joints[idx];
+            int const node = model.palette[joint].node;
+            float const weight = vertex.weights[idx];
+            point += palette[joint] * vertex.position * weight;
+            if (node == hips)
+                pelvis += weight;
+            if (node == left or node == right or
+                names[static_cast<size_t>(node)] == "J_Sec_L_UpperLeg" or
+                names[static_cast<size_t>(node)] == "J_Sec_R_UpperLeg")
+                leg += weight;
+        }
+        glm::vec3 const offset = (glm::vec3(point) - middle) / length;
+        float const height = glm::dot(offset, down / length);
+        float const mask = glm::smoothstep(-0.3f, 0.0f, height) *
+            (1.0f - glm::smoothstep(0.45f, 0.94f, height)) *
+            (leg + pelvis * glm::smoothstep(0.0f, 0.2f, glm::dot(offset, rear)));
+        float const side = glm::smoothstep(-0.12f, 0.12f, glm::dot(offset, lateral));
+        vertex.blinkPosition.w = mask * side;
+        vertex.relaxedPosition.w = mask * (1.0f - side);
+    }
+}
 std::expected<SkinnedModel, std::string>
-loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
+loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
 {
     auto data = fastgltf::GltfDataBuffer::FromPath(path);
     if (data.error() != fastgltf::Error::None)
@@ -239,10 +231,13 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
     model.parents.assign(nodeCount, -1);
     model.restPose.resize(nodeCount);
     std::vector<std::string> nodeNames;
+    std::vector<int> firstChildren(nodeCount, -1);
     for (size_t idx = 0; idx < nodeCount; ++idx)
     {
         auto const &node = asset.nodes[idx];
         nodeNames.emplace_back(node.name);
+        if (not node.children.empty())
+            firstChildren[idx] = static_cast<int>(node.children.front());
         for (size_t child : node.children)
             model.parents[child] = static_cast<int>(idx);
         if (auto const *trs = std::get_if<fastgltf::TRS>(&node.transform))
@@ -269,16 +264,37 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
         }
     }
 
+    std::vector<ExpressionBind> const expressionBinds =
+        loadVrmRig(model, path, nodeNames, firstChildren);
+    if (model.humanBones.empty())
+        model.humanBones = humanBonesByName(nodeNames);
+
     // --- Skins: one palette range per skin ---
-    std::vector<uint32_t> skinPaletteBase;
+    std::vector<std::vector<uint32_t>> skinJoints;
+    std::vector<std::vector<uint32_t>> entriesByNode(nodeCount);
     for (auto const &skin : asset.skins)
     {
-        skinPaletteBase.push_back(static_cast<uint32_t>(model.palette.size()));
+        std::vector<uint32_t> &remap = skinJoints.emplace_back();
         std::vector<glm::mat4> inverseBinds(skin.joints.size(), glm::mat4(1.0f));
         if (skin.inverseBindMatrices)
             inverseBinds = readAccessor<glm::mat4>(asset, *skin.inverseBindMatrices);
-        for (size_t j = 0; j < skin.joints.size(); ++j)
-            model.palette.push_back({static_cast<int>(skin.joints[j]), inverseBinds[j]});
+        for (size_t idx = 0; idx < skin.joints.size(); ++idx)
+        {
+            size_t const node = skin.joints[idx];
+            std::vector<uint32_t> &entries = entriesByNode[node];
+            auto const match = std::ranges::find_if(
+                entries,
+                [&](uint32_t slot)
+                { return model.palette[slot].inverseBind == inverseBinds[idx]; });
+            if (match != entries.end())
+                remap.push_back(*match);
+            else
+            {
+                remap.push_back(static_cast<uint32_t>(model.palette.size()));
+                entries.push_back(remap.back());
+                model.palette.push_back({static_cast<int>(node), inverseBinds[idx]});
+            }
+        }
     }
 
     // --- Meshes ---
@@ -336,9 +352,14 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
             {
                 joints = readAccessor<glm::uvec4>(asset, jointsAttr->accessorIndex);
                 weights = readAccessor<glm::vec4>(asset, weightsAttr->accessorIndex);
-                uint32_t const base = skinPaletteBase[*node.skinIndex];
+                std::vector<uint32_t> const &remap = skinJoints[*node.skinIndex];
                 for (auto &j : joints)
-                    j += glm::uvec4(base);
+                    for (glm::length_t component = 0; component < 4; ++component)
+                    {
+                        if (j[component] >= remap.size())
+                            return std::unexpected("Vertex references a joint outside its skin");
+                        j[component] = remap[j[component]];
+                    }
             }
             else
             {
@@ -362,6 +383,34 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
                      joints[idx],
                      weights[idx],
                      glm::vec4(uvs[idx], texture, cutoff)});
+            }
+            for (ExpressionBind const &bind : expressionBinds)
+            {
+                if (bind.target >= primitive.targets.size() or
+                    (not std::cmp_equal(bind.node, nodeIndex) and
+                     not std::cmp_equal(bind.mesh, *node.meshIndex)))
+                    continue;
+                auto const &target = primitive.targets[bind.target];
+                auto const positionDelta = primitive.findTargetAttribute(bind.target, "POSITION");
+                auto const normalDelta = primitive.findTargetAttribute(bind.target, "NORMAL");
+                if (positionDelta != target.end() and
+                    asset.accessors[positionDelta->accessorIndex].count == positions.size())
+                    for (size_t idx = 0; idx < positions.size(); ++idx)
+                        (bind.relaxed ? model.mesh.skinnedVertices[base + idx].relaxedPosition
+                                      : model.mesh.skinnedVertices[base + idx].blinkPosition) +=
+                            glm::vec4(
+                                fastgltf::getAccessorElement<glm::vec3>(
+                                    asset, asset.accessors[positionDelta->accessorIndex], idx) *
+                                    bind.weight,
+                                0.0f);
+                if (not bind.relaxed and normalDelta != target.end() and
+                    asset.accessors[normalDelta->accessorIndex].count == positions.size())
+                    for (size_t idx = 0; idx < positions.size(); ++idx)
+                        model.mesh.skinnedVertices[base + idx].blinkNormal += glm::vec4(
+                            fastgltf::getAccessorElement<glm::vec3>(
+                                asset, asset.accessors[normalDelta->accessorIndex], idx) *
+                                bind.weight,
+                            0.0f);
             }
             if (primitive.indicesAccessor)
                 for (uint32_t index : readAccessor<uint32_t>(asset, *primitive.indicesAccessor))
@@ -423,13 +472,14 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
         model.clips.push_back(std::move(clip));
     }
 
-    model.humanBones = vrmHumanBones(readGltfJson(path));
-    if (model.humanBones.empty())
-        model.humanBones = humanBonesByName(nodeNames);
-
+    if (not targetHeight)
+        return model;
     if (model.mesh.skinnedVertices.empty())
         return std::unexpected(std::format("{} contains no meshes", path.filename().string()));
-    fitToHeight(model, targetHeight);
+    fitToHeight(model, *targetHeight);
+    configureLegTissue(model, nodeNames);
+    buildMeshCloth(model);
+    fitHairColliders(model);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",
@@ -439,7 +489,26 @@ loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
         model.images.size(),
         model.humanBones.size(),
         model.clips.size());
+    if (not model.vrm.springs.empty() or not expressionBinds.empty())
+        log::info(
+            "  VRM: {} spring chains, {} colliders, {} expression binds",
+            model.vrm.springs.size(),
+            model.vrm.colliders.size(),
+            expressionBinds.size());
     return model;
+}
+
+} // namespace
+
+std::expected<SkinnedModel, std::string>
+loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
+{
+    return loadRig(path, targetHeight);
+}
+
+std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path)
+{
+    return loadRig(path, std::nullopt);
 }
 
 void fitToHeight(SkinnedModel &model, float targetHeight)
@@ -526,16 +595,22 @@ void blendPoses(Pose const &a, Pose const &b, float t, Pose &out)
     }
 }
 
+void computeNodeTransforms(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out)
+{
+    out.resize(pose.size());
+    for (int const node : model.order)
+    {
+        auto const idx = static_cast<size_t>(node);
+        glm::mat4 const local = nodeMatrix(pose[idx]);
+        int const parent = model.parents[idx];
+        out[idx] = parent >= 0 ? out[static_cast<size_t>(parent)] * local : local;
+    }
+}
+
 void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out)
 {
-    std::vector<glm::mat4> global(pose.size());
-    for (int node : model.order)
-    {
-        glm::mat4 const local = localMatrix(pose[static_cast<size_t>(node)]);
-        int const parent = model.parents[static_cast<size_t>(node)];
-        global[static_cast<size_t>(node)] =
-            parent >= 0 ? global[static_cast<size_t>(parent)] * local : local;
-    }
+    std::vector<glm::mat4> global;
+    computeNodeTransforms(model, pose, global);
     out.resize(model.palette.size());
     for (size_t idx = 0; idx < model.palette.size(); ++idx)
         out[idx] =

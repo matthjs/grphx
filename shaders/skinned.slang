@@ -49,14 +49,23 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
     float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
-    float4 worldPos = mul(world, float4(v.position.xyz, 1.0));
+    float3 position = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
+        v.relaxedPosition.xyz * transforms.expression.z;
+    float3 previousPosition = v.position.xyz + v.blinkPosition.xyz * transforms.expression.y +
+        v.relaxedPosition.xyz * transforms.expression.w;
+    float4 worldPos = mul(world, float4(position, 1.0));
+    float2 tissueWeights = float2(v.blinkPosition.w, v.relaxedPosition.w);
+    worldPos.y += dot(tissueWeights, transforms.tissueOffset.xy);
+    float4 previousWorld = mul(previous, float4(previousPosition, 1.0));
+    previousWorld.y += dot(tissueWeights, transforms.tissueOffset.zw);
     VSOut output;
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
     output.currentClip = mul(scene.viewProjNoJitter, worldPos);
     output.previousClip =
-        mul(scene.previousViewProj, mul(previous, float4(v.position.xyz, 1.0)));
-    output.normal = mul(world, float4(v.normal.xyz, 0.0)).xyz;
+        mul(scene.previousViewProj, previousWorld);
+    float3 normal = v.normal.xyz + v.blinkNormal.xyz * transforms.expression.x;
+    output.normal = mul(world, float4(normal, 0.0)).xyz;
     output.color = v.color;
     output.uv = v.texcoord.xy;
     output.texture = uint(v.texcoord.z);
@@ -114,7 +123,11 @@ SceneOutput shade(VSOut input)
 float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
     SkinnedVertex v = push.vertices[vertexId];
-    float4x4 world = mul(push.transforms[0].model, skinMatrix(push.joints, v));
-    float4 position = mul(world, float4(v.position.xyz, 1.0));
+    DrawTransforms transforms = push.transforms[0];
+    float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
+    float3 local = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
+        v.relaxedPosition.xyz * transforms.expression.z;
+    float4 position = mul(world, float4(local, 1.0));
+    position.y += dot(float2(v.blinkPosition.w, v.relaxedPosition.w), transforms.tissueOffset.xy);
     return mul(push.scene[0].shadowViewProj[push.cascade], position);
 }

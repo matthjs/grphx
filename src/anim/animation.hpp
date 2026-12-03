@@ -1,5 +1,7 @@
 #pragma once
 
+#include "anim/mesh_cloth.hpp"
+#include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
 #include <glm/glm.hpp>
@@ -71,6 +73,8 @@ struct SkinnedModel
     std::vector<gfx::ImageData> images;
     // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
     std::unordered_map<std::string, int> humanBones;
+    VrmRig                               vrm;
+    ClothMesh                            cloth; // the skirt, when the VRM has one
 
     int findClip(std::string_view name) const;
 };
@@ -78,6 +82,8 @@ struct SkinnedModel
 // Loads a glTF / GLB / VRM character with its textures and humanoid bones.
 std::expected<SkinnedModel, std::string>
 loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
+// A glTF motion library can contain just an animated skeleton.
+std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path);
 // Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).
 void fitToHeight(SkinnedModel &model, float targetHeight);
 
@@ -85,6 +91,9 @@ void fitToHeight(SkinnedModel &model, float targetHeight);
 void sampleClip(AnimationClip const &clip, float time, Pose &pose);
 // out = mix(a, b, t)
 void blendPoses(Pose const &a, Pose const &b, float t, Pose &out);
+glm::mat4 nodeMatrix(NodePose const &pose);
+void computeNodeTransforms(
+    SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 // Computes the skinning matrices for every palette entry.
 void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 

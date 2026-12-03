@@ -17,6 +17,21 @@ void PlayerCamera::look(float mouseDeltaX, float mouseDeltaY)
         std::clamp(d_pitchDegrees - mouseDeltaY * d_settings.lookSensitivity, -80.0f, 70.0f);
 }
 
+void PlayerCamera::adjustHeight(float mouseDeltaY)
+{
+    setHeightOffset(d_heightOffset - mouseDeltaY * d_settings.heightSensitivity);
+}
+
+void PlayerCamera::resetHeight()
+{
+    setHeightOffset(0.0f);
+}
+
+void PlayerCamera::setHeightOffset(float offset)
+{
+    d_heightOffset = std::clamp(offset, d_settings.minHeightOffset, d_settings.maxHeightOffset);
+}
+
 void PlayerCamera::turn(float yawDegrees)
 {
     d_yawDegrees += yawDegrees;
@@ -63,7 +78,8 @@ bool PlayerCamera::firstPerson() const
     return d_distance < kFirstPersonDistance;
 }
 
-void PlayerCamera::update(float dt, Player const &player, Physics const &physics)
+void PlayerCamera::update(
+    float dt, Player const &player, Physics const &physics, glm::vec3 const &feet)
 {
     d_distance = glm::mix(d_distance, d_targetDistance, smoothingFactor(10.0f, dt));
     if (std::abs(d_distance - d_targetDistance) < 0.001f)
@@ -71,9 +87,13 @@ void PlayerCamera::update(float dt, Player const &player, Physics const &physics
 
     // The pivot slides from the third-person look-at point to eye height as the camera closes in.
     float const closeness = 1.0f - std::clamp(d_distance / 1.5f, 0.0f, 1.0f);
+    // The height offset is a third-person control: it fades out as the camera reaches the head.
+    d_smoothedHeightOffset =
+        glm::mix(d_smoothedHeightOffset, d_heightOffset, smoothingFactor(12.0f, dt));
+    float const heightOffset = d_smoothedHeightOffset * (1.0f - closeness);
     float const pivotHeight = glm::mix(d_settings.targetHeight, d_settings.eyeHeight, closeness) *
         (1.0f - 0.4f * player.slideAmount());
-    glm::vec3 const feet = player.position();
+
     glm::vec3 const target = feet + glm::vec3(0, pivotHeight, 0);
     if (not d_initialized)
     {
@@ -93,23 +113,33 @@ void PlayerCamera::update(float dt, Player const &player, Physics const &physics
         d_settings.fovDegrees + d_settings.speedFovBoost * speedFraction * speedFraction,
         smoothingFactor(4.0f, dt));
 
-    // Pull the camera in when something is between it and the player.
+    // Pull the camera in when something is between it and the player. The height offset is
+    // part of the ray, so a raised or lowered camera still cannot enter terrain or objects.
     glm::vec3 const forward = directionFromAngles(d_yawDegrees, d_pitchDegrees);
-    float distance = d_distance;
-    if (distance > 0.0f)
+    glm::vec3 const desired =
+        d_smoothedTarget - forward * d_distance + glm::vec3(0.0f, heightOffset, 0.0f);
+    glm::vec3 position = d_smoothedTarget;
+    glm::vec3 const toCamera = desired - d_smoothedTarget;
+    float const length = glm::length(toCamera);
+    if (length > 1e-4f)
     {
-        float const hit = physics.raycast(d_smoothedTarget, d_smoothedTarget - forward * distance);
-        distance = std::min(distance, std::max(0.0f, distance * hit - 0.25f));
+        float const hit = physics.raycast(d_smoothedTarget, desired);
+        position += toCamera / length * std::max(0.0f, length * hit - 0.25f);
+        // Once the ground stops a lowered camera, stop the offset too. Otherwise further input
+        // winds it past the ground, and raising the camera does nothing until that unwinds.
+        if (hit < 1.0f and d_heightOffset < d_smoothedHeightOffset)
+            d_heightOffset = d_smoothedHeightOffset;
     }
-    glm::vec3 const position = d_smoothedTarget - forward * distance;
+
+    // Third person aims at the player so raising the camera looks down; first person looks
+    // along the view direction from the head.
+    glm::vec3 const focus = glm::mix(d_smoothedTarget, position + forward, closeness);
 
     d_view = {
         position,
         // Wall running tilts the view away from the wall.
         glm::lookAt(
-            position,
-            position + forward,
-            glm::normalize(glm::vec3(0, 1, 0) + player.wallLean() * 0.15f)),
+            position, focus, glm::normalize(glm::vec3(0, 1, 0) + player.wallLean() * 0.15f)),
         d_currentFov,
         0.05f};
 }

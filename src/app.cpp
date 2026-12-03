@@ -38,7 +38,8 @@ namespace
 
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
-    "Mouse look  |  Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
+    "Mouse look  |  Alt + mouse up/down: camera height (middle click resets)\n"
+    "Wheel zoom  |  V first person  |  R respawn  |  Tab free camera\n"
     "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F5 ball gun (hold left "
     "mouse)\nF11 fullscreen  |  F12 screenshot";
 
@@ -84,9 +85,9 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-    std::unique_ptr<SkinnedModel> model;
-    std::unique_ptr<Retarget>     retarget;
-    std::string                   error;
+        std::unique_ptr<SkinnedModel> model;
+        std::unique_ptr<Retarget> retarget;
+        std::string error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -96,17 +97,17 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-    std::string                   name;
-    std::filesystem::path         path;            // empty for the mannequin
-    std::optional<SkinnedModel>   model;           // loaded on first use
-    std::optional<Retarget>       retarget;
-    gfx::MeshId                   mesh = 0;
-    std::string                   error;           // why it could not be loaded
-    CharacterLoad                 load;            // background load in flight
-    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
-    std::unique_ptr<Retarget>     pendingRetarget;
-    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
-    size_t                        nextImage = 0;
+        std::string name;
+        std::filesystem::path path;        // empty for the mannequin
+        std::optional<SkinnedModel> model; // loaded on first use
+        std::optional<Retarget> retarget;
+        gfx::MeshId mesh = 0;
+        std::string error;                          // why it could not be loaded
+        CharacterLoad load;                         // background load in flight
+        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
+        std::unique_ptr<Retarget> pendingRetarget;
+        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
+        size_t nextImage = 0;
 };
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
@@ -212,6 +213,7 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
                 1 + character.pendingTextures[static_cast<size_t>(vertex.texcoord.z) - 1]);
     auto const uploadStart = std::chrono::steady_clock::now();
     character.mesh = renderer.uploadMesh(character.pendingModel->mesh);
+    character.pendingModel->mesh = {}; // Retargeting already cached the garment contact samples.
     log::info(
         "Mesh upload: {:.1f} ms",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart)
@@ -283,10 +285,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-    std::array<double, 6> d_totals{};
-    double                d_worstFrame = 0.0;
-    uint64_t              d_start = 0;
-    uint64_t              d_frames = 0;
+        std::array<double, 6> d_totals{};
+        double d_worstFrame = 0.0;
+        uint64_t d_start = 0;
+        uint64_t d_frames = 0;
 
     public:
         enum Section : size_t
@@ -331,7 +333,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -496,6 +498,11 @@ int run(AppOptions const &options)
                 *options.shadingStyle, 0, static_cast<int>(gfx::ShadingStyle::Count) - 1));
         if (options.sunElevation)
             settings.sunElevationDegrees = std::clamp(*options.sunElevation, -10.0f, 90.0f);
+// The Windows NGX backend reports support after renderer initialization.
+#ifdef _WIN32
+        if (renderer.dlss().available() and not options.renderScale and not options.taaBoxClipping)
+            settings.antiAliasing = gfx::AntiAliasing::Dlss;
+#endif
         if (not options.taa)
             settings.antiAliasing = gfx::AntiAliasing::Off;
         if (options.taaBoxClipping)
@@ -585,6 +592,33 @@ int run(AppOptions const &options)
                     if (characters.size() == 1)
                         ImGui::TextDisabled("Add .vrm / .glb models to assets/private/");
                     PlayerTuning &t = player.tuning();
+                    int gaitStyle = t.relaxedGait ? 0 : 1;
+                    if (ImGui::Combo(
+                            "Locomotion style", &gaitStyle, "Relaxed\0Original (KayKit)\0"))
+                        t.relaxedGait = gaitStyle == 0;
+                    if (ImGui::TreeNode("Secondary motion"))
+                    {
+                        auto const slider = [](char const *label, float &strength)
+                        {
+                            ImGui::SliderFloat(
+                                label,
+                                &strength,
+                                0.0f,
+                                4.0f,
+                                "%.2fx",
+                                ImGuiSliderFlags_AlwaysClamp);
+                        };
+                        int tissueStyle = t.secondaryMotion.stylizedTissue ? 1 : 0;
+                        if (ImGui::Combo("Soft tissue", &tissueStyle, "Realistic\0Stylized\0"))
+                            t.secondaryMotion.stylizedTissue = tissueStyle == 1;
+                        slider("Upper body", t.secondaryMotion.upperBody);
+                        slider("Lower body", t.secondaryMotion.lowerBody);
+                        slider("Hair", t.secondaryMotion.hair);
+                        slider("Clothing and accessories", t.secondaryMotion.other);
+                        if (ImGui::Button("Reset motion strengths"))
+                            t.secondaryMotion = {};
+                        ImGui::TreePop();
+                    }
                     ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
                     ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
                     ImGui::SliderFloat("Acceleration", &t.groundAcceleration, 1.0f, 40.0f);
@@ -649,6 +683,21 @@ int run(AppOptions const &options)
                         "Speed FOV boost", &playerCamera.settings().speedFovBoost, 0.0f, 30.0f);
                     ImGui::SliderFloat(
                         "Mouse sensitivity", &playerCamera.settings().lookSensitivity, 0.02f, 0.5f);
+                    float height = playerCamera.heightOffset();
+                    if (ImGui::SliderFloat(
+                            "Height offset (Alt)",
+                            &height,
+                            playerCamera.settings().minHeightOffset,
+                            playerCamera.settings().maxHeightOffset))
+                        playerCamera.setHeightOffset(height);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Reset height"))
+                        playerCamera.resetHeight();
+                    ImGui::SliderFloat(
+                        "Height sensitivity",
+                        &playerCamera.settings().heightSensitivity,
+                        0.002f,
+                        0.05f);
                 }
             },
             .controlsHint = options.capturePath ? "" : kControlsHint, // clean automated captures
@@ -665,6 +714,11 @@ int run(AppOptions const &options)
             frameLog << ",gpu_ms\n";
         }
         FramePacer framePacer;
+        constexpr double kPhysicsStep = 1.0 / 60.0;
+        constexpr auto kStepSeconds = static_cast<float>(kPhysicsStep);
+        double physicsRemainder = 0.0;
+        uint64_t physicsTicks = 0;
+        bool pendingJump = false;
         double gameSeconds = 0.0; // paced, so it advances in whole display refreshes
         uint64_t lastTicks = startTicks;
         CpuProfile cpuProfile;
@@ -750,6 +804,8 @@ int run(AppOptions const &options)
                             jumpPressed = true;
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                        if (event.button.button == SDL_BUTTON_MIDDLE and not devUI.visible())
+                            playerCamera.resetHeight();
                         if (event.button.button == SDL_BUTTON_RIGHT and devUI.visible() and
                             not devUI.wantsMouse())
                             mouseLook = true;
@@ -834,7 +890,17 @@ int run(AppOptions const &options)
             }
             else
             {
-                playerCamera.look(mouseDx, mouseDy);
+                // Alt turns vertical mouse movement into camera height instead of look pitch.
+                bool const heightHeld = (keys[SDL_SCANCODE_LALT] or keys[SDL_SCANCODE_RALT]) and
+                    not devUI.visible() and not options.autopilot and
+                    not playerCamera.firstPerson();
+                if (heightHeld)
+                {
+                    playerCamera.look(mouseDx, 0.0f);
+                    playerCamera.adjustHeight(mouseDy);
+                }
+                else
+                    playerCamera.look(mouseDx, mouseDy);
                 if (not devUI.wantsKeyboard())
                 {
                     input.move.y =
@@ -847,20 +913,6 @@ int run(AppOptions const &options)
                     input.jumpHeld = keys[SDL_SCANCODE_SPACE];
                 }
             }
-            if (options.autopilot)
-            {
-                // A 6 second cycle: run, jump + double jump, sprint, slide, jump out of the slide.
-                float const cycle = std::fmod(time, 6.0f);
-                auto const pressedAt = [&](float moment)
-                { return std::abs(cycle - moment) < dt * 0.5f; };
-                input.move = {0.0f, 1.0f};
-                input.sprint = cycle > 2.5f;
-                input.slide = cycle > 4.0f and cycle < 5.3f;
-                input.jumpPressed = pressedAt(1.5f) or pressedAt(1.95f) or pressedAt(5.1f);
-                input.jumpHeld = (cycle > 1.5f and cycle < 2.3f) or (cycle > 5.1f and cycle < 5.5f);
-                playerCamera.turn(12.0f * dt);
-            }
-
             // Finish background character loads a few textures at a time; the old appearance
             // stays visible until the new model is fully uploaded.
             for (size_t idx = 0; idx != characters.size(); ++idx)
@@ -880,30 +932,60 @@ int run(AppOptions const &options)
             // --- Simulation ---
             {
                 ZoneScopedN("Simulation");
-                cpuProfile.start();
-                player.update(
-                    dt,
-                    input,
-                    playerCamera.yawDegrees(),
-                    playerCamera.firstPerson() and not freeCamera);
-                cpuProfile.stop(CpuProfile::PlayerUpdate);
-                gunCooldown = std::max(gunCooldown - dt, 0.0f);
-                if (firing and gunCooldown <= 0.0f)
+                pendingJump = pendingJump or input.jumpPressed;
+                // Keep elapsed time across short frames. Catch up at most a few steps per frame:
+                // when steps cost more than they simulate, catching up fully would make every
+                // frame longer than the last. Fall behind (slow motion) instead.
+                constexpr double kMaxCatchUp = 3.0 * kPhysicsStep;
+                physicsRemainder = std::min(
+                    physicsRemainder +
+                        (options.fixedTimestep ? kPhysicsStep : std::min(rawSeconds, 0.25)),
+                    kMaxCatchUp);
+                while (physicsRemainder >= kPhysicsStep)
                 {
-                    CameraView const aim =
-                        freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
-                    shootBall(world, aim, player.position(), not freeCamera);
-                    gunCooldown = kGunInterval;
+                    physicsRemainder -= kPhysicsStep;
+                    ++physicsTicks;
+                    input.jumpPressed = pendingJump;
+                    pendingJump = false;
+                    if (options.autopilot)
+                    {
+                        uint64_t const tick = physicsTicks % 360;
+                        input.move = {0.0f, 1.0f};
+                        input.sprint = tick > 150;
+                        input.slide = tick > 240 and tick < 318;
+                        input.jumpPressed = tick == 90 or tick == 117 or tick == 306;
+                        input.jumpHeld = (tick > 90 and tick < 138) or (tick > 306 and tick < 330);
+                        playerCamera.turn(12.0f * kStepSeconds);
+                    }
+                    cpuProfile.start();
+                    player.update(
+                        kStepSeconds,
+                        input,
+                        playerCamera.yawDegrees(),
+                        playerCamera.firstPerson() and not freeCamera);
+                    cpuProfile.stop(CpuProfile::PlayerUpdate);
+                    gunCooldown = std::max(gunCooldown - kStepSeconds, 0.0f);
+                    if (firing and gunCooldown <= 0.0f)
+                    {
+                        CameraView const aim =
+                            freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
+                        shootBall(world, aim, player.position(), not freeCamera);
+                        gunCooldown = kGunInterval;
+                    }
+                    world.applyWaterForces(kStepSeconds);
+                    world.rememberBodyTransforms();
+                    physics.step(kStepSeconds);
+                    cpuProfile.stop(CpuProfile::Physics);
+                    player.animate(kStepSeconds);
+                    cpuProfile.stop(CpuProfile::Animation);
+                    if (player.position().y < -60.0f)
+                        respawn();
                 }
-                world.applyWaterForces(dt);
-                physics.step(dt);
-                cpuProfile.stop(CpuProfile::Physics);
-                player.animate(dt);
-                playerCamera.update(dt, player, physics);
-                cpuProfile.stop(CpuProfile::Animation);
-                if (player.position().y < -60.0f)
-                    respawn();
             }
+
+            auto const fraction = static_cast<float>(physicsRemainder / kPhysicsStep);
+            glm::vec3 const feet = player.renderPosition(fraction);
+            playerCamera.update(dt, player, physics, feet);
 
             // Shader hot reload: poll the shader folder a few times per second.
             shaderPollTimer += dt;
@@ -934,14 +1016,19 @@ int run(AppOptions const &options)
 
             // --- Render ---
             draws.clear();
-            world.collectDraws(draws);
+            world.collectDraws(draws, fraction);
+            glm::mat4 renderModel = player.modelMatrix();
+            renderModel[3] += glm::vec4(feet - player.position(), 0.0f);
             bool const showPlayer = freeCamera or not playerCamera.firstPerson();
             draws.push_back(
                 {characters[activeCharacter].mesh,
-                 player.modelMatrix(),
+                 renderModel,
                  0,
                  not showPlayer,
-                 gfx::kPlayerMotionKey});
+                 gfx::kPlayerMotionKey,
+                 player.blink(),
+                 player.relaxed(),
+                 player.tissueOffset()});
 
             CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
             VkExtent2D const extent = windowPixelSize(window);

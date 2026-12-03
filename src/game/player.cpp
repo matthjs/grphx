@@ -1,5 +1,6 @@
 #include "game/player.hpp"
 
+#include "anim/mannequin.hpp"
 #include "core/smoothing.hpp"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -40,7 +41,8 @@ float wrapAngle(float a)
 
 Player::Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosition) :
     d_physics(physics),
-    d_model(model)
+    d_model(model),
+    d_motion(model)
 {
     JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
     settings->mMaxSlopeAngle = JPH::DegreesToRadians(50.0f);
@@ -62,10 +64,12 @@ Player::Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosit
     d_character = new JPH::CharacterVirtual(
         settings, JPH::RVec3(toJolt(spawnPosition)), JPH::Quat::sIdentity(), 0, &physics.system());
 
+    d_previousPosition = spawnPosition;
     d_idleClip = model.findClip("Idle");
     d_walkClip = model.findClip("Walking");
     d_runClip = model.findClip("Running");
     d_jumpClip = model.findClip("Jump");
+    d_landClip = model.findClip("Landing");
     d_slideClip = model.findClip("Slide");
     animate(0.0f);
 }
@@ -84,7 +88,9 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     if (glm::length(wish) > 1.0f)
         wish = glm::normalize(wish);
     glm::vec3 const desired = wish * (input.sprint ? d_tuning.sprintSpeed : d_tuning.runSpeed);
+    d_motionIntent = {desired.x, desired.z};
 
+    d_previousPosition = position();
     d_character->UpdateGroundVelocity();
     JPH::Vec3 const current = d_character->GetLinearVelocity();
     JPH::Vec3 const groundVelocity = d_character->GetGroundVelocity();
@@ -157,7 +163,6 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         d_facingYaw + wrapAngle(targetYaw - d_facingYaw) * smoothingFactor(d_tuning.turnSpeed, dt));
 
     updateSquash(onGround, current.GetY(), dt);
-    d_jumpTime += dt;
 }
 
 glm::vec3 Player::jumpVelocity(
@@ -189,7 +194,7 @@ glm::vec3 Player::jumpVelocity(
         velocity = {horizontal.x, d_tuning.jumpSpeed, horizontal.z};
         d_coyote = 0.0f;
         d_jumpBuffered = 0.0f;
-        d_jumpTime = 0.0f;
+        d_flightPhase = 0.08f;
         d_jumpRising = true;
         d_sliding = false;
         d_squashVelocity += 4.0f; // stretch on take-off
@@ -205,7 +210,7 @@ glm::vec3 Player::jumpVelocity(
         d_wallGrace = 0.0f;
         d_wallRunning = false;
         d_jumpBuffered = 0.0f;
-        d_jumpTime = 0.0f;
+        d_flightPhase = 0.08f;
         d_jumpRising = true;
         d_squashVelocity += 3.0f;
     }
@@ -217,7 +222,7 @@ glm::vec3 Player::jumpVelocity(
         velocity = {horizontal.x, d_tuning.doubleJumpSpeed, horizontal.z};
         --d_airJumpsLeft;
         d_jumpBuffered = 0.0f;
-        d_jumpTime = 0.0f;
+        d_flightPhase = 0.08f;
         d_jumpRising = true;
         d_squashVelocity += 3.0f;
     }
@@ -353,7 +358,11 @@ void Player::updateSquash(bool onGround, float verticalSpeed, float dt)
 {
     // Landing squashes the model, harder after a longer fall.
     if (onGround and not d_wasGrounded)
+    {
         d_squashVelocity -= std::min(d_fallSpeed, 20.0f) * 0.3f;
+        d_landTime = 0.0f;
+        d_landWeight = glm::smoothstep(1.0f, 9.0f, d_fallSpeed);
+    }
     d_fallSpeed = onGround ? 0.0f : std::max(0.0f, -verticalSpeed);
     d_wasGrounded = onGround;
 
@@ -425,10 +434,19 @@ void Player::animate(float dt)
     bool const footing = grounded() or d_wallRunning;
     d_air = glm::mix(d_air, footing ? 0.0f : 1.0f, smoothingFactor(footing ? 14.0f : 8.0f, dt));
 
-    // Play cycles faster when moving faster, so the feet roughly match the ground speed.
     d_idleTime += dt;
-    d_walkTime += dt * std::clamp(speed / 2.2f, 0.7f, 2.0f);
-    d_runTime += dt * std::clamp(speed / 6.0f, 0.7f, 1.8f);
+    auto const clipDuration = [&](int clip)
+    {
+        return clip < 0 ? 1.0f
+                        : std::max(d_model.clips[static_cast<size_t>(clip)].duration, 0.001f);
+    };
+    float const walkDuration = clipDuration(d_walkClip);
+    float const runDuration = clipDuration(d_runClip);
+    float const walkRate = std::clamp(speed / 2.2f, 0.0f, 2.0f) / walkDuration;
+    float const runRate = std::clamp(0.85f + 0.045f * speed, 0.85f, 1.40f) / runDuration;
+    float const cadence = glm::mix(walkRate, runRate, std::clamp(d_idleWalkRun - 1.0f, 0.0f, 1.0f));
+    // Sample both clips at the same part of the step even when their cycle lengths differ.
+    d_gaitPhase = std::fmod(d_gaitPhase + dt * cadence, 1.0f);
 
     auto sample = [&](int clip, float time, Pose &pose)
     {
@@ -440,22 +458,72 @@ void Player::animate(float dt)
     };
 
     sample(d_idleClip, d_idleTime, d_poseA);
-    sample(d_walkClip, d_walkTime, d_poseB);
-    sample(d_runClip, d_runTime, d_poseC);
+    sample(d_walkClip, d_gaitPhase * walkDuration, d_poseB);
+    sample(d_runClip, d_gaitPhase * runDuration, d_poseC);
+    d_poseD = d_blended;
     if (d_idleWalkRun < 1.0f)
         blendPoses(d_poseA, d_poseB, d_idleWalkRun, d_blended);
     else
         blendPoses(d_poseB, d_poseC, d_idleWalkRun - 1.0f, d_blended);
 
+    glm::vec2 const forward(std::sin(d_facingYaw), std::cos(d_facingYaw));
+    glm::vec2 const left(forward.y, -forward.x);
+    auto local = [&](glm::vec2 world)
+    {
+        return glm::vec2(glm::dot(left, world), glm::dot(forward, world)) /
+            std::max(d_tuning.runSpeed, 0.1f);
+    };
+    glm::vec3 const motion = velocity();
+    float const gaitWeight = glm::smoothstep(0.35f, kWalkSpeed, speed);
+    if (gaitWeight < 1.0f)
+        d_poseB = d_blended;
+    d_motion.update(
+        d_blended,
+        d_model,
+        d_poseD,
+        local({motion.x, motion.z}),
+        local(d_motionIntent),
+        dt,
+        footing and not d_sliding and gaitWeight > 0.0f);
+    if (gaitWeight < 1.0f)
+        blendPoses(d_poseB, d_blended, gaitWeight, d_blended);
+
+    float const styleStep = 5.0f * dt;
+    d_relaxedGaitWeight = std::clamp(
+        d_tuning.relaxedGait ? 1.0f : 0.0f,
+        d_relaxedGaitWeight - styleStep,
+        d_relaxedGaitWeight + styleStep);
+    if (d_relaxedGaitWeight > 0.0f)
+        applyRelaxedGait(
+            d_blended, d_poseA, d_model.restPose, d_idleTime, d_idleWalkRun, d_relaxedGaitWeight);
+
     if (d_air > 0.01f and d_jumpClip >= 0)
     {
         float const duration = d_model.clips[static_cast<size_t>(d_jumpClip)].duration;
-        // Hold the airborne part of the jump clip while in the air.
-        float const jumpClipTime =
-            std::clamp(0.25f * duration + d_jumpTime * 0.8f, 0.0f, 0.6f * duration);
-        sample(d_jumpClip, jumpClipTime, d_poseD);
+        float const vertical = velocity().y;
+        float const rise = std::max(1.0f, d_tuning.jumpSpeed);
+        float const phase = 0.08f + 0.80f * glm::smoothstep(-rise, rise, -vertical);
+        float const targetPhase = footing ? 0.88f : phase;
+        d_flightPhase = glm::mix(d_flightPhase, targetPhase, smoothingFactor(18.0f, dt));
+        sample(d_jumpClip, d_flightPhase * duration, d_poseD);
         d_poseA = d_blended;
         blendPoses(d_poseA, d_poseD, d_air, d_blended);
+    }
+
+    if (d_landWeight > 0.0f and d_landClip >= 0)
+    {
+        float const phase = d_landTime / clipDuration(d_landClip);
+        float const weight = d_landWeight * glm::smoothstep(0.0f, 0.14f, phase) *
+            (1.0f - glm::smoothstep(0.28f, 1.0f, phase));
+        if (phase >= 1.0f or not footing)
+            d_landWeight = 0.0f;
+        else
+        {
+            sample(d_landClip, d_landTime, d_poseD);
+            d_poseA = d_blended;
+            blendPoses(d_poseA, d_poseD, weight, d_blended);
+            d_landTime += dt;
+        }
     }
 
     d_slide = glm::mix(
@@ -464,21 +532,109 @@ void Player::animate(float dt)
         smoothingFactor(d_sliding ? 14.0f : 8.0f, dt));
     if (d_slide > 0.01f and d_slideClip >= 0)
     {
-        sample(d_slideClip, 0.0f, d_poseD);
+        float const brace = glm::smoothstep(2.0f, 13.0f, speed);
+        sample(d_slideClip, 0.5f * clipDuration(d_slideClip) * brace, d_poseD);
         d_poseA = d_blended;
         blendPoses(d_poseA, d_poseD, d_slide, d_blended);
     }
 
-    if (d_shown and d_retarget)
-        computePalette(*d_shown, d_retarget->apply(d_model, *d_shown, d_blended), d_palette);
-    else
+    float const turn = dt > 1e-5f ? wrapAngle(d_facingYaw - d_animationYaw) / dt : 0.0f;
+    d_animationYaw = d_facingYaw;
+    // Hold each visual fixation between quick glances. Turns draw attention back to the path.
+    if (d_idleTime >= d_nextGlance)
+    {
+        d_glance = 0.12f * std::sin(2.39f * d_idleTime + 0.7f);
+        d_nextGlance = d_idleTime + 2.2f + 0.7f * std::cos(1.37f * d_idleTime);
+    }
+    float const attention = 1.0f - glm::smoothstep(0.2f, 3.0f, speed);
+    float const bank = std::clamp(turn * speed * 0.026f, -0.22f, 0.22f);
+    d_turnLean = glm::mix(
+        d_turnLean, bank * (1.0f - d_air) * (1.0f - 0.45f * d_slide), smoothingFactor(7.0f, dt));
+    auto const spine = d_model.humanBones.find("spine");
+    if (spine != d_model.humanBones.end())
+    {
+        NodePose &chest = d_blended[static_cast<size_t>(spine->second)];
+        chest.rotation = glm::angleAxis(-d_turnLean, glm::vec3(0, 0, 1)) * chest.rotation;
+    }
+    d_gazeYaw = glm::mix(
+        d_gazeYaw,
+        std::clamp(d_glance * attention + turn * 0.055f, -0.16f, 0.16f),
+        smoothingFactor(14.0f, dt));
+    d_relaxed =
+        (0.08f + attention * (0.12f + 0.025f * std::sin(d_idleTime * 0.81f))) * (1.0f - d_air);
+    float const blinkTime = d_idleTime - d_nextBlink;
+    d_blink = glm::smoothstep(0.0f, 0.055f, blinkTime) *
+        (1.0f - glm::smoothstep(0.055f, 0.18f, blinkTime));
+    if (blinkTime >= 0.18f)
+        d_nextBlink = d_idleTime + 3.2f + 1.3f * std::sin(d_idleTime * 2.18f);
+
+    if (not d_shown or not d_retarget)
+    {
         computePalette(d_model, d_blended, d_palette);
+        return;
+    }
+    // Locomotion uses outfit clearance. Jump and slide keep their authored arm gestures.
+    float const clearance = (1.0f - d_air) * (1.0f - d_slide);
+    Pose pose = d_retarget->apply(d_model, *d_shown, d_blended, 0.0f, d_gazeYaw);
+    updateLegTissue(pose, dt);
+    d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
+    d_retarget->clearOutfit(pose, *d_shown, clearance);
+    computePalette(*d_shown, pose, d_palette);
+    d_cloth.update(d_palette, *d_shown, pose, modelMatrix(), dt, d_tuning.secondaryMotion.other);
+}
+
+void Player::updateLegTissue(Pose const &pose, float dt)
+{
+    glm::vec2 height(0.0f);
+    glm::mat4 const world = modelMatrix();
+    for (glm::length_t side = 0; side < 2; ++side)
+    {
+        auto const knee = d_shown->humanBones.find(side == 0 ? "leftLowerLeg" : "rightLowerLeg");
+        if (knee == d_shown->humanBones.end())
+            return;
+        glm::vec4 anchor(0, 0, 0, 1);
+        for (int node = knee->second; node >= 0; node = d_shown->parents[static_cast<size_t>(node)])
+            anchor = nodeMatrix(pose[static_cast<size_t>(node)]) * anchor;
+        height[side] = (world * anchor).y;
+    }
+    if (dt <= 0.0001f)
+        return;
+    if (not d_legHistory or dt > 0.1f)
+    {
+        d_lastLegHeight = height;
+        d_lastLegSpeed = glm::vec2(velocity().y);
+        d_tissueVelocity = glm::vec2(0);
+        d_tissueOffset = glm::vec2(0);
+        d_legHistory = true;
+        return;
+    }
+    glm::vec2 const speed = (height - d_lastLegHeight) / dt;
+    d_lastLegHeight = height;
+    d_tissueVelocity -= glm::clamp(speed - d_lastLegSpeed, -4.0f, 4.0f) * 0.22f;
+    d_lastLegSpeed = speed;
+    // Exact damped oscillator step after an acceleration impulse. Offsets are world metres.
+    constexpr float kDecay = 15.0f;
+    constexpr float kFrequency = 23.0f;
+    float const sine = std::sin(kFrequency * dt);
+    float const cosine = std::cos(kFrequency * dt);
+    float const decay = std::exp(-kDecay * dt);
+    glm::vec2 const phase = (d_tissueVelocity + kDecay * d_tissueOffset) / kFrequency;
+    glm::vec2 const offset = decay * (d_tissueOffset * cosine + phase * sine);
+    d_tissueVelocity =
+        decay * kFrequency * (phase * cosine - d_tissueOffset * sine) - kDecay * offset;
+    d_tissueOffset = glm::clamp(offset, -0.015f, 0.015f);
 }
 
 void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget)
 {
     d_shown = model;
     d_retarget = retarget;
+    d_springBones.reset();
+    d_cloth.reset();
+    d_legHistory = false;
+    d_tissueOffset = glm::vec2(0.0f);
+    d_tissueVelocity = glm::vec2(0.0f);
+    animate(0.0f);
 }
 
 glm::vec3 Player::position() const
@@ -520,8 +676,15 @@ glm::mat4 Player::modelMatrix() const
 
 void Player::teleport(glm::vec3 position)
 {
+    d_previousPosition = position;
     d_character->SetPosition(JPH::RVec3(toJolt(position)));
     d_character->SetLinearVelocity(JPH::Vec3::sZero());
+    d_springBones.reset();
+    d_cloth.reset();
+    d_legHistory = false;
+    d_tissueOffset = glm::vec2(0.0f);
+    d_tissueVelocity = glm::vec2(0.0f);
+    d_animationYaw = d_facingYaw;
 }
 
 } // namespace grphx

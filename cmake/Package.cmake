@@ -76,6 +76,12 @@ else()
     _grphx_install_libraries(lib ${_libraries})
 endif()
 
+if(APPLE)
+    install(FILES assets/motion/locomotion.glb DESTINATION "${_resources}/assets/motion")
+else()
+    install(FILES assets/motion/locomotion.glb DESTINATION assets/motion)
+endif()
+
 # Licenses: the game's own, every library built in from source, and a notice for the Vulkan SDK
 # components (their license text, Apache-2.0, is added by the release workflow).
 install(FILES LICENSE DESTINATION "${_licenses}" RENAME "grphx-LICENSE.txt")

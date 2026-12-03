@@ -103,6 +103,8 @@ public struct DrawTransforms
 {
     public float4x4 model;
     public float4x4 previous;
+    public float4 expression; // xy: current/previous blink, zw: current/previous relaxed expression
+    public float4 tissueOffset; // xy: current left/right, zw: previous left/right (metres)
 };
 
 public struct SkinnedVertex
@@ -113,6 +115,9 @@ public struct SkinnedVertex
     public uint4 joints;
     public float4 weights;
     public float4 texcoord; // xy: uv, z: 1 + bindless texture index (0 = untextured), w: alpha cutoff
+    public float4 blinkPosition;
+    public float4 blinkNormal;
+    public float4 relaxedPosition;
 };
 
 // Fullscreen triangle from the vertex index alone: covers the screen with 3 vertices and no buffers.

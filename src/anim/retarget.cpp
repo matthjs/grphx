@@ -3,10 +3,14 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace grphx
 {
@@ -19,16 +23,21 @@ struct Chain
 {
     char const *bone;
     char const *child; // nullptr: no direction (keep the rest orientation)
+    bool        optional = false;
 };
 
-constexpr std::array<Chain, 13> kChains{{
+constexpr std::array<Chain, 17> kChains{{
     {"hips", "spine"},
     {"spine", "head"},
     {"head", nullptr},
+    {"leftShoulder", "leftUpperArm", true},
     {"leftUpperArm", "leftLowerArm"},
     {"leftLowerArm", "leftHand"},
+    {"leftHand", "leftMiddleProximal", true},
+    {"rightShoulder", "rightUpperArm", true},
     {"rightUpperArm", "rightLowerArm"},
     {"rightLowerArm", "rightHand"},
+    {"rightHand", "rightMiddleProximal", true},
     {"leftUpperLeg", "leftLowerLeg"},
     {"leftLowerLeg", "leftFoot"},
     {"rightUpperLeg", "rightLowerLeg"},
@@ -37,12 +46,6 @@ constexpr std::array<Chain, 13> kChains{{
     {"leftFoot", nullptr},
     {"rightFoot", nullptr},
 }};
-
-glm::mat4 localMatrix(NodePose const &pose)
-{
-    return glm::translate(glm::mat4(1.0f), pose.translation) * glm::mat4_cast(pose.rotation) *
-        glm::scale(glm::mat4(1.0f), pose.scale);
-}
 
 // Model-space transforms of every node in a pose.
 struct ModelSpace
@@ -53,21 +56,18 @@ struct ModelSpace
 
 ModelSpace modelSpace(SkinnedModel const &model, Pose const &pose)
 {
-    ModelSpace result{
-        std::vector<glm::mat4>(pose.size(), glm::mat4(1.0f)),
-        std::vector<glm::quat>(pose.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))};
+    ModelSpace result{{}, std::vector<glm::quat>(pose.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))};
+    computeNodeTransforms(model, pose, result.matrices);
     for (int const node : model.order)
     {
         auto const idx = static_cast<size_t>(node);
         int const parent = model.parents[idx];
         if (parent < 0)
         {
-            result.matrices[idx] = localMatrix(pose[idx]);
             result.rotations[idx] = pose[idx].rotation;
             continue;
         }
         auto const parentIdx = static_cast<size_t>(parent);
-        result.matrices[idx] = result.matrices[parentIdx] * localMatrix(pose[idx]);
         result.rotations[idx] = glm::normalize(result.rotations[parentIdx] * pose[idx].rotation);
     }
     return result;
@@ -112,7 +112,7 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
 {
     for (Chain const &chain : kChains)
         for (char const *bone : {chain.bone, chain.child})
-            if (bone and not humanBone(target, bone))
+            if (not chain.optional and bone and not humanBone(target, bone))
                 return std::unexpected(std::format("the model has no '{}' bone", bone));
     if (not humanBone(source, "hips"))
         return std::unexpected("the source model has no 'hips' bone");
@@ -143,38 +143,44 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     };
     auto const targetDirection = [&](Chain const &chain) -> std::optional<glm::vec3>
     {
-        if (not chain.child)
+        std::optional<int> const child =
+            chain.child ? humanBone(target, chain.child) : std::nullopt;
+        if (not child)
             return std::nullopt;
-        glm::vec3 const offset = position(targetRest, targetNode(chain.child)) -
-            position(targetRest, targetNode(chain.bone));
+        glm::vec3 const offset =
+            position(targetRest, *child) - position(targetRest, targetNode(chain.bone));
         return retarget.d_facing * glm::normalize(offset);
     };
 
     retarget.d_linkOfTarget.assign(target.restPose.size(), -1);
     std::optional<glm::vec3> previousSourceDirection;
+    std::optional<glm::vec3> previousTargetDirection;
     for (Chain const &chain : kChains)
     {
         std::optional<int> const sourceBone = humanBone(source, chain.bone);
-        if (not sourceBone)
+        std::optional<int> const targetBone = humanBone(target, chain.bone);
+        if (not sourceBone or not targetBone)
             continue; // e.g. the mannequin has no feet: they follow the shins
-        int const targetBone = targetNode(chain.bone);
 
         // A source bone without a child (the mannequin's forearm) continues its parent's line.
         std::optional<glm::vec3> fromDirection = sourceDirection(chain);
         if (not fromDirection and chain.child)
             fromDirection = previousSourceDirection;
         previousSourceDirection = fromDirection;
-        std::optional<glm::vec3> const toDirection = targetDirection(chain);
+        std::optional<glm::vec3> toDirection = targetDirection(chain);
+        if (not toDirection and chain.child)
+            toDirection = previousTargetDirection;
+        previousTargetDirection = toDirection;
 
         glm::quat align(1.0f, 0.0f, 0.0f, 0.0f); // maps the source direction onto the target's
         if (fromDirection and toDirection)
             align = rotationBetween(*fromDirection, *toDirection);
         glm::quat const targetRestRotation =
-            retarget.d_facing * targetRest.rotations[static_cast<size_t>(targetBone)];
-        retarget.d_linkOfTarget[static_cast<size_t>(targetBone)] =
+            retarget.d_facing * targetRest.rotations[static_cast<size_t>(*targetBone)];
+        retarget.d_linkOfTarget[static_cast<size_t>(*targetBone)] =
             static_cast<int>(retarget.d_links.size());
         retarget.d_links.push_back(
-            {*sourceBone, targetBone, glm::normalize(glm::inverse(align) * targetRestRotation)});
+            {*sourceBone, *targetBone, glm::normalize(glm::inverse(align) * targetRestRotation)});
     }
 
     // Hips movement (bobbing, crouching) scales with the leg length.
@@ -190,16 +196,239 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
         : glm::mat3(targetRest.matrices[static_cast<size_t>(hipsParent)]);
     retarget.d_toHipsParent =
         glm::inverse(parentRest) * glm::mat3_cast(glm::inverse(retarget.d_facing));
+    retarget.d_eyes = {
+        humanBone(target, "leftEye").value_or(-1), humanBone(target, "rightEye").value_or(-1)};
+    // The shared rig has no finger tracks. Give straight bind-pose fingers a loose curl
+    // around the palm's transverse axis, leaving an already curled hand alone.
+    for (std::string const side : {"left", "right"})
+    {
+        std::string const indexName = side + "IndexProximal";
+        std::string const littleName = side + "LittleProximal";
+        if (source.humanBones.contains(indexName) or not target.humanBones.contains(indexName) or
+            not target.humanBones.contains(littleName))
+            continue;
+        glm::vec3 across = position(targetRest, target.humanBones.at(indexName)) -
+            position(targetRest, target.humanBones.at(littleName));
+        if (glm::length(across) < 1e-5f)
+            continue;
+        across = glm::normalize(across) * (side == "left" ? -1.0f : 1.0f);
+        glm::vec3 const wrist = position(targetRest, target.humanBones.at(side + "Hand"));
+        float curl = 0.18f;
+        for (char const *digit : {"Index", "Middle", "Ring", "Little"})
+        {
+            std::string const name = side + digit;
+            glm::vec3 previous = wrist;
+            for (auto const &[joint, child] :
+                 {std::pair{"Proximal", "Intermediate"}, std::pair{"Intermediate", "Distal"}})
+            {
+                if (not target.humanBones.contains(name + joint) or
+                    not target.humanBones.contains(name + child))
+                    break;
+                int const node = target.humanBones.at(name + joint);
+                glm::vec3 const knuckle = position(targetRest, node);
+                glm::vec3 const before = knuckle - previous;
+                glm::vec3 const after =
+                    position(targetRest, target.humanBones.at(name + child)) - knuckle;
+                previous = knuckle;
+                if (glm::length(before) < 1e-5f or glm::length(after) < 1e-5f)
+                    continue;
+                float const bend = std::atan2(
+                    glm::dot(across, glm::cross(before, after)), glm::dot(before, after));
+                auto const idx = static_cast<size_t>(node);
+                glm::vec3 const axis = glm::inverse(targetRest.rotations[idx]) * across;
+                retarget.d_fingers.push_back(
+                    {idx,
+                     target.restPose[idx].rotation *
+                         glm::angleAxis(std::clamp(curl - bend, 0.0f, curl), axis)});
+            }
+            curl += 0.045f;
+        }
+    }
+    retarget.configureClearance(target);
     return retarget;
 }
 
+void Retarget::configureClearance(SkinnedModel const &target)
+{
+    if (target.vrm.outfitContactNodes.empty())
+        return;
+    std::vector<bool> contactNodes(target.restPose.size(), false);
+    for (int const node : target.vrm.outfitContactNodes)
+        contactNodes[static_cast<size_t>(node)] = true;
+    std::vector<glm::mat4> rest;
+    std::vector<glm::mat4> palette;
+    computeNodeTransforms(target, target.restPose, rest);
+    computePalette(target, target.restPose, palette);
+    glm::vec3 low(std::numeric_limits<float>::max());
+    glm::vec3 high(-std::numeric_limits<float>::max());
+    struct Candidate
+    {
+        glm::vec3                 position;
+        gfx::SkinnedVertex const *vertex;
+    };
+    std::vector<Candidate> candidates;
+    for (gfx::SkinnedVertex const &vertex : target.mesh.skinnedVertices)
+    {
+        float weight = 0.0f;
+        glm::vec4 position(0.0f);
+        for (glm::length_t idx = 0; idx < vertex.joints.length(); ++idx)
+        {
+            uint32_t const joint = vertex.joints[idx];
+            weight += contactNodes[static_cast<size_t>(target.palette[joint].node)]
+                ? vertex.weights[idx]
+                : 0.0f;
+            position += palette[joint] * vertex.position * vertex.weights[idx];
+        }
+        if (weight < 0.35f)
+            continue;
+        candidates.push_back({glm::vec3(position), &vertex});
+        low = glm::min(low, glm::vec3(position));
+        high = glm::max(high, glm::vec3(position));
+    }
+    if (low.x >= high.x or low.y >= high.y or low.z >= high.z)
+        return;
+
+    d_outfitCenter = (low + high) * 0.5f;
+    // Keep the outside vertex on each side in height/depth bins, including its skin weights.
+    constexpr size_t kBins = 16;
+    std::array<Candidate const *, 2 * kBins * kBins> surface{};
+    for (Candidate const &candidate : candidates)
+    {
+        glm::vec3 const uv = (candidate.position - low) / (high - low);
+        size_t const row = std::min(static_cast<size_t>(uv.y * kBins), kBins - 1);
+        size_t const column = std::min(static_cast<size_t>(uv.z * kBins), kBins - 1);
+        size_t const side = candidate.position.x >= d_outfitCenter.x ? 1 : 0;
+        Candidate const *&outer = surface[(side * kBins + row) * kBins + column];
+        if (not outer or
+            std::abs(candidate.position.x - d_outfitCenter.x) >
+                std::abs(outer->position.x - d_outfitCenter.x))
+            outer = &candidate;
+    }
+    for (Candidate const *sample : surface)
+        if (sample)
+            d_outfitSamples.push_back(
+                {sample->vertex->position, sample->vertex->joints, sample->vertex->weights});
+    d_clearanceMargin = 0.025f / std::max(glm::length(glm::vec3(target.rootFix[0])), 1e-5f);
+    d_inverseHipsRest = glm::inverse(rest[static_cast<size_t>(d_targetHips)]);
+    d_arms = {{
+        {target.humanBones.at("leftUpperArm"),
+         target.humanBones.at("leftLowerArm"),
+         target.humanBones.at("leftHand")},
+        {target.humanBones.at("rightUpperArm"),
+         target.humanBones.at("rightLowerArm"),
+         target.humanBones.at("rightHand")},
+    }};
+}
+
+void Retarget::clearOutfit(Pose &pose, SkinnedModel const &target, float weight) const
+{
+    if (weight <= 0.0f or d_outfitSamples.empty())
+        return;
+    ModelSpace const space = modelSpace(target, pose);
+    glm::mat4 const fromOutfit =
+        space.matrices[static_cast<size_t>(d_targetHips)] * d_inverseHipsRest;
+    glm::mat4 const toOutfit = glm::inverse(fromOutfit);
+    std::vector<glm::vec3> surface;
+    surface.reserve(d_outfitSamples.size());
+    for (SurfaceSample const &sample : d_outfitSamples)
+    {
+        glm::vec4 point(0.0f);
+        for (glm::length_t idx = 0; idx < 4; ++idx)
+        {
+            if (sample.weights[idx] <= 0.0f)
+                continue;
+            PaletteEntry const &joint = target.palette[sample.joints[idx]];
+            point += space.matrices[static_cast<size_t>(joint.node)] *
+                (joint.inverseBind * sample.position) * sample.weights[idx];
+        }
+        surface.emplace_back(toOutfit * point);
+    }
+    for (Arm const &arm : d_arms)
+    {
+        glm::vec3 const shoulder = position(space, arm.upper);
+        glm::vec3 const elbow = position(space, arm.lower);
+        glm::vec3 const wrist = position(space, arm.hand);
+        float const upper = glm::length(elbow - shoulder);
+        float const lower = glm::length(wrist - elbow);
+        if (std::min(upper, lower) < 1e-5f)
+            continue;
+
+        glm::vec3 const localShoulder(toOutfit * glm::vec4(shoulder, 1.0f));
+        float const side = localShoulder.x >= d_outfitCenter.x ? 1.0f : -1.0f;
+        float push = 0.0f;
+        // Check the forearm, wrist and palm against the animated garment surface in the hips'
+        // frame.
+        for (float const along : {0.55f, 0.8f, 1.0f, 1.22f})
+        {
+            glm::vec3 const point = elbow + (wrist - elbow) * along;
+            glm::vec3 const local(toOutfit * glm::vec4(point, 1.0f));
+            for (glm::vec3 const &sample : surface)
+            {
+                glm::vec2 const delta(local.y - sample.y, local.z - sample.z);
+                float const radius = d_clearanceMargin * 1.5f;
+                float const remaining = radius * radius - glm::dot(delta, delta);
+                if (remaining > 0.0f)
+                    push = std::max(
+                        push, ((sample.x - local.x) * side + std::sqrt(remaining)) / along);
+            }
+        }
+        if (push <= 0.0f)
+            continue;
+        glm::vec3 const offset =
+            glm::vec3(fromOutfit[0]) * (side * std::min(push, (upper + lower) * 0.45f) * weight);
+        glm::vec3 const reach = wrist + offset - shoulder;
+        float const distance = glm::length(reach);
+        if (distance < 1e-5f)
+            continue;
+
+        glm::vec3 const direction = reach / distance;
+        float const length = std::clamp(
+            distance,
+            std::abs(upper - lower) + 1e-5f,
+            std::max(glm::length(wrist - shoulder), std::abs(upper - lower) + 1e-5f));
+        glm::vec3 bend = elbow - shoulder - direction * glm::dot(elbow - shoulder, direction);
+        if (glm::dot(bend, bend) < 1e-8f)
+            bend = glm::cross(direction, glm::vec3(fromOutfit[0]) * side);
+        if (glm::dot(bend, bend) < 1e-8f)
+            continue;
+        // Solve the triangle analytically, keeping the elbow in its animated bend plane.
+        float const along = (upper * upper - lower * lower + length * length) / (2.0f * length);
+        float const height = std::sqrt(std::max(0.0f, upper * upper - along * along));
+        glm::vec3 const newElbow = shoulder + direction * along + glm::normalize(bend) * height;
+        glm::vec3 const newWrist = shoulder + direction * length;
+        glm::quat const upperChange =
+            rotationBetween((elbow - shoulder) / upper, glm::normalize(newElbow - shoulder));
+        glm::quat const lowerChange = rotationBetween(
+            upperChange * ((wrist - elbow) / lower), glm::normalize(newWrist - newElbow));
+
+        auto const upperIdx = static_cast<size_t>(arm.upper);
+        auto const lowerIdx = static_cast<size_t>(arm.lower);
+        glm::quat const upperParent =
+            space.rotations[upperIdx] * glm::inverse(pose[upperIdx].rotation);
+        glm::quat const lowerParent =
+            space.rotations[lowerIdx] * glm::inverse(pose[lowerIdx].rotation);
+        pose[upperIdx].rotation =
+            glm::normalize(glm::inverse(upperParent) * upperChange * space.rotations[upperIdx]);
+        pose[lowerIdx].rotation = glm::normalize(
+            glm::inverse(upperChange * lowerParent) * lowerChange * upperChange *
+            space.rotations[lowerIdx]);
+    }
+}
+
 Pose Retarget::apply(
-    SkinnedModel const &source, SkinnedModel const &target, Pose const &sourcePose) const
+    SkinnedModel const &source,
+    SkinnedModel const &target,
+    Pose const &sourcePose,
+    float outfitClearance,
+    float gazeYaw) const
 {
     ModelSpace const sourceNow = modelSpace(source, sourcePose);
 
     Pose pose = target.restPose;
+    for (FingerRest const &finger : d_fingers)
+        pose[finger.node].rotation = finger.rotation;
     std::vector<glm::quat> rotations(pose.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    glm::quat const gaze = glm::angleAxis(gazeYaw, glm::vec3(0, 1, 0));
     for (int const node : target.order)
     {
         auto const idx = static_cast<size_t>(node);
@@ -210,6 +439,8 @@ Pose Retarget::apply(
         if (link < 0)
         {
             rotations[idx] = glm::normalize(parentRotation * pose[idx].rotation);
+            if (node == d_eyes[0] or node == d_eyes[1])
+                rotations[idx] = gaze * rotations[idx];
             // A root has no parent: its local rotation is the model-space rotation, including
             // d_facing. Writing it back keeps the facing when computePalette rebuilds the pose.
             pose[idx].rotation = parent < 0
@@ -234,6 +465,8 @@ Pose Retarget::apply(
         sourcePose[sourceHips].translation - source.restPose[sourceHips].translation;
     auto const targetHips = static_cast<size_t>(d_targetHips);
     pose[targetHips].translation += d_toHipsParent * (offset * d_hipsScale);
+    if (outfitClearance > 0.0f and d_clearanceMargin > 0.0f)
+        clearOutfit(pose, target, outfitClearance);
     return pose;
 }
 

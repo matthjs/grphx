@@ -571,21 +571,43 @@ void World::applyWaterForces(float deltaSeconds)
     }
 }
 
-void World::collectDraws(std::vector<gfx::DrawItem> &out) const
+void World::rememberBodyTransforms()
+{
+    d_previousBodies.clear();
+    for (DynamicInstance const &instance : d_dynamics)
+        d_previousBodies.push_back(d_physics.bodyTransform(instance.body));
+    for (JPH::BodyID const body : d_shots)
+        d_previousBodies.push_back(d_physics.bodyTransform(body));
+}
+
+void World::collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const
 {
     for (gfx::MeshId const chunk : d_terrainChunks)
         out.push_back({chunk, glm::mat4(1.0f), 0});
     for (auto const &s : d_statics)
         out.push_back({s.mesh, s.model, 0});
+    size_t bodyIndex = 0;
+    auto transform = [&](JPH::BodyID body)
+    {
+        glm::mat4 const current = d_physics.bodyTransform(body);
+        size_t const idx = bodyIndex++;
+        if (idx >= d_previousBodies.size())
+            return current;
+        glm::mat4 const &previous = d_previousBodies[idx];
+        glm::mat4 blended =
+            glm::mat4_cast(glm::slerp(glm::quat_cast(previous), glm::quat_cast(current), fraction));
+        blended[3] = glm::mix(previous[3], current[3], fraction);
+        return blended;
+    };
     // Bodies are matched to last frame's transform by their id.
     auto const key = [](JPH::BodyID body)
     { return uint64_t{body.GetIndexAndSequenceNumber()} + 1; };
     for (auto const &d : d_dynamics)
-        out.push_back({d.mesh, d_physics.bodyTransform(d.body), 0, false, key(d.body)});
+        out.push_back({d.mesh, transform(d.body), 0, false, key(d.body)});
     for (size_t idx = 0; idx != d_shots.size(); ++idx)
         out.push_back(
             {d_ballMeshes[idx % d_ballMeshes.size()],
-             d_physics.bodyTransform(d_shots[idx]),
+             transform(d_shots[idx]),
              0,
              false,
              key(d_shots[idx])});
@@ -609,6 +631,7 @@ void World::resetDynamicObjects()
         bodies.RemoveBody(shot);
         bodies.DestroyBody(shot);
     }
+    d_previousBodies.clear();
     d_shots.clear();
     d_oldestShot = 0;
 }

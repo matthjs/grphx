@@ -82,7 +82,6 @@ class Renderer
     static constexpr float      kMinRenderScale = 0.25f;
     static constexpr uint32_t   kCascadeCount = 4;
     static constexpr uint32_t   kShadowResolution = 2048;
-    static constexpr uint32_t   kMaxJoints = 4096;
     static constexpr uint32_t   kBloomMips = 6;
     static constexpr VkExtent2D kTransmittanceSize{256, 64};
     static constexpr VkExtent2D kSkyViewSize{192, 108};
@@ -289,12 +288,12 @@ class Renderer
     glm::vec2               d_jitter{0.0f}; // this frame's, in pixels
     // Last frame, for motion vectors: camera (without jitter), its position and time, the
     // player, every moving draw's transform by motion key, and the skinning matrices.
-    glm::mat4                               d_previousViewProj{1.0f};
-    glm::vec4                               d_previousCamera{0.0f};
-    glm::vec4                               d_previousPlayer{0.0f};
-    bool                                    d_hasPrevious = false;
-    std::unordered_map<uint64_t, glm::mat4> d_previousModels;
-    std::vector<glm::mat4>                  d_previousJoints;
+    glm::mat4                              d_previousViewProj{1.0f};
+    glm::vec4                              d_previousCamera{0.0f};
+    glm::vec4                              d_previousPlayer{0.0f};
+    bool                                   d_hasPrevious = false;
+    std::unordered_map<uint64_t, DrawItem> d_previousDraws;
+    std::vector<glm::mat4>                 d_previousJoints;
 
     // Exposure (shaders/exposure.slang). The GPU meters and eases it; the scene's lights are
     // multiplied by the last exposure the CPU read back (pre-exposure), so the HDR image stays

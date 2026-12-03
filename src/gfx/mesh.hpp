@@ -15,8 +15,8 @@ struct Vertex
     glm::vec4 position; // w: metallic (PBR shading)
     glm::vec4 normal;   // w: roughness (PBR shading)
     glm::vec4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
-    glm::vec4
-        surface; // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
+    // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness.
+    glm::vec4 surface{0.0f};
 };
 
 struct SkinnedVertex
@@ -27,6 +27,9 @@ struct SkinnedVertex
     glm::uvec4 joints;   // indices into the model's joint palette
     glm::vec4  weights;
     glm::vec4  texcoord; // xy: uv, z: 1 + texture index (0 = untextured), w: alpha cutoff
+    glm::vec4  blinkPosition{0.0f};
+    glm::vec4  blinkNormal{0.0f};
+    glm::vec4  relaxedPosition{0.0f};
 };
 
 // Decoded image: tightly packed RGBA8 texels (sRGB colour).
@@ -59,7 +62,10 @@ struct DrawItem
     bool reflectionOnly = false;
     // Non-zero for things that move: the renderer finds last frame's transform by this key (for
     // motion vectors). Zero: the draw stays where it is.
-    uint64_t motionKey = 0;
+    uint64_t  motionKey = 0;
+    float     blink = 0.0f;
+    float     relaxed = 0.0f;
+    glm::vec2 tissueOffset{0.0f};
 };
 
 // Motion keys of draws that aren't physics bodies (those use their body's id plus one).

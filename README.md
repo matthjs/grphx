@@ -29,7 +29,7 @@ NVIDIA's DLSS SDK (the files needed, about 65 MB, into the build folder) and bui
 SDK is under NVIDIA's own license (the RTX SDK license, in the SDK's `LICENSE.txt`), which you
 accept by downloading or using it; without the option nothing of NVIDIA's is downloaded. The
 `windows-package` preset turns it on, so release downloads include DLSS. DLSS then appears as an
-anti-aliasing method in dev mode, on NVIDIA RTX GPUs.
+anti-aliasing method in dev mode, on NVIDIA RTX GPUs. On Windows, the game starts in DLSS Quality when supported and uses TAA otherwise.
 
 On macOS: `brew install cmake ninja llvm` (LLVM provides clang-format and clang-tidy), install
 the LunarG Vulkan SDK and source its `setup-env.sh` in your shell profile so `VULKAN_SDK` is set.

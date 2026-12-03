@@ -52,11 +52,13 @@ class World
     std::vector<gfx::MeshId> d_ballMeshes; // one per colour
     std::vector<JPH::BodyID> d_shots;
     size_t                   d_oldestShot = 0;
+    std::vector<glm::mat4>   d_previousBodies;
 
     public:
         World(gfx::Renderer &renderer, Physics &physics, uint32_t seed);
 
-        void collectDraws(std::vector<gfx::DrawItem> &out) const;
+        void rememberBodyTransforms();
+        void collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const;
         // Puts the balls back where they started and removes the ones the ball gun fired.
         void resetDynamicObjects();
         // Fires a ball from `position` at `velocity` (m/s).
