@@ -1,6 +1,6 @@
 #include "game/player.hpp"
 
-#include "anim/mannequin.hpp"
+#include "anim/body_colliders.hpp"
 #include "core/smoothing.hpp"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -67,6 +67,7 @@ Player::Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosit
     d_previousPosition = spawnPosition;
     d_idleClip = model.findClip("Idle");
     d_walkClip = model.findClip("Walking");
+    d_jogClip = model.findClip("Jogging");
     d_runClip = model.findClip("Running");
     d_jumpClip = model.findClip("Jump");
     d_landClip = model.findClip("Landing");
@@ -89,6 +90,7 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         wish = glm::normalize(wish);
     glm::vec3 const desired = wish * (input.sprint ? d_tuning.sprintSpeed : d_tuning.runSpeed);
     d_motionIntent = {desired.x, desired.z};
+    d_faceCamera = faceCamera;
 
     d_previousPosition = position();
     d_character->UpdateGroundVelocity();
@@ -424,30 +426,15 @@ void Player::animate(float dt)
 {
     float const speed = horizontalSpeed();
 
-    // Blend parameter: 0 = idle, 1 = walk, 2 = run.
-    constexpr float kWalkSpeed = 2.0f;
-    float const target = speed < kWalkSpeed
-        ? speed / kWalkSpeed
-        : 1.0f + std::clamp((speed - kWalkSpeed) / (d_tuning.runSpeed - kWalkSpeed), 0.0f, 1.0f);
-    d_idleWalkRun = glm::mix(d_idleWalkRun, target, smoothingFactor(10.0f, dt));
     // Running along a wall plays the run cycle, like running on the ground.
     bool const footing = grounded() or d_wallRunning;
     d_air = glm::mix(d_air, footing ? 0.0f : 1.0f, smoothingFactor(footing ? 14.0f : 8.0f, dt));
-
     d_idleTime += dt;
     auto const clipDuration = [&](int clip)
     {
         return clip < 0 ? 1.0f
                         : std::max(d_model.clips[static_cast<size_t>(clip)].duration, 0.001f);
     };
-    float const walkDuration = clipDuration(d_walkClip);
-    float const runDuration = clipDuration(d_runClip);
-    float const walkRate = std::clamp(speed / 2.2f, 0.0f, 2.0f) / walkDuration;
-    float const runRate = std::clamp(0.85f + 0.045f * speed, 0.85f, 1.40f) / runDuration;
-    float const cadence = glm::mix(walkRate, runRate, std::clamp(d_idleWalkRun - 1.0f, 0.0f, 1.0f));
-    // Sample both clips at the same part of the step even when their cycle lengths differ.
-    d_gaitPhase = std::fmod(d_gaitPhase + dt * cadence, 1.0f);
-
     auto sample = [&](int clip, float time, Pose &pose)
     {
         pose = d_model.restPose;
@@ -457,45 +444,34 @@ void Player::animate(float dt)
         sampleClip(c, c.duration > 0.0f ? std::fmod(time, c.duration) : 0.0f, pose);
     };
 
-    sample(d_idleClip, d_idleTime, d_poseA);
-    sample(d_walkClip, d_gaitPhase * walkDuration, d_poseB);
-    sample(d_runClip, d_gaitPhase * runDuration, d_poseC);
-    d_poseD = d_blended;
-    if (d_idleWalkRun < 1.0f)
-        blendPoses(d_poseA, d_poseB, d_idleWalkRun, d_blended);
-    else
-        blendPoses(d_poseB, d_poseC, d_idleWalkRun - 1.0f, d_blended);
+    d_poseD = d_blended; // last frame's pose: motion matching continues from its feet
+    blendGaits(speed, dt);
 
+    // Sideways and backwards (when facing the camera) come from motion matching.
     glm::vec2 const forward(std::sin(d_facingYaw), std::cos(d_facingYaw));
     glm::vec2 const left(forward.y, -forward.x);
     auto local = [&](glm::vec2 world)
-    {
-        return glm::vec2(glm::dot(left, world), glm::dot(forward, world)) /
-            std::max(d_tuning.runSpeed, 0.1f);
-    };
+    { return glm::vec2(glm::dot(left, world), glm::dot(forward, world)); };
     glm::vec3 const motion = velocity();
-    float const gaitWeight = glm::smoothstep(0.35f, kWalkSpeed, speed);
-    if (gaitWeight < 1.0f)
-        d_poseB = d_blended;
+    glm::vec2 const travel = local({motion.x, motion.z});
+    float const travelSpeed = glm::length(travel);
+    float const sideways = d_faceCamera and travelSpeed > 0.3f
+        ? 1.0f - glm::smoothstep(0.55f, 0.85f, travel.y / travelSpeed)
+        : 0.0f;
+    float const matched = sideways * glm::smoothstep(0.3f, 1.2f, travelSpeed);
     d_motion.update(
-        d_blended,
+        d_poseB,
         d_model,
         d_poseD,
-        local({motion.x, motion.z}),
+        travel,
         local(d_motionIntent),
         dt,
-        footing and not d_sliding and gaitWeight > 0.0f);
-    if (gaitWeight < 1.0f)
-        blendPoses(d_poseB, d_blended, gaitWeight, d_blended);
-
-    float const styleStep = 5.0f * dt;
-    d_relaxedGaitWeight = std::clamp(
-        d_tuning.relaxedGait ? 1.0f : 0.0f,
-        d_relaxedGaitWeight - styleStep,
-        d_relaxedGaitWeight + styleStep);
-    if (d_relaxedGaitWeight > 0.0f)
-        applyRelaxedGait(
-            d_blended, d_poseA, d_model.restPose, d_idleTime, d_idleWalkRun, d_relaxedGaitWeight);
+        footing and not d_sliding and matched > 0.0f);
+    if (matched > 0.0f)
+    {
+        d_poseC = d_blended;
+        blendPoses(d_poseC, d_poseB, matched, d_blended);
+    }
 
     if (d_air > 0.01f and d_jumpClip >= 0)
     {
@@ -580,6 +556,63 @@ void Player::animate(float dt)
     d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
     d_retarget->clearOutfit(pose, *d_shown, clearance);
     computePalette(*d_shown, pose, d_palette);
+}
+
+void Player::blendGaits(float speed, float dt)
+{
+    d_gaitSpeed = glm::mix(d_gaitSpeed, speed, smoothingFactor(10.0f, dt));
+    // The gaits from slowest to fastest, with the ground speed at which each keeps its grip.
+    float const scale = maxScale(d_model.rootFix);
+    std::array<int, 3> gaits{};
+    std::array<float, 3> speeds{};
+    size_t count = 0;
+    for (int const clip : {d_walkClip, d_jogClip, d_runClip})
+        if (clip >= 0 and d_model.clips[static_cast<size_t>(clip)].speed > 0.0f)
+        {
+            gaits[count] = clip;
+            speeds[count] = d_model.clips[static_cast<size_t>(clip)].speed * scale;
+            ++count;
+        }
+    d_poseA = d_model.restPose;
+    if (d_idleClip >= 0)
+    {
+        AnimationClip const &idle = d_model.clips[static_cast<size_t>(d_idleClip)];
+        sampleClip(idle, std::fmod(d_idleTime, std::max(idle.duration, 0.001f)), d_poseA);
+    }
+    if (count == 0)
+    {
+        d_blended = d_poseA;
+        return;
+    }
+
+    // The two neighbouring gaits around the current speed, and how far between them it is.
+    size_t lower = 0;
+    while (lower + 1 < count and speeds[lower + 1] <= d_gaitSpeed)
+        ++lower;
+    size_t const upper = std::min(lower + 1, count - 1);
+    float const between = upper == lower
+        ? 0.0f
+        : std::clamp((d_gaitSpeed - speeds[lower]) / (speeds[upper] - speeds[lower]), 0.0f, 1.0f);
+    auto const stride = [&](size_t gait)
+    { return speeds[gait] * d_model.clips[static_cast<size_t>(gaits[gait])].duration; };
+    float const step = glm::mix(stride(lower), stride(upper), between);
+    // One cycle covers a stride. Below the slowest gait the steps shorten as well as slow down.
+    float const slowest = speeds[0];
+    float const pace = d_gaitSpeed < slowest
+        ? slowest * std::sqrt(std::max(d_gaitSpeed, 0.0f) / slowest)
+        : d_gaitSpeed;
+    d_gaitPhase = std::fmod(d_gaitPhase + dt * pace / std::max(step, 1e-3f), 1.0f);
+
+    auto const sampleGait = [&](size_t gait, Pose &pose)
+    {
+        AnimationClip const &clip = d_model.clips[static_cast<size_t>(gaits[gait])];
+        pose = d_model.restPose;
+        sampleClip(clip, d_gaitPhase * clip.duration, pose);
+    };
+    sampleGait(lower, d_poseB);
+    sampleGait(upper, d_poseC);
+    blendPoses(d_poseB, d_poseC, between, d_poseB);
+    blendPoses(d_poseA, d_poseB, std::clamp(d_gaitSpeed / slowest, 0.0f, 1.0f), d_blended);
 }
 
 void Player::updateLegTissue(Pose const &pose, float dt)

@@ -1,5 +1,7 @@
 #include "anim/motion_matching.hpp"
 
+#include "anim/body_colliders.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -16,15 +18,18 @@ MotionMatching::Feet MotionMatching::feet(SkinnedModel const &model, Pose const 
 
 MotionMatching::MotionMatching(SkinnedModel const &model)
 {
-    if (model.findClip("StrafeLeft") < 0)
+    auto const left = model.humanBones.find("leftFoot");
+    auto const right = model.humanBones.find("rightFoot");
+    if (left == model.humanBones.end() or right == model.humanBones.end())
         return;
-    d_ankles = {
-        static_cast<size_t>(model.humanBones.at("leftFoot")),
-        static_cast<size_t>(model.humanBones.at("rightFoot"))};
-    for (auto const &[name, travel] :
-         {std::pair{"Walking", glm::vec2(0, 0.25f)},
+    d_ankles = {static_cast<size_t>(left->second), static_cast<size_t>(right->second)};
+    float const scale = maxScale(model.rootFix);
+    // Each gait travels one way: x to the character's left, y forward.
+    for (auto const &[name, direction] :
+         {std::pair{"Walking", glm::vec2(0, 1)},
+          {"Jogging", glm::vec2(0, 1)},
           {"Running", glm::vec2(0, 1)},
-          {"Backward", glm::vec2(0, -0.75f)},
+          {"Backward", glm::vec2(0, -1)},
           {"StrafeLeft", glm::vec2(1, 0)},
           {"StrafeRight", glm::vec2(-1, 0)}})
     {
@@ -32,6 +37,8 @@ MotionMatching::MotionMatching(SkinnedModel const &model)
         if (idx < 0)
             continue;
         AnimationClip const &clip = model.clips[static_cast<size_t>(idx)];
+        glm::vec2 const travel = direction * clip.speed * scale;
+        d_reference = std::max(d_reference, clip.speed * scale);
         constexpr size_t kSamples = 32;
         float const step = clip.duration / kSamples;
         Pose pose = model.restPose;
@@ -80,8 +87,9 @@ void MotionMatching::update(
         Frame const *choice = nullptr;
         for (Frame const &frame : d_frames)
         {
-            glm::vec2 const near = travel - frame.travel;
-            glm::vec2 const far = intent - frame.travel;
+            // Velocities count relative to the fastest gait, so the weights don't depend on scale.
+            glm::vec2 const near = (travel - frame.travel) / d_reference;
+            glm::vec2 const far = (intent - frame.travel) / d_reference;
             float cost = glm::dot(near, near) + 0.4f * glm::dot(far, far);
             for (size_t foot = 0; foot < now.size(); ++foot)
             {
@@ -102,6 +110,7 @@ void MotionMatching::update(
             d_outgoing = previous;
             d_clip = choice->clip;
             d_time = choice->time;
+            d_clipSpeed = glm::length(choice->travel);
             d_transition = 0.0f;
         }
     }
@@ -113,7 +122,8 @@ void MotionMatching::update(
     d_transition = std::min(1.0f, d_transition + dt / 0.13f);
     if (d_transition < 1.0f)
         blendPoses(d_outgoing, gait, glm::smoothstep(0.0f, 1.0f, d_transition), gait);
-    float const rate = std::clamp(0.75f + 0.48f * glm::length(travel), 0.75f, 1.55f);
+    // Play the gait as fast as the character moves, within what still reads as that gait.
+    float const rate = std::clamp(glm::length(travel) / std::max(d_clipSpeed, 0.1f), 0.5f, 2.0f);
     d_time = std::fmod(d_time + dt * rate, clip.duration);
 }
 

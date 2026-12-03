@@ -37,8 +37,8 @@ float surfaceRadius(
 
 // Long hair falls over the shoulders, back and arms, but many models give it only head
 // colliders, so it sinks into the body. Fits capsules to the upper body (over the clothes, as
-// a physics asset generated from the mesh would) and adds them to every hair chain, each no
-// larger than the hair's rest pose clears.
+// a physics asset generated from the mesh would) and adds them to every hair chain. Hair
+// authored closer than that keeps its rest-pose overlap (measureRestClearance).
 void fitHairColliders(SkinnedModel &model);
 
 } // namespace grphx

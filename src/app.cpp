@@ -85,9 +85,9 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-        std::unique_ptr<SkinnedModel> model;
-        std::unique_ptr<Retarget> retarget;
-        std::string error;
+    std::unique_ptr<SkinnedModel> model;
+    std::unique_ptr<Retarget>     retarget;
+    std::string                   error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -97,17 +97,17 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-        std::string name;
-        std::filesystem::path path;        // empty for the mannequin
-        std::optional<SkinnedModel> model; // loaded on first use
-        std::optional<Retarget> retarget;
-        gfx::MeshId mesh = 0;
-        std::string error;                          // why it could not be loaded
-        CharacterLoad load;                         // background load in flight
-        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
-        std::unique_ptr<Retarget> pendingRetarget;
-        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
-        size_t nextImage = 0;
+    std::string                   name;
+    std::filesystem::path         path;            // empty for the mannequin
+    std::optional<SkinnedModel>   model;           // loaded on first use
+    std::optional<Retarget>       retarget;
+    gfx::MeshId                   mesh = 0;
+    std::string                   error;           // why it could not be loaded
+    CharacterLoad                 load;            // background load in flight
+    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
+    std::unique_ptr<Retarget>     pendingRetarget;
+    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
+    size_t                        nextImage = 0;
 };
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
@@ -285,10 +285,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-        std::array<double, 6> d_totals{};
-        double d_worstFrame = 0.0;
-        uint64_t d_start = 0;
-        uint64_t d_frames = 0;
+    std::array<double, 6> d_totals{};
+    double                d_worstFrame = 0.0;
+    uint64_t              d_start = 0;
+    uint64_t              d_frames = 0;
 
     public:
         enum Section : size_t
@@ -333,7 +333,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -592,10 +592,6 @@ int run(AppOptions const &options)
                     if (characters.size() == 1)
                         ImGui::TextDisabled("Add .vrm / .glb models to assets/private/");
                     PlayerTuning &t = player.tuning();
-                    int gaitStyle = t.relaxedGait ? 0 : 1;
-                    if (ImGui::Combo(
-                            "Locomotion style", &gaitStyle, "Relaxed\0Original (KayKit)\0"))
-                        t.relaxedGait = gaitStyle == 0;
                     if (ImGui::TreeNode("Secondary motion"))
                     {
                         auto const slider = [](char const *label, float &strength)

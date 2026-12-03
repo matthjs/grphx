@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace grphx
@@ -56,6 +57,9 @@ glm::vec3 limitBend(glm::vec3 direction, glm::vec3 rest, float cosLimit)
     return length > 1e-5f ? rest * cosLimit + tangent * (sinLimit / length) : rest;
 }
 
+constexpr std::array<float, 3> kCollisionSamples{1.0f, 0.75f, 0.5f};
+constexpr float kHairDepenetrationSpeed = 1.0f; // m/s: the fastest a collider pushes hair aside
+
 glm::vec3 resolveCollisions(
     glm::vec3 tip,
     glm::vec3 root,
@@ -63,22 +67,36 @@ glm::vec3 resolveCollisions(
     float length,
     float radius,
     SpringChain const &chain,
-    std::vector<Capsule> const &colliders)
+    size_t jointIndex,
+    std::vector<Capsule> const &colliders,
+    float maxShift)
 {
-    constexpr std::array<float, 3> kSamples{1.0f, 0.75f, 0.5f};
+    glm::vec3 const free = tip;
+    size_t const count = chain.colliders.size();
+    bool const calibrated =
+        chain.restClearance.size() == chain.joints.size() * count * kCollisionSamples.size();
     for (size_t iteration = 0; iteration < 3; ++iteration)
     {
         bool corrected = false;
-        for (size_t const index : chain.colliders)
+        for (size_t collider = 0; collider < count; ++collider)
         {
-            Capsule const &capsule = colliders[index];
+            Capsule const &capsule = colliders[chain.colliders[collider]];
             // Every sample lies on the same segment, inside this sphere about its root.
             glm::vec3 const gap = root - closestPoint(capsule, root);
             float const reach = length + capsule.radius + radius;
             if (glm::dot(gap, gap) >= reach * reach)
                 continue;
-            for (float const along : kSamples)
+            // Garments test the tail only, as the VRM spec does and their colliders are tuned for.
+            // Hair also tests along the bone, so strands can't slip between colliders.
+            size_t const samples = chain.hair ? kCollisionSamples.size() : 1;
+            for (size_t sample = 0; sample < samples; ++sample)
             {
+                float const along = kCollisionSamples[sample];
+                // Only push beyond the overlap the garment already has in its rest pose.
+                float const allowance = calibrated
+                    ? chain.restClearance
+                          [(jointIndex * count + collider) * kCollisionSamples.size() + sample]
+                    : 1.0f;
                 glm::vec3 const point = glm::mix(root, tip, along);
                 glm::vec3 const center = closestPoint(capsule, point);
                 glm::vec3 const delta = point - center;
@@ -88,11 +106,14 @@ glm::vec3 resolveCollisions(
                 glm::vec3 const initial = root + rest * (length * along);
                 float const authoredDistance =
                     glm::length(initial - closestPoint(capsule, initial));
-                bool const embedded =
-                    glm::length(root - closestPoint(capsule, root)) < capsule.radius;
-                float const separation = embedded
-                    ? std::min(capsule.radius + radius, authoredDistance)
-                    : capsule.radius + radius;
+                float const contact = (capsule.radius + radius) * allowance;
+                // Fades in with the root's depth: a switch would snap the strand as the root
+                // crosses the surface.
+                float const depth =
+                    capsule.radius - glm::length(root - closestPoint(capsule, root));
+                float const embedded = glm::smoothstep(0.0f, 0.5f * capsule.radius, depth);
+                float const separation =
+                    glm::mix(contact, std::min(contact, authoredDistance), embedded);
                 if (distance + 1e-5f >= separation)
                     continue;
                 glm::vec3 const outward = directionOr(delta, directionOr(initial - center, rest));
@@ -105,15 +126,21 @@ glm::vec3 resolveCollisions(
         if (not corrected)
             break;
     }
+    // A fast arm would push a strand it sweeps through out in one step, a visible snap. Like a
+    // physics engine's depenetration speed limit, the push is spread over a few steps instead.
+    glm::vec3 const shift = tip - free;
+    float const amount = glm::length(shift);
+    if (amount > maxShift)
+        tip = root + directionOr(free + shift * (maxShift / amount) - root, rest) * length;
     return tip;
 }
 
 // Natural frequencies (Hz) and travel limits (metres) per axis: lateral, vertical, forward.
 struct TissueResponse
 {
-        glm::vec3 frequency;
-        float damping; // fraction of critical damping
-        glm::vec3 limit;
+    glm::vec3 frequency;
+    float     damping; // fraction of critical damping
+    glm::vec3 limit;
 };
 
 // Upper body, realistic: about 4-5 cm vertical travel while running, as motion capture studies
@@ -181,6 +208,69 @@ glm::quat swingTissue(
 }
 
 } // namespace
+
+void measureRestClearance(SkinnedModel &model)
+{
+    std::vector<glm::mat4> rest;
+    computeNodeTransforms(model, model.restPose, rest);
+    // Legs keep their full colliders: garments are modelled around legs that stand together,
+    // and a leg that steps out must still push them aside.
+    std::vector<bool> onLeg(model.restPose.size(), false);
+    for (char const *bone :
+         {"leftUpperLeg",
+          "rightUpperLeg",
+          "leftLowerLeg",
+          "rightLowerLeg",
+          "leftFoot",
+          "rightFoot"})
+        if (auto const found = model.humanBones.find(bone); found != model.humanBones.end())
+            onLeg[static_cast<size_t>(found->second)] = true;
+    for (int const node : model.order) // parents come first
+    {
+        int const parent = model.parents[static_cast<size_t>(node)];
+        if (parent >= 0 and onLeg[static_cast<size_t>(parent)])
+            onLeg[static_cast<size_t>(node)] = true;
+    }
+    std::vector<Capsule> colliders;
+    colliders.reserve(model.vrm.colliders.size());
+    for (SpringCollider const &collider : model.vrm.colliders)
+    {
+        glm::mat4 const &matrix = rest[static_cast<size_t>(collider.node)];
+        colliders.push_back(
+            {transformPoint(matrix, collider.offset),
+             transformPoint(matrix, collider.tail),
+             collider.radius * maxScale(matrix)});
+    }
+    for (SpringChain &chain : model.vrm.springs)
+    {
+        chain.restClearance.clear();
+        for (SpringJoint const &joint : chain.joints)
+        {
+            glm::mat4 const &matrix = rest[static_cast<size_t>(joint.node)];
+            glm::vec3 const root(matrix[3]);
+            glm::vec3 const tip = transformPoint(matrix, joint.tail);
+            float const radius = joint.radius * maxScale(matrix);
+            for (size_t const index : chain.colliders)
+            {
+                Capsule const &capsule = colliders[index];
+                float const contact = capsule.radius + radius;
+                bool const leg = onLeg[static_cast<size_t>(model.vrm.colliders[index].node)];
+                for (float const along : kCollisionSamples)
+                {
+                    if (leg)
+                    {
+                        chain.restClearance.push_back(1.0f);
+                        continue;
+                    }
+                    glm::vec3 const point = glm::mix(root, tip, along);
+                    float const distance = glm::length(point - closestPoint(capsule, point));
+                    chain.restClearance.push_back(
+                        contact > 1e-6f ? std::min(distance / contact, 1.0f) : 1.0f);
+                }
+            }
+        }
+    }
+}
 
 void SpringBones::reset()
 {
@@ -264,11 +354,11 @@ void SpringBones::simulate(
 
     struct DrivenJoint
     {
-            SpringJoint const *joint = nullptr;
-            SpringChain const *chain = nullptr;
-            size_t chainIndex = 0;
-            size_t jointIndex = 0;
-            float lengthFromRoot = 0.0f;
+        SpringJoint const *joint = nullptr;
+        SpringChain const *chain = nullptr;
+        size_t             chainIndex = 0;
+        size_t             jointIndex = 0;
+        float              lengthFromRoot = 0.0f;
     };
     std::vector<SpringChain> const &springs = model.vrm.springs;
     std::vector<DrivenJoint> driven(base.size());
@@ -281,6 +371,7 @@ void SpringBones::simulate(
         }
 
     float const scale = maxScale(toWorld);
+    float const maxHairShift = kHairDepenetrationSpeed * kSpringStep * scale;
     d_masses.resize(springs.size());
     TissueResponse const &upperResponse =
         strength.stylizedTissue ? kStylizedTissue : kRealisticTissue;
@@ -314,6 +405,7 @@ void SpringBones::simulate(
             continue;
         glm::vec3 const rest = (restTail - root) / length;
         glm::vec3 tip(0.0f);
+        float const maxShift = chain.hair ? maxHairShift : std::numeric_limits<float>::max();
         if ((chain.upperBody or chain.tissue) and chain.depth > 0.0f)
         {
             // Tissue swings mostly at its base; each joint further out adds half as much.
@@ -347,7 +439,7 @@ void SpringBones::simulate(
             if (not state.valid)
             {
                 glm::vec3 const initial = transformPoint(inverseCenter, restTail);
-                state = {initial, initial, true};
+                state = {.previous = initial, .current = initial, .valid = true};
             }
             glm::vec3 const current = transformPoint(reference, state.current);
             glm::vec3 const previous = transformPoint(reference, state.previous);
@@ -378,7 +470,15 @@ void SpringBones::simulate(
                 tip = root + directionOr(tip - root, rest) * length;
             }
             tip = resolveCollisions(
-                tip, root, rest, length, joint.radius * maxScale(jointWorld), chain, colliders);
+                tip,
+                root,
+                rest,
+                length,
+                joint.radius * maxScale(jointWorld),
+                chain,
+                entry.jointIndex,
+                colliders,
+                maxShift);
 
             state.previous = state.current;
             state.current = transformPoint(inverseCenter, tip);
@@ -408,7 +508,9 @@ void SpringBones::simulate(
                         length,
                         joint.radius * maxScale(jointWorld),
                         chain,
-                        colliders);
+                        entry.jointIndex,
+                        colliders,
+                        maxShift);
             }
             if (gain == 0.0f)
                 tip = restTail;

@@ -1,4 +1,16 @@
-"""Extract the shared motion library from KayKit Adventurers' Knight.glb (Python 3)."""
+r"""Extract an animated skeleton and some of its clips from a glTF binary (Python 3).
+
+The shared motion comes from two CC0 packs (see docs/THIRD_PARTY.md):
+
+    python tools/extract_motion.py UAL1_Standard.glb assets/motion/locomotion.glb \
+        --leaves Head hand_l hand_r ball_l ball_r \
+        --clips Idle_Loop Walk_Loop Jog_Fwd_Loop Sprint_Loop Jump_Start Jump_Land
+    python tools/extract_motion.py Knight.glb assets/motion/strafe.glb \
+        --leaves head hand.l hand.r toes.l toes.r \
+        --clips Running_Strafe_Left Running_Strafe_Right
+
+Only the bones from the root to the given leaves are kept; the mesh is dropped.
+"""
 
 import argparse
 import json
@@ -6,7 +18,7 @@ import struct
 from pathlib import Path
 
 
-def extract(source, destination):
+def extract(source, destination, leaves, clips):
     data = source.read_bytes()
     json_size = struct.unpack_from("<I", data, 12)[0]
     original = json.loads(data[20:20 + json_size])
@@ -34,7 +46,7 @@ def extract(source, destination):
                for child in node.get("children", [])}
     retained = set()
     for index, node in enumerate(nodes):
-        if node["name"] in ("head", "hand.l", "hand.r", "toes.l", "toes.r"):
+        if node["name"] in leaves:
             while index not in retained:
                 retained.add(index)
                 if index not in parents:
@@ -50,8 +62,6 @@ def extract(source, destination):
             output["scenes"][0]["nodes"].append(remap[index])
         output["nodes"].append(node)
 
-    clips = {"Idle", "Walking_A", "Running_A", "Running_Strafe_Left", "Running_Strafe_Right",
-             "Walking_Backwards", "Jump_Full_Long", "Jump_Land"}
     for animation in original["animations"]:
         if animation["name"] not in clips:
             continue
@@ -81,5 +91,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--leaves", nargs="+", required=True, help="bones to keep with ancestors")
+    parser.add_argument("--clips", nargs="+", required=True, help="animations to keep")
     args = parser.parse_args()
-    extract(args.source, args.destination)
+    extract(args.source, args.destination, set(args.leaves), set(args.clips))

@@ -35,9 +35,16 @@ The Vulkan SDK lists every component and its license at https://vulkan.lunarg.co
 
 ## Shared character animation
 
-The shared motion library contains animation from Kay Lousberg's *KayKit Adventurers*,
-released under CC0 1.0 Universal. The extraction tool reads the pack's `Knight.glb`.
-[Original assets and license](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0)
+Both packs are released under CC0 1.0 Universal; `tools/extract_motion.py` shows how each file
+is made.
+
+- `assets/motion/locomotion.glb` (idle, walk, jog, sprint, jump, landing) comes from Quaternius'
+  *Universal Animation Library*, the free Standard version with root motion
+  (`UAL1_Standard_RM.glb`).
+  [Original assets and license](https://quaternius.itch.io/universal-animation-library)
+- `assets/motion/strafe.glb` (running sideways) comes from Kay Lousberg's *KayKit Adventurers*,
+  the pack's `Knight.glb`.
+  [Original assets and license](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0)
 
 ## NVIDIA DLSS (Windows package only)
 

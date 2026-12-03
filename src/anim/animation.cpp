@@ -1,6 +1,7 @@
 #include "anim/animation.hpp"
 
 #include "anim/body_colliders.hpp"
+#include "anim/spring_bones.hpp"
 #include "core/log.hpp"
 
 #include <fastgltf/core.hpp>
@@ -89,12 +90,14 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
 {
     struct Alias
     {
-            char const *bone;
-            std::initializer_list<char const *> names;
+        char const *bone;
+        std::initializer_list<char const *> names;
     };
     static Alias const aliases[] = {
         {"hips", {"hips", "pelvis", "chips"}},
-        {"spine", {"spine", "cspine"}},
+        {"spine", {"spine", "cspine", "spine01"}},
+        {"leftShoulder", {"leftshoulder", "lshoulder", "claviclel", "shoulderl"}},
+        {"rightShoulder", {"rightshoulder", "rshoulder", "clavicler", "shoulderr"}},
         {"head", {"head", "chead"}},
         {"leftUpperArm", {"leftupperarm", "leftarm", "lupperarm", "upperarml"}},
         {"leftLowerArm", {"leftlowerarm", "leftforearm", "llowerarm", "forearml", "lowerarml"}},
@@ -103,10 +106,11 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
         {"rightLowerArm", {"rightlowerarm", "rightforearm", "rlowerarm", "forearmr", "lowerarmr"}},
         {"rightHand", {"righthand", "rhand", "handr"}},
         {"leftUpperLeg", {"leftupperleg", "leftupleg", "lupperleg", "thighl", "upperlegl"}},
-        {"leftLowerLeg", {"leftlowerleg", "leftleg", "llowerleg", "shinl", "lowerlegl"}},
+        {"leftLowerLeg", {"leftlowerleg", "leftleg", "llowerleg", "shinl", "calfl", "lowerlegl"}},
         {"leftFoot", {"leftfoot", "lfoot", "footl"}},
         {"rightUpperLeg", {"rightupperleg", "rightupleg", "rupperleg", "thighr", "upperlegr"}},
-        {"rightLowerLeg", {"rightlowerleg", "rightleg", "rlowerleg", "shinr", "lowerlegr"}},
+        {"rightLowerLeg",
+         {"rightlowerleg", "rightleg", "rlowerleg", "shinr", "calfr", "lowerlegr"}},
         {"rightFoot", {"rightfoot", "rfoot", "footr"}},
     };
     // "mixamorig:LeftArm" -> "leftarm", "J_Bip_L_UpperArm" -> "lupperarm", "upper_arm.L" ->
@@ -479,6 +483,7 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
     fitToHeight(model, *targetHeight);
     configureLegTissue(model, nodeNames);
     fitHairColliders(model);
+    measureRestClearance(model);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",

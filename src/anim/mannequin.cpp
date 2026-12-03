@@ -10,10 +10,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <expected>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace grphx
 {
@@ -405,7 +409,7 @@ AnimationClip makeClip(
     size_t keys = 24,
     bool loop = true)
 {
-    AnimationClip clip{std::move(name), duration, {}};
+    AnimationClip clip{.name = std::move(name), .duration = duration};
     for (size_t bone = 0; bone != kBoneCount; ++bone)
         clip.channels.push_back(
             {static_cast<int>(bone), AnimationChannel::Path::Rotation, false, {}, {}});
@@ -436,256 +440,213 @@ AnimationClip makeClip(
     return clip;
 }
 
-// Two-bone leg IK on the shared rig: moves the knee in its current bend plane so the ankle
-// reaches `target`, and keeps the foot's model-space orientation.
-void reachAnkle(Pose &pose, SkinnedModel const &model, bool left, glm::vec3 target, glm::vec3 pole)
+// One stretch of a source clip baked into a mannequin clip.
+struct Segment
 {
-    size_t const thigh = index(left ? Bone::ThighL : Bone::ThighR);
-    size_t const shin = index(left ? Bone::ShinL : Bone::ShinR);
-    size_t const foot = index(left ? Bone::FootL : Bone::FootR);
+    char const *source;
+    char const *name;
+    float       start;              // where the baked clip starts, as a fraction of the source clip
+    float       span = 1.0f;        // how much of the source clip it covers
+    bool        loop = true;
+    bool        reverse = false;
+    bool        narrowArms = false; // the source holds its elbows out around a broad torso
+    float       stance = 1.0f;      // scales how far the feet stand apart and staggered
+    float       speed = 0.0f;       // travel per second when the source has no root motion
+};
+
+// Model-space position of a node in a pose.
+glm::vec3 nodePosition(SkinnedModel const &model, Pose const &pose, int node)
+{
     std::vector<glm::mat4> transforms;
     computeNodeTransforms(model, pose, transforms);
-    glm::vec3 const hip(transforms[thigh][3]);
-    glm::vec3 const knee(transforms[shin][3]);
-    glm::vec3 const ankle(transforms[foot][3]);
-    float const femur = glm::length(knee - hip);
-    float const tibia = glm::length(ankle - knee);
-    glm::vec3 const reach = target - hip;
-    float const distance =
-        std::clamp(glm::length(reach), std::abs(femur - tibia) + 1e-4f, (femur + tibia) * 0.999f);
-    glm::vec3 const along = glm::normalize(reach);
-    glm::vec3 const bend = glm::normalize(pole - along * glm::dot(pole, along));
-    float const toKnee = (femur * femur - tibia * tibia + distance * distance) / (2.0f * distance);
-    glm::vec3 const newKnee =
-        hip + along * toKnee + bend * std::sqrt(std::max(femur * femur - toKnee * toKnee, 0.0f));
-    glm::vec3 const newAnkle = hip + along * distance;
-
-    glm::quat const pelvisWorld =
-        glm::quat_cast(glm::mat3(transforms[static_cast<size_t>(model.parents[thigh])]));
-    glm::quat const footWorld = glm::quat_cast(glm::mat3(transforms[foot]));
-    glm::quat const thighWorld =
-        glm::rotation(glm::normalize(knee - hip), glm::normalize(newKnee - hip)) *
-        glm::quat_cast(glm::mat3(transforms[thigh]));
-    glm::quat const swungShin = thighWorld * pose[shin].rotation;
-    glm::vec3 const shinAxis = swungShin * glm::normalize(pose[foot].translation);
-    glm::quat const shinWorld =
-        glm::rotation(shinAxis, glm::normalize(newAnkle - newKnee)) * swungShin;
-    pose[thigh].rotation = glm::normalize(glm::inverse(pelvisWorld) * thighWorld);
-    pose[shin].rotation = glm::normalize(glm::inverse(thighWorld) * shinWorld);
-    pose[foot].rotation = glm::normalize(glm::inverse(shinWorld) * footWorld);
+    glm::vec3 const position(transforms[static_cast<size_t>(node)][3]);
+    return position;
 }
 
-// KayKit's chunky gaits drop the hips by up to a quarter of the leg length within two frames,
-// which reads as a stiff jolt on realistic proportions. Ease the hip height into a smooth bob of
-// at most `maxBob` metres and re-solve the legs so every ankle keeps its baked position.
-void easeHipBob(AnimationClip &clip, SkinnedModel const &model, float maxBob)
+// Brings the feet closer under the hips by `stance` (sideways from each hip, front to back from
+// their midpoint), turning each whole leg at the hip so the knee keeps its bend.
+void scaleStance(SkinnedModel const &model, Pose &pose, float stance)
 {
-    AnimationChannel &pelvis = clip.channels.back();
-    size_t const keys = pelvis.values.size() - 1; // the last key repeats the first
-    if (keys < 4)
-        return;
-    std::vector<Pose> poses(keys, model.restPose);
-    std::vector<float> height(keys);
-    for (size_t key = 0; key < keys; ++key)
+    std::vector<glm::mat4> transforms;
+    computeNodeTransforms(model, pose, transforms);
+    auto position = [&](Bone bone) { return glm::vec3(transforms[index(bone)][3]); };
+    float const middle = 0.5f * (position(Bone::FootL).z + position(Bone::FootR).z);
+    glm::quat const pelvis = glm::quat_cast(glm::mat3(transforms[index(Bone::Pelvis)]));
+    for (auto const [thigh, foot] :
+         {std::pair{Bone::ThighL, Bone::FootL}, std::pair{Bone::ThighR, Bone::FootR}})
     {
-        for (size_t bone = 0; bone < kBoneCount; ++bone)
-        {
-            glm::vec4 const value = clip.channels[bone].values[key];
-            poses[key][bone].rotation = glm::quat(value.w, value.x, value.y, value.z);
-        }
-        poses[key][index(Bone::Pelvis)].translation = glm::vec3(pelvis.values[key]);
-        height[key] = pelvis.values[key].y;
-    }
-
-    // Three circular box passes approximate a Gaussian of about a sixth of a step.
-    std::vector<float> smooth = height;
-    size_t const radius = std::max<size_t>(1, keys / 12);
-    for (size_t pass = 0; pass < 3; ++pass)
-    {
-        std::vector<float> const source = smooth;
-        for (size_t key = 0; key < keys; ++key)
-        {
-            float sum = 0.0f;
-            for (size_t offset = 0; offset <= 2 * radius; ++offset)
-                sum += source[(key + keys + offset - radius) % keys];
-            smooth[key] = sum / static_cast<float>(2 * radius + 1);
-        }
-    }
-    auto const [low, high] = std::ranges::minmax(smooth);
-    float const mean = 0.5f * (low + high);
-    float const scale = high - low > maxBob ? maxBob / (high - low) : 1.0f;
-
-    for (size_t key = 0; key < keys; ++key)
-    {
-        Pose &pose = poses[key];
-        std::vector<glm::mat4> transforms;
-        computeNodeTransforms(model, pose, transforms);
-        std::array<glm::vec3, 2> ankles{};
-        std::array<glm::vec3, 2> poles{};
-        float slack = std::numeric_limits<float>::max();
-        for (bool const left : {true, false})
-        {
-            glm::vec3 const hip(transforms[index(left ? Bone::ThighL : Bone::ThighR)][3]);
-            glm::vec3 const knee(transforms[index(left ? Bone::ShinL : Bone::ShinR)][3]);
-            glm::vec3 const ankle(transforms[index(left ? Bone::FootL : Bone::FootR)][3]);
-            glm::vec3 const leg = glm::normalize(ankle - hip);
-            glm::vec3 const pole = knee - hip - leg * glm::dot(knee - hip, leg);
-            ankles[left ? 0 : 1] = ankle;
-            // A straight knee has no bend plane; bend it forward, like a real knee.
-            poles[left ? 0 : 1] = glm::dot(pole, pole) > 1e-8f ? pole : glm::vec3(0.0f, 0.0f, 1.0f);
-            float const reach =
-                glm::length(knee - hip) + glm::length(ankle - knee) - glm::length(ankle - hip);
-            slack = std::min(slack, 0.97f * reach);
-        }
-        // Raising the hips may only use the leg's remaining extension, or the foot would float.
-        float const raise = std::min(mean + (smooth[key] - mean) * scale - height[key], slack);
-        pose[index(Bone::Pelvis)].translation.y += raise;
-        for (bool const left : {true, false})
-            reachAnkle(pose, model, left, ankles[left ? 0 : 1], poles[left ? 0 : 1]);
-    }
-
-    for (size_t key = 0; key <= keys; ++key)
-    {
-        Pose const &pose = poses[key % keys];
-        for (size_t bone = 0; bone < kBoneCount; ++bone)
-        {
-            glm::quat const rotation = pose[bone].rotation;
-            clip.channels[bone].values[key] = {rotation.x, rotation.y, rotation.z, rotation.w};
-        }
-        pelvis.values[key] = glm::vec4(pose[index(Bone::Pelvis)].translation, 0.0f);
+        glm::vec3 const hip = position(thigh);
+        glm::vec3 const ankle = position(foot);
+        glm::vec3 const target(
+            hip.x + (ankle.x - hip.x) * stance, ankle.y, middle + (ankle.z - middle) * stance);
+        glm::quat const swing =
+            glm::rotation(glm::normalize(ankle - hip), glm::normalize(target - hip));
+        glm::quat &rotation = pose[index(thigh)].rotation;
+        rotation = glm::normalize(glm::inverse(pelvis) * swing * pelvis * rotation);
     }
 }
 
-// Bake once at startup so every playable appearance shares the same phase-aligned motion.
-bool bakeLocomotion(SkinnedModel &model)
+// The lowest a foot of the source gets during the clip: its height when planted.
+float plantedHeight(SkinnedModel const &rig, AnimationClip const &clip)
 {
-    auto const rig = loadMotionRig(paths::assetDirectory() / "motion" / "locomotion.glb");
-    if (not rig)
+    float lowest = std::numeric_limits<float>::max();
+    Pose pose = rig.restPose;
+    for (size_t sample = 0; sample < 60; ++sample)
     {
-        log::warn("Shared motion unavailable: {}", rig.error());
-        return false;
+        sampleClip(clip, clip.duration * static_cast<float>(sample) / 60.0f, pose);
+        for (char const *foot : {"leftFoot", "rightFoot"})
+            lowest = std::min(lowest, nodePosition(rig, pose, rig.humanBones.at(foot)).y);
     }
-    auto const retarget = Retarget::create(*rig, model);
-    if (not retarget)
+    return lowest;
+}
+
+// Bakes one segment of a source clip onto the mannequin. The retarget transfers only the hips'
+// own offset, so root motion stays behind and the clip plays in place; its speed is kept.
+AnimationClip bakeSegment(
+    SkinnedModel const &model,
+    SkinnedModel const &rig,
+    Retarget const &retarget,
+    AnimationClip const &clip,
+    Segment const &segment)
+{
+    int const hips = rig.humanBones.at("hips");
+    float const duration = clip.duration * segment.span;
+    // Source units to mannequin units, measured at the hips like the retarget does.
+    float const scale = model.restPose[index(Bone::Pelvis)].translation.y /
+        std::max(nodePosition(rig, rig.restPose, hips).y, 1e-4f);
+    float const planted = plantedHeight(rig, clip);
+    bool const jump = std::string_view(segment.name) == "Jump";
+
+    auto bake = [&](float phase, Pose &pose)
     {
-        log::warn("Shared motion rig: {}", retarget.error());
-        return false;
-    }
-    struct Segment
-    {
-        char const *source;
-        char const *name;
-        float       start;
-        float       span;
-        bool        loop;
-    };
-    // Both gaits start at maximal left-foot reach. Takeoff and recovery split at sole contact.
-    constexpr std::array<Segment, 8> kSegments{{
-        {"Idle", "Idle", 0.0f, 1.0f, true},
-        {"Walking_A", "Walking", 0.88333f, 1.0f, true},
-        {"Running_A", "Running", 0.0f, 1.0f, true},
-        {"Running_Strafe_Left", "StrafeLeft", 0.0f, 1.0f, true},
-        {"Running_Strafe_Right", "StrafeRight", 0.0f, 1.0f, true},
-        {"Walking_Backwards", "Backward", 0.0f, 1.0f, true},
-        {"Jump_Full_Long", "Jump", 0.12f, 0.65f, false},
-        {"Jump_Land", "Landing", 0.25f, 0.55f, false},
-    }};
-    std::vector<AnimationClip> clips;
-    for (Segment const &segment : kSegments)
-    {
-        int const idx = rig->findClip(segment.source);
-        if (idx < 0)
-        {
-            log::warn("Shared motion is missing {}", segment.source);
-            return false;
-        }
-        AnimationClip const &clip = rig->clips[static_cast<size_t>(idx)];
-        float const duration = clip.duration * segment.span;
-        auto bake = [&](float phase, Pose &pose)
-        {
-            float const cursor = segment.start + phase * segment.span;
-            Pose source = rig->restPose;
-            sampleClip(
-                clip,
-                (segment.loop ? cursor - std::floor(cursor) : cursor) * clip.duration,
-                source);
-            pose = retarget->apply(*rig, model, source, 0.0f, 0.0f);
-            // The broad source torso holds its elbows out. On the shared slender rig, narrow
-            // the lateral swing while preserving the authored forward and backward drive.
+        float const cursor =
+            segment.start + (segment.reverse ? 1.0f - phase : phase) * segment.span;
+        Pose source = rig.restPose;
+        sampleClip(
+            clip, (segment.loop ? cursor - std::floor(cursor) : cursor) * clip.duration, source);
+        pose = retarget.apply(rig, model, source, 0.0f, 0.0f);
+        if (segment.narrowArms)
             for (Bone const arm : {Bone::UpperArmL, Bone::UpperArmR})
             {
+                // Narrow the lateral swing, keeping the forward and backward drive.
                 glm::quat &rotation = pose[index(arm)].rotation;
                 glm::vec3 const axis = rotation * glm::vec3(0, -1, 0);
                 if (axis.y < -0.1f)
                     rotation = rotZ(-0.74f * std::atan2(axis.x, -axis.y)) * rotation;
             }
-            // Jolt supplies the flight arc. Keep the limb tuck relative to the moving capsule.
-            if (std::string_view(segment.name) == "Jump")
-                pose[index(Bone::Pelvis)].translation.y =
-                    model.restPose[index(Bone::Pelvis)].translation.y;
-            else
-            {
-                // Preserve stance after changing leg proportions. Running retains its flight time.
-                std::vector<glm::mat4> transforms;
-                computeNodeTransforms(model, pose, transforms);
-                float const sole = std::min(
-                    transforms[index(Bone::FootL)][3].y, transforms[index(Bone::FootR)][3].y);
-                computeNodeTransforms(*rig, source, transforms);
-                float const sourceSole = std::min(
-                    transforms[static_cast<size_t>(rig->humanBones.at("leftFoot"))][3].y,
-                    transforms[static_cast<size_t>(rig->humanBones.at("rightFoot"))][3].y);
-                pose[index(Bone::Pelvis)].translation.y += 0.05f - sole +
-                    (std::string_view(segment.name) == "Running"
-                         ? std::max(sourceSole - 0.15f, 0.0f)
-                         : 0.0f);
-            }
-        };
-        clips.push_back(makeClip(
-            segment.name,
-            duration,
-            model.restPose,
-            bake,
-            static_cast<size_t>(std::ceil(duration * 60.0f)),
-            segment.loop));
-        std::string_view const name = segment.name;
-        if (segment.loop and name != "Idle")
-            easeHipBob(
-                clips.back(), model, name == "Walking" or name == "Backward" ? 0.04f : 0.065f);
+        if (segment.stance != 1.0f)
+            scaleStance(model, pose, segment.stance);
+        glm::vec3 &pelvis = pose[index(Bone::Pelvis)].translation;
+        if (jump) // Jolt supplies the flight arc; keep the limb tuck relative to the capsule
+        {
+            pelvis = model.restPose[index(Bone::Pelvis)].translation;
+            return;
+        }
+        // Plant the feet at the mannequin's ankle height after changing leg proportions. Feet
+        // that are both off the ground (running) keep their flight height.
+        std::vector<glm::mat4> transforms;
+        computeNodeTransforms(model, pose, transforms);
+        float const sole =
+            std::min(transforms[index(Bone::FootL)][3].y, transforms[index(Bone::FootR)][3].y);
+        float const sourceSole = std::min(
+            nodePosition(rig, source, rig.humanBones.at("leftFoot")).y,
+            nodePosition(rig, source, rig.humanBones.at("rightFoot")).y);
+        pelvis.y += 0.05f - sole + std::max(sourceSole - planted, 0.0f) * scale;
+    };
+
+    AnimationClip baked = makeClip(
+        segment.name,
+        duration,
+        model.restPose,
+        bake,
+        static_cast<size_t>(std::ceil(duration * 60.0f)),
+        segment.loop);
+    if (segment.loop)
+    {
+        Pose first = rig.restPose;
+        Pose last = rig.restPose;
+        sampleClip(clip, 0.0f, first);
+        sampleClip(clip, clip.duration, last);
+        glm::vec3 const travel = nodePosition(rig, last, hips) - nodePosition(rig, first, hips);
+        float const rootSpeed = glm::length(glm::vec2(travel.x, travel.z)) * scale / clip.duration;
+        baked.speed = segment.speed > 0.0f ? segment.speed : rootSpeed;
     }
+    return baked;
+}
+
+// Bake once at startup so every playable appearance shares the same phase-aligned motion.
+bool bakeLocomotion(SkinnedModel &model)
+{
+    std::filesystem::path const directory = paths::assetDirectory() / "motion";
+    auto const shared = loadMotionRig(directory / "locomotion.glb");
+    if (not shared)
+    {
+        log::warn("Shared motion unavailable: {}", shared.error());
+        return false;
+    }
+    auto const sharedRetarget = Retarget::create(*shared, model);
+    if (not sharedRetarget)
+    {
+        log::warn("Shared motion rig: {}", sharedRetarget.error());
+        return false;
+    }
+    // Every gait starts at the left foot's longest reach, so they blend at matching phases.
+    // Landing starts at touchdown and ends once the knees have recovered.
+    std::array<Segment, 7> const sharedSegments{{
+        {.source = "Idle_Loop", .name = "Idle", .start = 0.0f, .stance = 0.4f},
+        {.source = "Walk_Loop", .name = "Walking", .start = 0.0f},
+        {.source = "Jog_Fwd_Loop", .name = "Jogging", .start = 0.0f},
+        {.source = "Sprint_Loop", .name = "Running", .start = 0.85f},
+        {.source = "Walk_Loop", .name = "Backward", .start = 0.0f, .reverse = true},
+        {.source = "Jump_Start", .name = "Jump", .start = 0.05f, .span = 0.95f, .loop = false},
+        {.source = "Jump_Land", .name = "Landing", .start = 0.05f, .span = 0.6f, .loop = false},
+    }};
+    // The shared pack has no sideways running; these come from another pack until it does.
+    std::array<Segment, 2> const strafeSegments{{
+        {.source = "Running_Strafe_Left",
+         .name = "StrafeLeft",
+         .start = 0.0f,
+         .narrowArms = true,
+         .speed = 6.5f},
+        {.source = "Running_Strafe_Right",
+         .name = "StrafeRight",
+         .start = 0.0f,
+         .narrowArms = true,
+         .speed = 6.5f},
+    }};
+
+    std::vector<AnimationClip> clips;
+    auto bakeAll = [&](SkinnedModel const &rig, Retarget const &retarget, auto const &segments)
+    {
+        for (Segment const &segment : segments)
+        {
+            int const idx = rig.findClip(segment.source);
+            if (idx < 0)
+            {
+                log::warn("Shared motion is missing {}", segment.source);
+                return false;
+            }
+            clips.push_back(
+                bakeSegment(model, rig, retarget, rig.clips[static_cast<size_t>(idx)], segment));
+        }
+        return true;
+    };
+    if (not bakeAll(*shared, *sharedRetarget, sharedSegments))
+        return false;
+
+    auto const strafe = loadMotionRig(directory / "strafe.glb");
+    auto const strafeRetarget = strafe
+        ? Retarget::create(*strafe, model)
+        : std::expected<Retarget, std::string>(std::unexpected(strafe.error()));
+    if (not strafeRetarget or not bakeAll(*strafe, *strafeRetarget, strafeSegments))
+        log::warn("Sideways motion unavailable");
+
     model.clips = std::move(clips);
     log::info("Baked {} shared motion clips", model.clips.size());
     return true;
 }
 
 } // namespace
-
-void applyRelaxedGait(
-    Pose &pose, Pose &scratch, Pose const &rest, float time, float gait, float weight)
-{
-    scratch = rest;
-    idlePose(std::fmod(time, 8.0f) / 8.0f, scratch);
-    float const moving = glm::smoothstep(0.0f, 1.0f, gait);
-    float const running = glm::smoothstep(1.0f, 2.0f, gait);
-    // Let the authored feet take over as the character leaves the standing weight shift.
-    blendPoses(pose, scratch, weight * (1.0f - moving), pose);
-    float const influence = moving * weight;
-    for (bool const left : {true, false})
-    {
-        size_t const arm = index(left ? Bone::UpperArmL : Bone::UpperArmR);
-        size_t const elbow = index(left ? Bone::LowerArmL : Bone::LowerArmR);
-        size_t const thigh = index(left ? Bone::ThighL : Bone::ThighR);
-        glm::vec3 const legAxis = pose[thigh].rotation * glm::vec3(0, -1, 0);
-        glm::vec3 const armAxis = pose[arm].rotation * glm::vec3(0, -1, 0);
-        // Opposite arm and leg advance together, even if motion matching changes stride phase.
-        float const drive = glm::clamp(0.72f * legAxis.z - 0.28f * armAxis.z, -0.85f, 0.85f);
-        float const side = left ? 1.0f : -1.0f;
-        glm::quat const swing =
-            rotZ(side * (0.08f + 0.04f * running)) * rotX(drive * glm::mix(0.68f, 1.0f, running));
-        float const bend = glm::mix(0.29f, 1.22f, running) - drive * 0.22f;
-        pose[arm].rotation = glm::slerp(pose[arm].rotation, swing, influence);
-        pose[elbow].rotation = glm::slerp(pose[elbow].rotation, rotX(-bend), influence);
-    }
-}
 
 SkinnedModel buildMannequin(float height)
 {
@@ -709,6 +670,7 @@ SkinnedModel buildMannequin(float height)
         1.0f,
         model.restPose,
         [&](float phase, Pose &pose) { gaitPose(walk, phase, pose); }));
+    model.clips.back().speed = 1.4f; // roughly the stride of these leg swings
     model.clips.push_back(makeClip(
         "Running",
         0.7f,
@@ -724,6 +686,7 @@ SkinnedModel buildMannequin(float height)
             runLeg(pose, Bone::ThighL, Bone::ShinL, contactPhase, hipOffset);
             runLeg(pose, Bone::ThighR, Bone::ShinR, contactPhase + 0.5f, hipOffset);
         }));
+    model.clips.back().speed = 2.5f; // the planted ankle's travel in runLeg
     model.clips.push_back(makeClip("Jump", 1.0f, model.restPose, jumpPose));
     model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
 

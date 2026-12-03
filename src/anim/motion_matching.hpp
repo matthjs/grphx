@@ -9,6 +9,7 @@ namespace grphx
 {
 
 // Searches the shared gait cycles for a pose compatible with the feet and requested travel.
+// Velocities are in world units per second: x to the character's left, y forward.
 class MotionMatching
 {
     using Feet = std::array<glm::vec3, 2>;
@@ -16,7 +17,7 @@ class MotionMatching
     {
         int       clip;
         float     time;
-        glm::vec2 travel; // lateral and forward travel at the clip's nominal gameplay speed
+        glm::vec2 travel; // velocity at which the clip's feet keep their grip
         Feet      feet;
         Feet      velocity;
     };
@@ -30,6 +31,8 @@ class MotionMatching
     float                  d_time = 0.0f;
     float                  d_transition = 0.0f;
     float                  d_searchTime = 0.0f;
+    float                  d_clipSpeed = 0.0f; // the playing clip's own speed
+    float                  d_reference = 1.0f; // the fastest gait's speed
     bool                   d_history = false;
 
     public:

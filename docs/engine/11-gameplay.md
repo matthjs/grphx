@@ -77,9 +77,46 @@ bind pose, the pose the mesh was modelled in):
 
 The CPU computes the $S_j$; the vertex shader applies them (`skinned.slang`).
 
-**Blending:** idle/walk/run by speed, then towards jump and slide poses; slerp per joint.
+**Gaits:** the walk, jog and run come from motion capture-style clips with root motion. When
+they are baked onto the mannequin, the travel per second of each loop is kept as the clip's
+speed $v_i$ and the root motion itself is removed, so the clip plays in place. All gaits start
+at the same foot event and share one phase $\phi \in [0, 1)$. At ground speed $v$ the two gaits
+around it are blended with $t = (v - v_i)/(v_{i+1} - v_i)$. One cycle covers a stride
+$s = \operatorname{mix}(v_i T_i, v_{i+1} T_{i+1}, t)$ ($T$ the clip duration), so the phase
+advances by
+
+```math
+\Delta\phi = \frac{v\,\Delta t}{s}
+```
+
+and a planted foot moves back exactly as fast as the ground passes: no foot sliding. Below the
+slowest gait the steps also shorten, then the blend fades into the idle. The source idle stands in a wide,
+staggered ready stance; the bake turns each leg at the hip to bring the feet closer under the
+body.
+
+**Blending:** the gaits by speed, then towards jump and slide poses; slerp per joint. In first
+person, moving sideways or backwards switches to motion matching over the gait cycles.
 
 **Retargeting** (`retarget.cpp`): the procedural mannequin's animations drive any humanoid
 (glTF/VRM: 3D model formats; VRM is glTF for avatars) character. Each bone copies the source bone's
 rotation relative to its rest pose, in model space. This handles different proportions, rest poses
 (A- vs T-pose) and bone orientations; hip translation is scaled by the ratio of hip heights.
+Copied rotations don't know the body's build: relaxed arms that clear a broad torso stick out
+from a slim one. So each target arm is measured once: the smallest sideways angle at which it
+hangs clear of its own torso, hips and clothes. The difference with the source's relaxed arm is
+added while the arm hangs, fading out as it is raised. Some motion sets also keep the relaxed
+upper arm pulled back behind the torso; the source's idle arm angle measures by how much, and
+the whole arm swing is turned forward by that amount, about the torso's sideways axis.
+
+**Spring bones** (`spring_bones.cpp`): VRM hair and garments are chains of bones whose tails
+follow Verlet integration and are pushed out of sphere and capsule colliders. Garments are often
+modelled overlapping their colliders, which would push them outward even standing still. Each
+joint therefore keeps the overlap it has in the rest pose, and is only pushed beyond it. Leg
+colliders are the exception: a leg stepping into the garment must still push it aside.
+Garments test only the tail, as the VRM spec does; hair also tests along the bone, so strands
+can't slip between colliders. Long hair often has only head colliders, so capsules are fitted to the
+upper body over the clothes (bust, collar, sleeves) and added to the hair; the same rest-pose
+calibration lets hair that was authored lying against the back stay there. A fast arm would push a
+strand it sweeps through out within one step, a visible snap; as in a physics engine's
+depenetration speed limit, hair is pushed aside at most 1 m/s and the rest follows over the
+next steps.

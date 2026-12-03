@@ -75,8 +75,8 @@ namespace
 // A capsule from one humanoid bone to the next.
 struct BoneSpan
 {
-        std::string_view from;
-        std::string_view to;
+    std::string_view from;
+    std::string_view to;
 };
 
 std::optional<int> humanBone(SkinnedModel const &model, std::string_view name)
@@ -164,21 +164,9 @@ void fitHairColliders(SkinnedModel &model)
         points[static_cast<size_t>(owner)].emplace_back(skin * vertex.position);
     }
 
-    // The hair in its rest pose: each joint and its tail, with the joint's radius.
-    std::vector<glm::vec4> hair;
-    for (SpringChain const &chain : model.vrm.springs)
-        if (chain.hair)
-            for (SpringJoint const &joint : chain.joints)
-            {
-                glm::mat4 const &matrix = rest[static_cast<size_t>(joint.node)];
-                float const radius = joint.radius * maxScale(matrix);
-                hair.emplace_back(glm::vec3(matrix[3]), radius);
-                hair.emplace_back(glm::vec3(matrix * glm::vec4(joint.tail, 1.0f)), radius);
-            }
-
     constexpr float kCoverage = 0.9f;    // of the outer surface's directions
     constexpr float kArmCoverage = 0.5f; // of the arm's directions: a round limb
-    constexpr float kSmallest = 0.01f;   // metres: a capsule the hair barely clears adds nothing
+    constexpr float kSmallest = 0.01f;   // metres: a thinner capsule adds nothing
     std::vector<size_t> added;
     for (size_t span = 0; span < spans.size(); ++span)
     {
@@ -192,20 +180,12 @@ void fitHairColliders(SkinnedModel &model)
             glm::vec3(rest[static_cast<size_t>(node)][3]),
             glm::vec3(rest[static_cast<size_t>(endNode)][3]),
             0.0f};
-        // The torso is fitted over the clothes, which the hair rests on. Arms swing into the
-        // hair, and their rest pose (raised) says nothing about how close it hangs: fitted over
-        // a full sleeve they would fan the hair out, so they follow the arm itself.
+        // Fitted over the clothes, which the hair rests on: the torso over nearly all of its
+        // outline (the bust, the collar), a round arm over its typical sleeve. Where the hair was
+        // authored hanging closer, the rest-pose calibration (measureRestClearance) keeps it so.
         bool const arm = spans[span].from.find("Arm") != std::string_view::npos;
-        float radius = arm ? surfaceRadius(points[span], axis, Surface::Innermost, kArmCoverage)
-                           : surfaceRadius(points[span], axis, Surface::Outermost, kCoverage);
-        // As large as the body, but never into the hair as it was authored to hang: on the back
-        // that is the surface the hair rests on.
-        for (glm::vec4 const &joint : hair)
-        {
-            glm::vec3 const position(joint);
-            radius =
-                std::min(radius, glm::length(position - closestPoint(axis, position)) - joint.w);
-        }
+        float const radius =
+            surfaceRadius(points[span], axis, Surface::Outermost, arm ? kArmCoverage : kCoverage);
         if (radius < kSmallest)
             continue;
         glm::mat4 const toNode = glm::inverse(rest[static_cast<size_t>(node)]);

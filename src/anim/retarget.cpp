@@ -123,6 +123,19 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     ModelSpace const sourceRest = modelSpace(source, source.restPose);
     ModelSpace const targetRest = modelSpace(target, target.restPose);
     retarget.d_sourceRest = sourceRest.rotations;
+    // A T-pose and an arms-down rest pose hold the collarbones differently, so their motion from
+    // the rest pose doesn't carry over. Measure it from the source's idle: a standing character
+    // keeps its own shoulders, and walking adds the shoulder swing.
+    if (int const idle = source.findClip("Idle"); idle >= 0)
+    {
+        Pose idlePose = source.restPose;
+        sampleClip(source.clips[static_cast<size_t>(idle)], 0.0f, idlePose);
+        ModelSpace const sourceIdle = modelSpace(source, idlePose);
+        for (char const *bone : {"leftShoulder", "rightShoulder"})
+            if (std::optional<int> const node = humanBone(source, bone))
+                retarget.d_sourceRest[static_cast<size_t>(*node)] =
+                    sourceIdle.rotations[static_cast<size_t>(*node)];
+    }
 
     // Facing: the source's left side is +x. A target whose left arm is at -x faces the other way.
     float const leftSide = position(targetRest, targetNode("leftUpperArm")).x -
@@ -245,7 +258,96 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
         }
     }
     retarget.configureClearance(target);
+    retarget.configureArmHang(source, target);
     return retarget;
+}
+
+void Retarget::configureArmHang(SkinnedModel const &source, SkinnedModel const &target)
+{
+    int const idle = source.findClip("Idle");
+    if (idle < 0 or target.mesh.skinnedVertices.empty())
+        return;
+    Pose sourceIdle = source.restPose;
+    sampleClip(source.clips[static_cast<size_t>(idle)], 0.0f, sourceIdle);
+    ModelSpace const sourceSpace = modelSpace(source, sourceIdle);
+    ModelSpace const targetRest = modelSpace(target, target.restPose);
+    std::vector<glm::mat4> palette;
+    computePalette(target, target.restPose, palette);
+
+    // Body vertices: not the arms themselves, and not the head with its hair.
+    std::vector<bool> excluded(target.restPose.size(), false);
+    for (char const *bone : {"leftUpperArm", "rightUpperArm", "head"})
+        if (std::optional<int> const node = humanBone(target, bone))
+        {
+            excluded[static_cast<size_t>(*node)] = true;
+            for (int const child : target.order) // parents come first
+            {
+                int const parent = target.parents[static_cast<size_t>(child)];
+                if (parent >= 0 and excluded[static_cast<size_t>(parent)])
+                    excluded[static_cast<size_t>(child)] = true;
+            }
+        }
+    std::vector<glm::vec3> body;
+    for (gfx::SkinnedVertex const &vertex : target.mesh.skinnedVertices)
+    {
+        float skipped = 0.0f;
+        glm::vec4 point(0.0f);
+        for (glm::length_t idx = 0; idx < 4; ++idx)
+        {
+            uint32_t const joint = vertex.joints[idx];
+            if (excluded[static_cast<size_t>(target.palette[joint].node)])
+                skipped += vertex.weights[idx];
+            point += palette[joint] * vertex.position * vertex.weights[idx];
+        }
+        if (skipped < 0.3f)
+            body.push_back(d_facing * glm::vec3(point)); // source space: +x is the left side
+    }
+
+    for (size_t side = 0; side < 2; ++side)
+    {
+        std::string const prefix = side == 0 ? "left" : "right";
+        std::optional<int> const sourceUpper = humanBone(source, (prefix + "UpperArm").c_str());
+        std::optional<int> const sourceLower = humanBone(source, (prefix + "LowerArm").c_str());
+        std::optional<int> const targetUpper = humanBone(target, (prefix + "UpperArm").c_str());
+        std::optional<int> const targetLower = humanBone(target, (prefix + "LowerArm").c_str());
+        std::optional<int> const targetHand = humanBone(target, (prefix + "Hand").c_str());
+        if (not sourceUpper or not sourceLower or not targetUpper or not targetLower or
+            not targetHand)
+            continue;
+        ArmHang &arm = d_hang[side];
+        arm.target = *targetUpper;
+        arm.sourceUpper = *sourceUpper;
+        arm.sourceLower = *sourceLower;
+        arm.sourceParent = source.parents[static_cast<size_t>(*sourceUpper)];
+        arm.side = side == 0 ? 1.0f : -1.0f;
+
+        // The source's relaxed arm: its sideways angle from hanging straight down.
+        glm::vec3 const sourceArm =
+            position(sourceSpace, *sourceLower) - position(sourceSpace, *sourceUpper);
+        float const sourceHang = std::atan2(sourceArm.x * arm.side, -sourceArm.y);
+        // A relaxed upper arm hangs about straight down; some motion sets keep it pulled back.
+        float const sourcePitch = std::atan2(sourceArm.z, -sourceArm.y);
+        arm.forward = std::clamp(0.03f - sourcePitch, 0.0f, 0.35f);
+
+        // The smallest angle at which the target's arm, hanging from its shoulder, passes
+        // outside its torso, hips and clothes, with the arm's own thickness.
+        glm::vec3 const shoulder = d_facing * position(targetRest, *targetUpper);
+        float const length =
+            glm::length(position(targetRest, *targetLower) - position(targetRest, *targetUpper)) +
+            glm::length(position(targetRest, *targetHand) - position(targetRest, *targetLower));
+        float const thickness = 0.07f * length;
+        float targetHang = 0.0f;
+        for (glm::vec3 const &point : body)
+        {
+            float const drop = shoulder.y - point.y;
+            if (drop < 0.35f * length or drop > length or
+                std::abs(point.z - shoulder.z) > 0.25f * length)
+                continue;
+            float const outward = (point.x - shoulder.x) * arm.side;
+            targetHang = std::max(targetHang, std::atan2(outward + thickness, drop));
+        }
+        arm.correction = std::clamp(targetHang - sourceHang, -0.35f, 0.35f);
+    }
 }
 
 void Retarget::configureClearance(SkinnedModel const &target)
@@ -454,6 +556,29 @@ Pose Retarget::apply(
         glm::quat const change =
             sourceNow.rotations[sourceIdx] * glm::inverse(d_sourceRest[sourceIdx]);
         rotations[idx] = glm::normalize(change * l.restOffset);
+        for (ArmHang const &arm : d_hang)
+        {
+            if (node != arm.target)
+                continue;
+            // Turn about the torso's forward axis. Raised arms are already clear of the body.
+            glm::quat const torso = arm.sourceParent < 0
+                ? glm::quat(1.0f, 0.0f, 0.0f, 0.0f)
+                : sourceNow.rotations[static_cast<size_t>(arm.sourceParent)] *
+                    glm::inverse(d_sourceRest[static_cast<size_t>(arm.sourceParent)]);
+            glm::vec3 const direction =
+                position(sourceNow, arm.sourceLower) - position(sourceNow, arm.sourceUpper);
+            glm::vec3 const down = torso * glm::vec3(0.0f, -1.0f, 0.0f);
+            glm::vec3 const outward = torso * glm::vec3(arm.side, 0.0f, 0.0f);
+            float const raised =
+                std::atan2(glm::dot(direction, outward), glm::dot(direction, down));
+            float const weight = 1.0f - glm::smoothstep(0.6f, 1.2f, raised);
+            glm::vec3 const forward = torso * glm::vec3(0.0f, 0.0f, 1.0f);
+            glm::vec3 const sideways = torso * glm::vec3(1.0f, 0.0f, 0.0f);
+            // The forward turn holds at every angle: it only moves the whole swing forward.
+            rotations[idx] = glm::normalize(
+                glm::angleAxis(arm.correction * weight * arm.side, forward) *
+                glm::angleAxis(-arm.forward, sideways) * rotations[idx]);
+        }
         pose[idx].rotation = parent < 0
             ? rotations[idx]
             : glm::normalize(glm::inverse(parentRotation) * rotations[idx]);

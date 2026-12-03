@@ -43,6 +43,7 @@ struct AnimationClip
 {
     std::string                   name;
     float                         duration = 0.0f;
+    float                         speed = 0.0f; // a gait's travel per second, before rootFix
     std::vector<AnimationChannel> channels;
 };
 
