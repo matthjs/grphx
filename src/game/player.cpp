@@ -580,7 +580,6 @@ void Player::animate(float dt)
     d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
     d_retarget->clearOutfit(pose, *d_shown, clearance);
     computePalette(*d_shown, pose, d_palette);
-    d_cloth.update(d_palette, *d_shown, pose, modelMatrix(), dt, d_tuning.secondaryMotion.other);
 }
 
 void Player::updateLegTissue(Pose const &pose, float dt)
@@ -630,7 +629,6 @@ void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget)
     d_shown = model;
     d_retarget = retarget;
     d_springBones.reset();
-    d_cloth.reset();
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);
@@ -680,7 +678,6 @@ void Player::teleport(glm::vec3 position)
     d_character->SetPosition(JPH::RVec3(toJolt(position)));
     d_character->SetLinearVelocity(JPH::Vec3::sZero());
     d_springBones.reset();
-    d_cloth.reset();
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);

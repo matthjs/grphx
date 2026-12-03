@@ -478,7 +478,6 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
         return std::unexpected(std::format("{} contains no meshes", path.filename().string()));
     fitToHeight(model, *targetHeight);
     configureLegTissue(model, nodeNames);
-    buildMeshCloth(model);
     fitHairColliders(model);
 
     log::info(

@@ -139,7 +139,6 @@ class Player
         Pose d_poseD;
         Pose d_blended;
         SpringBones d_springBones;
-        ClothSimulation d_cloth;
         glm::vec2 d_tissueOffset{0.0f};
         glm::vec2 d_tissueVelocity{0.0f};
         glm::vec2 d_lastLegHeight{0.0f};

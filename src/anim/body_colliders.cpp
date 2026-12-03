@@ -91,14 +91,14 @@ std::optional<int> humanBone(SkinnedModel const &model, std::string_view name)
 
 void fitHairColliders(SkinnedModel &model)
 {
-    std::vector<bool> excluded(model.parents.size(), false); // hair and simulated garments
+    std::vector<bool> excluded(model.parents.size(), false); // hair
     bool anyHair = false;
     for (SpringChain const &chain : model.vrm.springs)
-        if (chain.hair or chain.meshCloth)
+        if (chain.hair)
             for (SpringJoint const &joint : chain.joints)
             {
                 excluded[static_cast<size_t>(joint.node)] = true;
-                anyHair = anyHair or chain.hair;
+                anyHair = true;
             }
     if (not anyHair)
         return;
@@ -184,10 +184,13 @@ void fitHairColliders(SkinnedModel &model)
     {
         if (points[span].size() < 8)
             continue;
-        int const node = *humanBone(model, spans[span].from);
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): filtered to present bones
+        int const node = humanBone(model, spans[span].from).value();
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): filtered to present bones
+        int const endNode = humanBone(model, spans[span].to).value();
         Capsule const axis{
             glm::vec3(rest[static_cast<size_t>(node)][3]),
-            glm::vec3(rest[static_cast<size_t>(*humanBone(model, spans[span].to))][3]),
+            glm::vec3(rest[static_cast<size_t>(endNode)][3]),
             0.0f};
         // The torso is fitted over the clothes, which the hair rests on. Arms swing into the
         // hair, and their rest pose (raised) says nothing about how close it hangs: fitted over

@@ -60,7 +60,6 @@ endfunction()
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
-    src/anim/mesh_cloth.cpp
     src/anim/spring_bones.cpp
     src/anim/vrm.cpp
 )

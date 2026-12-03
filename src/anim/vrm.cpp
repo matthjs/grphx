@@ -193,8 +193,9 @@ ColliderGroups readColliders(VrmRig &rig, Json spring, size_t nodes, bool legacy
             indices.push_back(rig.colliders.size());
             rig.colliders.push_back({node, offset, offset, radius});
         }
-        // VRM 0.x has only spheres, so limbs are authored as rows of them. Cloth slips through the
-        // gaps between neighbours; bridge each close pair with a capsule, as VRM 1.0 would.
+        // VRM 0.x has only spheres, so limbs are authored as rows of them. Hair and clothing slip
+        // through the gaps between neighbours; bridge each close pair with a capsule, as VRM 1.0
+        // would.
         size_t const spheres = rig.colliders.size();
         for (size_t idx = first + 1; idx < spheres; ++idx)
         {
@@ -431,37 +432,6 @@ void inferSoftTissue(
     }
 }
 
-// A skirt hangs as several strands from the hips, or (VRoid) partly from the thighs. Its mesh is
-// simulated as cloth: a strand-by-strand spring lets a leg pass between two strands and through
-// the fabric between.
-bool isSkirt(SpringChain const &chain, SkinnedModel const &model)
-{
-    std::vector<bool> pelvis(model.parents.size(), false);
-    for (char const *bone : {"hips", "leftUpperLeg", "rightUpperLeg"})
-        if (auto const found = model.humanBones.find(bone); found != model.humanBones.end())
-            pelvis[static_cast<size_t>(found->second)] = true;
-    std::vector<bool> inChain(model.parents.size(), false);
-    for (SpringJoint const &joint : chain.joints)
-        inChain[static_cast<size_t>(joint.node)] = true;
-    size_t strands = 0;
-    int anchor = -1;
-    for (SpringJoint const &joint : chain.joints)
-    {
-        int const parent = model.parents[static_cast<size_t>(joint.node)];
-        if (parent >= 0 and inChain[static_cast<size_t>(parent)])
-            continue;
-        // Strands from several bones are one garment only around the pelvis (not two sleeves).
-        if (parent < 0 or
-            (anchor >= 0 and parent != anchor and
-             not(pelvis[static_cast<size_t>(parent)] and pelvis[static_cast<size_t>(anchor)])))
-            return false;
-        anchor = parent;
-        ++strands;
-    }
-    constexpr size_t kMinStrands = 4;
-    return strands >= kMinStrands;
-}
-
 void readSprings(
     SkinnedModel &model,
     Json spring,
@@ -505,8 +475,6 @@ void readSprings(
         configureCollisions(chain, model, names, string(value[legacy ? "comment" : "name"]));
         if (chain.upperBody)
             measureDepth(chain, rest);
-        else if (not chain.hair)
-            chain.meshCloth = isSkirt(chain, model);
         model.vrm.springs.push_back(std::move(chain));
     }
     inferSoftTissue(model, names, firstChildren, rest, assigned);

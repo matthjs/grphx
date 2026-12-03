@@ -303,8 +303,8 @@ void SpringBones::simulate(
         glm::mat4 const jointWorld = parentWorld * nodeMatrix(base[idx]);
         world[idx] = jointWorld;
         DrivenJoint &entry = driven[idx];
-        if (not entry.joint or entry.chain->meshCloth)
-            continue; // a skirt simulated as cloth leaves its bones to the animation
+        if (not entry.joint)
+            continue;
         SpringJoint const &joint = *entry.joint;
         SpringChain const &chain = *entry.chain;
         glm::vec3 const root(jointWorld[3]);

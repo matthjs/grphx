@@ -40,7 +40,6 @@ struct SpringChain
         float depth = 0.0f;      // soft tissue: rest length of the chain
         std::vector<SpringJoint> joints;
         std::vector<size_t> colliders;
-        bool meshCloth = false; // a skirt: its mesh is simulated as cloth
 };
 
 struct VrmRig

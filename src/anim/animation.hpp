@@ -1,6 +1,5 @@
 #pragma once
 
-#include "anim/mesh_cloth.hpp"
 #include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
@@ -74,7 +73,6 @@ struct SkinnedModel
     // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
     std::unordered_map<std::string, int> humanBones;
     VrmRig                               vrm;
-    ClothMesh                            cloth; // the skirt, when the VRM has one
 
     int findClip(std::string_view name) const;
 };
