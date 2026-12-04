@@ -85,6 +85,13 @@ enum class TaaClipping : int
     Box = 0,  // variance clipping against an axis-aligned box in YCoCg (Salvi 2016)
     KDop = 1, // the same against a 22-sided polytope: tighter, so less ghosting
 };
+// The shadow map's depth: 16 bits halve its memory and the bandwidth of drawing it, 32-bit float
+// keeps the most precision (least acne). 16 bits fall back to 32 where the GPU can't filter them.
+enum class ShadowDepth : int
+{
+    Float32 = 0,
+    Unorm16 = 1,
+};
 enum class AoMethod : int
 {
     Ssao = 0,              // classic hemisphere samples against the depth buffer
@@ -122,11 +129,13 @@ struct RenderSettings
     float cloudShadows = 0.6f;      // how dark cloud shadows on the ground are (0 = off)
 
     // Shadows: cascaded shadow maps from the sun
-    bool  shadows = true;
-    float shadowDistance = 160.0f;          // metres covered by the cascades
-    float shadowSoftness = 1.0f;            // filter radius in shadow map texels
-    bool  characterShadows = true;          // a tight shadow map around animated characters
-    float characterShadowSoftness = 0.006f; // its filter radius, metres
+    bool        shadows = true;
+    float       shadowDistance = 160.0f;          // metres covered by the cascades
+    float       shadowSoftness = 1.0f;            // filter radius in shadow map texels
+    bool        characterShadows = true;          // a tight shadow map around animated characters
+    ShadowDepth shadowDepth = ShadowDepth::Float32;
+    bool        staggeredCascades = true;         // far cascades redrawn every 2nd or 4th frame
+    float       characterShadowSoftness = 0.006f; // its filter radius, metres
 
     // Ambient occlusion (screen space)
     bool     ambientOcclusion = true;

@@ -105,6 +105,11 @@ glm::quat rotationBetween(glm::vec3 from, glm::vec3 to)
     return glm::normalize(rotation);
 }
 
+// The spine chain only shares its source rotation out when the bend is large: everyday motion
+// keeps the single-hinge result, so only extreme poses change.
+constexpr float kSpineShareStart = glm::radians(55.0f);
+constexpr float kSpineShareEnd = glm::radians(85.0f);
+
 } // namespace
 
 std::expected<Retarget, std::string>
@@ -194,6 +199,32 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
             static_cast<int>(retarget.d_links.size());
         retarget.d_links.push_back(
             {*sourceBone, *targetBone, glm::normalize(glm::inverse(align) * targetRestRotation)});
+    }
+
+    // A character with a full spine chain bends it smoothly: share the source's single spine
+    // rotation down the chain, so clothes weighted across it curve instead of shearing at one
+    // hinge. The mannequin target has only one spine bone, so its baking is unchanged.
+    std::optional<int> const targetSpine = humanBone(target, "spine");
+    std::optional<int> const targetChest = humanBone(target, "chest");
+    std::optional<int> const targetUpperChest = humanBone(target, "upperChest");
+    std::optional<int> const sourceSpine = humanBone(source, "spine");
+    if (targetSpine and targetChest and sourceSpine)
+    {
+        auto const share = [&](int node, float weight)
+        {
+            retarget.d_linkOfTarget[static_cast<size_t>(node)] =
+                static_cast<int>(retarget.d_links.size());
+            glm::quat const targetRestRotation =
+                retarget.d_facing * targetRest.rotations[static_cast<size_t>(node)];
+            retarget.d_links.push_back({*sourceSpine, node, targetRestRotation, weight});
+        };
+        int const spineLink = retarget.d_linkOfTarget[static_cast<size_t>(*targetSpine)];
+        if (spineLink >= 0)
+            retarget.d_links[static_cast<size_t>(spineLink)].weight =
+                targetUpperChest ? 0.5f : 0.65f;
+        share(*targetChest, targetUpperChest ? 0.8f : 1.0f);
+        if (targetUpperChest)
+            share(*targetUpperChest, 1.0f);
     }
 
     // Hips movement (bobbing, crouching) scales with the leg length.
@@ -555,7 +586,19 @@ Pose Retarget::apply(
         auto const sourceIdx = static_cast<size_t>(l.source);
         glm::quat const change =
             sourceNow.rotations[sourceIdx] * glm::inverse(d_sourceRest[sourceIdx]);
-        rotations[idx] = glm::normalize(change * l.restOffset);
+        glm::quat const share = [&]
+        {
+            float weight = l.weight;
+            if (weight < 0.999f)
+            {
+                float const blend =
+                    glm::smoothstep(kSpineShareStart, kSpineShareEnd, glm::angle(change));
+                weight = glm::mix(1.0f, weight, blend);
+            }
+            return weight >= 0.999f ? change
+                                    : glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), change, weight);
+        }();
+        rotations[idx] = glm::normalize(share * l.restOffset);
         for (ArmHang const &arm : d_hang)
         {
             if (node != arm.target)

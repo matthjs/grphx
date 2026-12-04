@@ -746,9 +746,55 @@ bool bakeLocomotion(SkinnedModel &model)
     return true;
 }
 
+// Private animations: the .private. files in assets/motion/ (never published) are baked into
+// the mannequin as emotes, played on request.
+std::vector<std::string> bakePrivateEmotes(SkinnedModel &model)
+{
+    std::vector<std::string> names;
+    std::filesystem::path const directory = paths::assetDirectory() / "motion";
+    std::error_code error;
+    for (auto const &entry : std::filesystem::directory_iterator(directory, error))
+    {
+        std::string const filename = entry.path().filename().string();
+        std::string const extension = entry.path().extension().string();
+        if (not filename.contains(".private."))
+            continue;
+        if (extension != ".glb" and extension != ".gltf" and extension != ".vrm")
+            continue;
+        auto const rig = loadMotionRig(entry.path());
+        if (not rig)
+        {
+            log::warn("Private motion unavailable: {}", rig.error());
+            continue;
+        }
+        auto const retarget = Retarget::create(*rig, model);
+        if (not retarget)
+        {
+            log::warn("Private motion rig: {}", retarget.error());
+            continue;
+        }
+        for (AnimationClip const &clip : rig->clips)
+        {
+            if (clip.channels.empty())
+                continue;
+            Segment const segment{
+                .source = clip.name.c_str(),
+                .name = clip.name.c_str(),
+                .start = 0.0f,
+                .stance = 1.0f,
+            };
+            model.clips.push_back(bakeSegment(model, *rig, *retarget, clip, segment));
+            names.push_back(clip.name);
+        }
+    }
+    if (not names.empty())
+        log::info("Baked {} private emotes", names.size());
+    return names;
+}
+
 } // namespace
 
-SkinnedModel buildMannequin(float height)
+Mannequin buildMannequin(float height)
 {
     SkinnedModel model;
     buildSkeleton(model);
@@ -769,8 +815,9 @@ SkinnedModel buildMannequin(float height)
             static_cast<size_t>(kMoonwalkCycle * 60.0f));
         moonwalk.speed = kMoonwalkSpeed;
         model.clips.push_back(std::move(moonwalk));
+        std::vector<std::string> const privateEmotes = bakePrivateEmotes(model);
         fitToHeight(model, height);
-        return model;
+        return {.model = std::move(model), .privateEmotes = privateEmotes};
     }
 
     Gait const walk{0.45f, 0.10f, 0.50f, 0.35f, 0.25f, 0.04f, 0.08f, 0.025f};
@@ -803,7 +850,7 @@ SkinnedModel buildMannequin(float height)
     model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
 
     fitToHeight(model, height);
-    return model;
+    return {.model = std::move(model), .privateEmotes = {}};
 }
 
 } // namespace grphx

@@ -75,6 +75,7 @@ class Renderer
     static constexpr uint32_t kFramesInFlight = 2;
     static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat kShadowFormat16 = VK_FORMAT_D16_UNORM;     // ShadowDepth::Unorm16
     static constexpr VkFormat kAoFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // bounce + visibility
     // xy: motion in UV units, zw: the smooth surface normal for ambient occlusion
     static constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -124,6 +125,8 @@ class Renderer
         VkPipeline    grassCulling = VK_NULL_HANDLE;
         VkPipeline    shadowMesh = VK_NULL_HANDLE;
         VkPipeline    shadowSkinned = VK_NULL_HANDLE;
+        VkPipeline    shadowMesh16 = VK_NULL_HANDLE;     // the same, for a 16-bit shadow map
+        VkPipeline    shadowSkinned16 = VK_NULL_HANDLE;
         VkPipeline    ambientOcclusion = VK_NULL_HANDLE; // SSAO
         VkPipeline    ambientOcclusionBitmask = VK_NULL_HANDLE;
         VkPipeline    exposure = VK_NULL_HANDLE;
@@ -204,12 +207,14 @@ class Renderer
 
     struct GpuMesh
     {
-        Buffer    vertices;
-        Buffer    indices;
-        uint32_t  indexCount = 0;
-        bool      skinned = false;
-        glm::vec3 boundsCenter{0.0f}; // bounding sphere in mesh space
-        float     boundsRadius = 0.0f;
+        Buffer      vertices; // skinned: PackedSkinnedVertex (gfx/vertex_packing.hpp)
+        Buffer      morphs; // skinned: PackedMorph, for the vertices with expression offsets
+        Buffer      indices;
+        VkIndexType indexType = VK_INDEX_TYPE_UINT32; // 16-bit where the vertices allow
+        uint32_t    indexCount = 0;
+        bool        skinned = false;
+        glm::vec3   boundsCenter{0.0f}; // bounding sphere in mesh space
+        float       boundsRadius = 0.0f;
     };
 
     Context                    &d_context;
@@ -359,6 +364,7 @@ class Renderer
     uint32_t                               d_shadowMapIndex = kInvalidIndex;
     VkSampler                              d_shadowSampler = VK_NULL_HANDLE;
     uint32_t                               d_shadowSamplerIndex = 0;
+    bool                                   d_shadow16 = false; // the GPU can filter 16-bit depth
 
     VkSampler d_linearSampler = VK_NULL_HANDLE;
     uint32_t  d_linearSamplerIndex = 0;
@@ -388,6 +394,15 @@ class Renderer
     std::array<glm::mat4, kShadowLayers>
         d_shadowViewProj{};         // the cascades, then the characters
     bool d_characterShadow = false; // its layer is in use
+    // What each cascade was last drawn for (they aren't all redrawn every frame).
+    std::array<float, kCascadeCount>     d_cascadeTexels{};     // world-space size of a texel
+    std::array<glm::vec4, kCascadeCount> d_cascadeSpheres{};    // xyz: slice centre, w: radius
+    uint32_t                             d_shadowLayersDue = 0; // bit per layer: drawn this frame
+    uint64_t                             d_shadowFrame = 0;     // the last frame with a shadow pass
+    // settings.shadowDistance they were drawn with
+    float d_cascadeDistance = 0.0f;
+    // d_characterShadow when they were drawn
+    bool d_cascadeCharacterLayer = false;
     // after frustum culling, for the dev panel
     uint32_t d_sceneDraws = 0;
     uint32_t d_shadowDraws = 0;
@@ -448,7 +463,12 @@ class Renderer
         VkExtent2D scaledExtent() const;
         void createRenderTargets(VkExtent2D extent);
         void destroyRenderTargets();
-        void createShadowMap();
+        void createShadowMap(VkFormat format);
+        void destroyShadowMap();
+        // Recreates the shadow map when settings.shadowDepth changes.
+        void applyShadowDepth(RenderSettings const &settings);
+        uint32_t shadowLayersDue(
+            RenderSettings const &settings, std::array<glm::vec4, kCascadeCount> const &spheres);
         void createSkyResources();
         void destroyPipelines(Pipelines &pipelines);
         std::expected<Pipelines, std::string> buildPipelines(VkFormat swapchainFormat);

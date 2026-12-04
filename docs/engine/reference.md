@@ -23,17 +23,19 @@ how to add things, and the sources of every technique. For explanations, see the
 | --- | --- |
 | `src/main.cpp` | Command-line options → `AppOptions` |
 | `src/app.cpp` | Window, input, game loop, `FramePacer`, character loading, building `FrameInput` |
-| `src/core/` | `log.hpp`, `paths.*`, `parallel.hpp` (`parallelFor`), `smoothing.hpp` |
+| `src/core/` | `log.hpp`, `paths.*` (incl. the per-user cache folder), `parallel.hpp` (`parallelFor`), `smoothing.hpp`, `cache.*` (files kept between runs), `hash.*` (FNV-1a cache keys) |
 | `src/gfx/context.*` | Vulkan instance/device/queue, VMA, `Buffer`/`Image` creation, `imageBarrier`, `memoryBarrier` |
 | `src/gfx/swapchain.*` | Presentation images |
 | `src/gfx/bindless.*` | Global descriptor set and the single pipeline layout |
-| `src/gfx/shader_compiler.*` | Parallel Slang → SPIR-V, change detection |
+| `src/gfx/shader_compiler.*` | Slang → SPIR-V on up to four threads, SPIR-V disk cache, change detection |
 | `src/gfx/pipelines.*` | `createGraphicsPipeline` (dynamic rendering), `createComputePipeline` |
 | `src/gfx/renderer.*` | Every pass, render target and per-frame resource; `SceneData` and all `...Push` structs |
 | `src/gfx/render_graph.*` | `RenderGraph`: pass declarations, culling, barriers, async compute, timestamps |
 | `src/gfx/transient_memory.*` | `TransientMemory`: frame-local images placed to share memory |
-| `src/gfx/render_settings.hpp` | `RenderSettings`: everything the dev mode tweaks; `ShadingStyle`, `DebugView`, `Tonemapper`, `AoMethod` |
+| `src/gfx/render_settings.hpp` | `RenderSettings`: everything the dev mode tweaks; `ShadingStyle`, `DebugView`, `Tonemapper`, `AoMethod`, `ShadowDepth` |
 | `src/gfx/mesh.hpp` | `Vertex`, `SkinnedVertex`, `MeshData`, `DrawItem` |
+| `src/gfx/texture_compression.*` | BC7 encoding of character textures (linear-light mip chain), cached on disk |
+| `src/gfx/vertex_packing.*` | `packSkinnedVertices`: 48-byte character vertices and sparse expression offsets for the GPU |
 | `src/gfx/wave_simulation.*` | Lake FFT and ripple simulation (CPU planning, GPU recording) |
 | `src/gfx/cloud_noise.*` | Tileable 3D Worley noise for clouds |
 | `src/physics/` | Jolt wrapper, object layers, ray casts |
@@ -84,7 +86,7 @@ Retro shading skips shadows, AO, reflections, exposure and bloom.
 | Depth | D32F, screen | Reverse-Z |
 | AO | RGBA16F, ½ screen | rgb: bounce light, a: visibility |
 | Clouds | ½ screen | rgb: cloud light, a: transmittance |
-| Shadow map | D32F, 4 layers × 2048² | One layer per cascade |
+| Shadow map | D32F (or D16), 5 layers × 2048² | One layer per cascade, then the characters' map |
 | Transmittance LUT | 256 × 64 | Atmosphere |
 | Sky-view LUT | 192 × 108 | Atmosphere |
 | Cloud shadow | 512², 6 km around the camera | Sunlight through the clouds |

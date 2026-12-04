@@ -41,7 +41,7 @@ namespace
 
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
-    "Mouse look  |  Alt + mouse up/down: camera height (middle click resets)\n"
+    "Mouse look  |  Alt + mouse: pan the camera (middle click resets)\n"
     "Wheel zoom  |  V first person  |  R respawn  |  Tab free camera  |  Hold B: emotes  |  "
     "L levels\n"
     "F1 / Esc dev mode  |  F2 FPS  |  F3 shading  |  F4 vs. Lambert  |  F5 ball gun (hold left "
@@ -261,10 +261,14 @@ SDL_DisplayID chooseDisplay(std::optional<int> requested)
     int count = 0;
     SDL_DisplayID *displays = SDL_GetDisplays(&count);
     SDL_DisplayID chosen = SDL_GetPrimaryDisplay();
-    int const index = requested.value_or(2);
-    if (displays and index >= 1 and index <= count)
-        chosen = displays[index - 1];
-    else if (requested)
+    if (not requested)
+    {
+        SDL_free(displays);
+        return chosen;
+    }
+    if (displays and *requested >= 1 and *requested <= count)
+        chosen = displays[*requested - 1];
+    else
         log::warn(
             "Display {} not found ({} connected); using the primary display", *requested, count);
     SDL_free(displays);
@@ -450,9 +454,14 @@ int run(AppOptions const &options)
         startupStep("World");
         renderer.setGrassField(world.grassField());
         renderer.setLake(world.lake());
-        SkinnedModel const characterModel = buildMannequin(1.8f);
-        gfx::MeshId const characterMesh = renderer.uploadMesh(characterModel.mesh);
-        Player player(physics, characterModel, world.spawnPoint());
+        Mannequin mannequin = buildMannequin(1.8f);
+        gfx::MeshId const characterMesh = renderer.uploadMesh(mannequin.model.mesh);
+        Player player(physics, mannequin.model, world.spawnPoint());
+        // Public emotes plus the private ones baked into the mannequin.
+        std::vector<Emote> emotes = publicEmotes();
+        for (std::string const &clip : mannequin.privateEmotes)
+            emotes.push_back({.name = clip, .clip = clip});
+        std::optional<std::string> pendingEmote = options.emote; // --emote, played once
         std::vector<CharacterOption> characters = findCharacters(characterMesh);
         size_t activeCharacter = 0;
         std::optional<size_t> requestedCharacter;
@@ -474,7 +483,7 @@ int run(AppOptions const &options)
                     else
                     {
                         requestCharacter(
-                            characters[idx], characterModel, renderer.compressedTextures());
+                            characters[idx], mannequin.model, renderer.compressedTextures());
                         requestedCharacter = idx;
                     }
                     break;
@@ -619,7 +628,7 @@ int run(AppOptions const &options)
                                 {
                                     requestCharacter(
                                         characters[idx],
-                                        characterModel,
+                                        mannequin.model,
                                         renderer.compressedTextures());
                                     requestedCharacter = idx;
                                 }
@@ -734,21 +743,21 @@ int run(AppOptions const &options)
                         "Speed FOV boost", &playerCamera.settings().speedFovBoost, 0.0f, 30.0f);
                     ImGui::SliderFloat(
                         "Mouse sensitivity", &playerCamera.settings().lookSensitivity, 0.02f, 0.5f);
-                    float height = playerCamera.heightOffset();
-                    if (ImGui::SliderFloat(
-                            "Height offset (Alt)",
-                            &height,
-                            playerCamera.settings().minHeightOffset,
-                            playerCamera.settings().maxHeightOffset))
-                        playerCamera.setHeightOffset(height);
-                    ImGui::SameLine();
-                    if (ImGui::Button("Reset height"))
-                        playerCamera.resetHeight();
+                    PlayerCameraSettings const &camera = playerCamera.settings();
+                    glm::vec2 pan = playerCamera.panOffset();
+                    bool panChanged = ImGui::SliderFloat(
+                        "Pan sideways (Alt)",
+                        &pan.x,
+                        -camera.maxPanSideways,
+                        camera.maxPanSideways);
+                    panChanged |= ImGui::SliderFloat(
+                        "Pan height (Alt)", &pan.y, camera.minPanHeight, camera.maxPanHeight);
+                    if (panChanged)
+                        playerCamera.setPan(pan);
+                    if (ImGui::Button("Reset pan (middle click)"))
+                        playerCamera.resetPan();
                     ImGui::SliderFloat(
-                        "Height sensitivity",
-                        &playerCamera.settings().heightSensitivity,
-                        0.002f,
-                        0.05f);
+                        "Pan sensitivity", &playerCamera.settings().panSensitivity, 0.002f, 0.05f);
                 }
             },
             .gameOverlay =
@@ -815,10 +824,10 @@ int run(AppOptions const &options)
                             travel(kLevels[event.key.key - SDLK_1].level);
                         else if (
                             emoteWheel.isOpen() and event.key.key >= SDLK_1 and
-                            event.key.key < SDLK_1 + kEmotes.size())
+                            event.key.key < SDLK_1 + emoteWheel.size())
                         {
                             emoteWheel.cancel();
-                            player.playEmote(kEmotes[event.key.key - SDLK_1]);
+                            player.playEmote(emoteWheel.emote(event.key.key - SDLK_1));
                         }
                         else if (event.key.key == SDLK_F1 or event.key.key == SDLK_ESCAPE)
                             devUI.toggle();
@@ -882,25 +891,28 @@ int run(AppOptions const &options)
                         else if (
                             event.key.key == SDLK_B and not devUI.visible() and not freeCamera and
                             not levelMenu.isOpen())
+                        {
+                            emoteWheel.setEmotes(emotes);
                             emoteWheel.open();
+                        }
                         else if (event.key.key == SDLK_L and not emoteWheel.isOpen())
                             levelMenu.open();
                         break;
                     case SDL_EVENT_KEY_UP:
                         if (event.key.key == SDLK_B and emoteWheel.isOpen())
                             if (std::optional<size_t> const chosen = emoteWheel.close())
-                                player.playEmote(kEmotes[*chosen]);
+                                player.playEmote(emoteWheel.emote(*chosen));
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN:
                         if (event.button.button == SDL_BUTTON_MIDDLE and not devUI.visible())
-                            playerCamera.resetHeight();
+                            playerCamera.resetPan();
                         if (event.button.button == SDL_BUTTON_RIGHT and devUI.visible() and
                             not devUI.wantsMouse())
                             mouseLook = true;
                         if (event.button.button == SDL_BUTTON_LEFT and emoteWheel.isOpen())
                         {
                             if (std::optional<size_t> const chosen = emoteWheel.close())
-                                player.playEmote(kEmotes[*chosen]);
+                                player.playEmote(emoteWheel.emote(*chosen));
                         }
                         else if (
                             event.button.button == SDL_BUTTON_LEFT and ballGun and
@@ -990,15 +1002,12 @@ int run(AppOptions const &options)
                     mouseDx = 0.0f;
                     mouseDy = 0.0f;
                 }
-                // Alt turns vertical mouse movement into camera height instead of look pitch.
-                bool const heightHeld = (keys[SDL_SCANCODE_LALT] or keys[SDL_SCANCODE_RALT]) and
+                // Alt turns mouse movement into a camera pan instead of looking around.
+                bool const panHeld = (keys[SDL_SCANCODE_LALT] or keys[SDL_SCANCODE_RALT]) and
                     not devUI.visible() and not options.autopilot and
                     not playerCamera.firstPerson();
-                if (heightHeld)
-                {
-                    playerCamera.look(mouseDx, 0.0f);
-                    playerCamera.adjustHeight(mouseDy);
-                }
+                if (panHeld)
+                    playerCamera.pan(mouseDx, mouseDy);
                 else
                     playerCamera.look(mouseDx, mouseDy);
                 if (not devUI.wantsKeyboard() and not levelMenu.isOpen())
@@ -1140,6 +1149,16 @@ int run(AppOptions const &options)
                 static_cast<float>(extent.width) / static_cast<float>(std::max(1u, extent.height));
 
             ++frame;
+            if (pendingEmote and player.grounded() and not requestedCharacter)
+            {
+                auto const named = [&](Emote const &emote)
+                { return emote.name.starts_with(*pendingEmote); };
+                if (auto const found = std::ranges::find_if(emotes, named); found != emotes.end())
+                    player.playEmote(*found);
+                else
+                    log::warn("No emote named {}", *pendingEmote);
+                pendingEmote.reset();
+            }
             bool const lastFrame = options.frameLimit and frame >= *options.frameLimit;
 
             gfx::FrameInput frameInput;

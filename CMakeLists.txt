@@ -72,6 +72,7 @@ add_library(grphx_simulation OBJECT
     src/core/cache.cpp
     src/core/hash.cpp
     src/gfx/texture_compression.cpp
+    src/gfx/vertex_packing.cpp
 )
 grphx_configure(grphx_simulation)
 target_compile_options(grphx_simulation PRIVATE $<$<CONFIG:Debug>:${GRPHX_FAST_OPTIONS}>)

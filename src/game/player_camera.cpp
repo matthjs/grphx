@@ -17,19 +17,21 @@ void PlayerCamera::look(float mouseDeltaX, float mouseDeltaY)
         std::clamp(d_pitchDegrees - mouseDeltaY * d_settings.lookSensitivity, -80.0f, 70.0f);
 }
 
-void PlayerCamera::adjustHeight(float mouseDeltaY)
+void PlayerCamera::pan(float mouseDeltaX, float mouseDeltaY)
 {
-    setHeightOffset(d_heightOffset - mouseDeltaY * d_settings.heightSensitivity);
+    setPan(d_pan + glm::vec2(mouseDeltaX, -mouseDeltaY) * d_settings.panSensitivity);
 }
 
-void PlayerCamera::resetHeight()
+void PlayerCamera::resetPan()
 {
-    setHeightOffset(0.0f);
+    setPan(glm::vec2(0.0f));
 }
 
-void PlayerCamera::setHeightOffset(float offset)
+void PlayerCamera::setPan(glm::vec2 const &offset)
 {
-    d_heightOffset = std::clamp(offset, d_settings.minHeightOffset, d_settings.maxHeightOffset);
+    d_pan = {
+        std::clamp(offset.x, -d_settings.maxPanSideways, d_settings.maxPanSideways),
+        std::clamp(offset.y, d_settings.minPanHeight, d_settings.maxPanHeight)};
 }
 
 void PlayerCamera::turn(float yawDegrees)
@@ -41,7 +43,7 @@ namespace
 {
 
 constexpr float kFirstPersonDistance = 0.6f; // below this the camera is inside the head
-constexpr float kSnapToFirstPerson = 0.9f;   // zooming in past this goes all the way
+constexpr float kSnapToFirstPerson = 0.7f;   // zooming in past this goes all the way
 
 } // namespace
 
@@ -87,10 +89,9 @@ void PlayerCamera::update(
 
     // The pivot slides from the third-person look-at point to eye height as the camera closes in.
     float const closeness = 1.0f - std::clamp(d_distance / 1.5f, 0.0f, 1.0f);
-    // The height offset is a third-person control: it fades out as the camera reaches the head.
-    d_smoothedHeightOffset =
-        glm::mix(d_smoothedHeightOffset, d_heightOffset, smoothingFactor(12.0f, dt));
-    float const heightOffset = d_smoothedHeightOffset * (1.0f - closeness);
+    // The pan is a third-person control: it fades out as the camera reaches the head.
+    d_smoothedPan = glm::mix(d_smoothedPan, d_pan, smoothingFactor(12.0f, dt));
+    glm::vec2 const pan = d_smoothedPan * (1.0f - closeness);
     float const pivotHeight = glm::mix(d_settings.targetHeight, d_settings.eyeHeight, closeness) *
         (1.0f - 0.4f * player.slideAmount());
 
@@ -118,27 +119,33 @@ void PlayerCamera::update(
         d_settings.fovDegrees + d_settings.speedFovBoost * speedFraction * speedFraction,
         smoothingFactor(4.0f, dt));
 
-    // Pull the camera in when something is between it and the player. The height offset is
-    // part of the ray, so a raised or lowered camera still cannot enter terrain or objects.
+    // The pan slides the pivot along the camera's horizontal right and world up, so it moves the
+    // camera without turning it. A ray keeps the panned pivot out of terrain and objects.
     glm::vec3 const forward = directionFromAngles(d_yawDegrees, d_pitchDegrees);
-    glm::vec3 const desired =
-        d_smoothedTarget - forward * d_distance + glm::vec3(0.0f, heightOffset, 0.0f);
-    glm::vec3 position = d_smoothedTarget;
-    glm::vec3 const toCamera = desired - d_smoothedTarget;
-    float const length = glm::length(toCamera);
-    if (length > 1e-4f)
+    glm::vec3 const right = glm::normalize(glm::vec3(-forward.z, 0.0f, forward.x));
+    glm::vec3 const toPivot = right * pan.x + glm::vec3(0.0f, pan.y, 0.0f);
+    glm::vec3 pivot = d_smoothedTarget;
+    float const panLength = glm::length(toPivot);
+    if (panLength > 1e-4f)
     {
-        float const hit = physics.raycast(d_smoothedTarget, desired);
-        position += toCamera / length * std::max(0.0f, length * hit - 0.25f);
-        // Once the ground stops a lowered camera, stop the offset too. Otherwise further input
-        // winds it past the ground, and raising the camera does nothing until that unwinds.
-        if (hit < 1.0f and d_heightOffset < d_smoothedHeightOffset)
-            d_heightOffset = d_smoothedHeightOffset;
+        float const hit = physics.raycast(d_smoothedTarget, d_smoothedTarget + toPivot);
+        pivot += toPivot / panLength * std::max(0.0f, panLength * hit - 0.25f);
+        // Once something stops the pan, stop the input too. Otherwise further input winds it
+        // past the obstacle, and panning back does nothing until that unwinds.
+        if (hit < 1.0f)
+            for (glm::length_t axis = 0; axis < 2; ++axis)
+                if (std::abs(d_pan[axis]) > std::abs(d_smoothedPan[axis]))
+                    d_pan[axis] = d_smoothedPan[axis];
     }
 
-    // Third person aims at the player so raising the camera looks down; first person looks
-    // along the view direction from the head.
-    glm::vec3 const focus = glm::mix(d_smoothedTarget, position + forward, closeness);
+    // Pull the camera in when something is between it and the pivot.
+    glm::vec3 position = pivot;
+    if (d_distance > 1e-4f)
+    {
+        float const hit = physics.raycast(pivot, pivot - forward * d_distance);
+        position -= forward * std::max(0.0f, d_distance * hit - 0.25f);
+    }
+    glm::vec3 const focus = position + forward;
 
     d_view = {
         position,

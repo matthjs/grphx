@@ -1,12 +1,29 @@
 // Animated characters: each vertex is moved by up to 4 joint matrices (linear blend skinning).
 import common;
+import environment_map;
 import lighting;
 import retro;
+
+// A vertex as stored, 48 bytes (see gfx/vertex_packing.hpp for the layout).
+struct PackedSkinnedVertex
+{
+    uint4 a;
+    uint4 b;
+    uint4 c;
+};
+// Expression offsets as half floats, only for the vertices that have them.
+struct PackedMorph
+{
+    uint4 a;
+    uint4 b;
+};
+static const uint kNoMorph = 0xffffffff;
 
 struct SkinnedPush
 {
     SceneData* scene;
-    SkinnedVertex* vertices;
+    PackedSkinnedVertex* vertices;
+    PackedMorph* morphs;
     float4x4* joints;         // this draw's skinning matrices
     float4x4* previousJoints; // the same, last frame (for motion vectors)
     DrawTransforms* transforms; // this draw's
@@ -33,6 +50,71 @@ struct VSOut
     float4 retroSpecular : COLOR2; // rgb: specular, a: fog
 };
 
+struct SkinnedVertex
+{
+    float3 position;
+    float3 normal;
+    float4 color;
+    uint4 joints;
+    float4 weights;
+    float2 uv;
+    uint texture; // 1 + bindless index, 0 = untextured
+    float cutoff;
+    float3 blinkPosition;
+    float3 blinkNormal;
+    float3 relaxedPosition;
+    float3 mouthPosition;  // with the mouth open ("aa")
+    float2 tissueWeights; // left, right: how much the tissue offset moves this vertex
+};
+
+float4 unorm8x4(uint packed)
+{
+    return float4(uint4(packed, packed >> 8, packed >> 16, packed >> 24) & 0xff) / 255.0;
+}
+
+float2 halves(uint packed)
+{
+    return unpackHalf2x16ToFloat(packed); // GLSL.std.450: no 16-bit shader features needed
+}
+
+SkinnedVertex loadVertex(uint vertexId)
+{
+    PackedSkinnedVertex packed = push.vertices[vertexId];
+    SkinnedVertex v;
+    v.position = asfloat(packed.a.xyz);
+    v.normal = octahedralDecode(float2(packed.a.w & 0xffff, packed.a.w >> 16) / 65535.0);
+    float4 color = unorm8x4(packed.b.x);
+    float3 low = color.rgb / 12.92; // sRGB-encoded, so 8 bits are enough in the darks
+    float3 high = pow((color.rgb + 0.055) / 1.055, 2.4);
+    v.color = float4(select(color.rgb <= 0.04045, low, high), color.a);
+    v.weights = unorm8x4(packed.b.y);
+    v.joints = uint4(packed.b.z & 0xffff, packed.b.z >> 16, packed.b.w & 0xffff, packed.b.w >> 16);
+    v.uv = asfloat(packed.c.xy);
+    v.texture = packed.c.z & 0xffff;
+    v.cutoff = float((packed.c.z >> 16) & 0xff) / 255.0;
+    v.blinkPosition = float3(0.0);
+    v.blinkNormal = float3(0.0);
+    v.relaxedPosition = float3(0.0);
+    v.mouthPosition = float3(0.0);
+    v.tissueWeights = float2(0.0);
+    if (packed.c.w != kNoMorph)
+    {
+        PackedMorph morph = push.morphs[packed.c.w];
+        float2 h0 = halves(morph.a.x);
+        float2 h1 = halves(morph.a.y);
+        float2 h2 = halves(morph.a.z);
+        float2 h3 = halves(morph.a.w);
+        float2 h4 = halves(morph.b.x);
+        float2 h5 = halves(morph.b.y);
+        v.blinkPosition = float3(h0, h1.x);
+        v.blinkNormal = float3(h1.y, h2);
+        v.relaxedPosition = float3(h3, h4.x);
+        v.mouthPosition = float3(h4.y, h5);
+        v.tissueWeights = halves(morph.b.z);
+    }
+    return v;
+}
+
 float4x4 skinMatrix(float4x4 *joints, SkinnedVertex v)
 {
     return joints[v.joints.x] * v.weights.x + joints[v.joints.y] * v.weights.y
@@ -42,34 +124,33 @@ float4x4 skinMatrix(float4x4 *joints, SkinnedVertex v)
 [shader("vertex")]
 VSOut vertexMain(uint vertexId : SV_VertexID)
 {
-    SkinnedVertex v = push.vertices[vertexId];
+    SkinnedVertex v = loadVertex(vertexId);
     SceneData scene = push.scene[0];
     DrawTransforms transforms = push.transforms[0];
 
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
     float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
-    float3 position = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
-        v.relaxedPosition.xyz * transforms.expression.z + v.mouthPosition.xyz * transforms.mouth.x;
-    float3 previousPosition = v.position.xyz + v.blinkPosition.xyz * transforms.expression.y +
-        v.relaxedPosition.xyz * transforms.expression.w + v.mouthPosition.xyz * transforms.mouth.y;
+    float3 position = v.position + v.blinkPosition * transforms.expression.x +
+        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x;
+    float3 previousPosition = v.position + v.blinkPosition * transforms.expression.y +
+        v.relaxedPosition * transforms.expression.w + v.mouthPosition * transforms.mouth.y;
     float4 worldPos = mul(world, float4(position, 1.0));
-    float2 tissueWeights = float2(v.blinkPosition.w, v.relaxedPosition.w);
-    worldPos.y += dot(tissueWeights, transforms.tissueOffset.xy);
+    worldPos.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
     float4 previousWorld = mul(previous, float4(previousPosition, 1.0));
-    previousWorld.y += dot(tissueWeights, transforms.tissueOffset.zw);
+    previousWorld.y += dot(v.tissueWeights, transforms.tissueOffset.zw);
     VSOut output;
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
     output.currentClip = mul(scene.viewProjNoJitter, worldPos);
     output.previousClip =
         mul(scene.previousViewProj, previousWorld);
-    float3 normal = v.normal.xyz + v.blinkNormal.xyz * transforms.expression.x;
+    float3 normal = v.normal + v.blinkNormal * transforms.expression.x;
     output.normal = mul(world, float4(normal, 0.0)).xyz;
     output.color = v.color;
-    output.uv = v.texcoord.xy;
-    output.texture = uint(v.texcoord.z);
-    output.cutoff = v.texcoord.w;
+    output.uv = v.uv;
+    output.texture = v.texture;
+    output.cutoff = v.cutoff;
     output.retroDiffuse = float3(0.0);
     output.retroSpecular = float4(0.0);
     if (scene.characterShadingStyle == kRetroStyle)
@@ -122,12 +203,12 @@ SceneOutput shade(VSOut input)
 [shader("vertex")]
 float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
-    SkinnedVertex v = push.vertices[vertexId];
+    SkinnedVertex v = loadVertex(vertexId);
     DrawTransforms transforms = push.transforms[0];
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
-    float3 local = v.position.xyz + v.blinkPosition.xyz * transforms.expression.x +
-        v.relaxedPosition.xyz * transforms.expression.z + v.mouthPosition.xyz * transforms.mouth.x;
+    float3 local = v.position + v.blinkPosition * transforms.expression.x +
+        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x;
     float4 position = mul(world, float4(local, 1.0));
-    position.y += dot(float2(v.blinkPosition.w, v.relaxedPosition.w), transforms.tissueOffset.xy);
+    position.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
     return mul(push.scene[0].shadowViewProj[push.cascade], position);
 }

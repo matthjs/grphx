@@ -114,6 +114,20 @@ linear light rather than in sRGB so that smaller levels don't darken. The result
 keyed by a hash of the image file, and later loads read the blocks directly without decoding the
 image.
 
+**Vertex compression.** On the CPU a character's vertex is 160 bytes of plain floats, which is easy
+to edit while loading. On upload it is packed to 48 bytes (`gfx/vertex_packing.*`), as shipped games
+do:
+- the position stays 32-bit float, as do the UVs, which can tile beyond 0..1;
+- the normal is octahedral-mapped to two 16-bit values (the same mapping as the environment map);
+- the colour is 8 bits per channel, sRGB-encoded so dark tints keep their precision;
+- the joint weights are 8 bits each, rounded so that they still sum to exactly 255;
+- the joint indices are 16 bits each.
+
+Expression offsets (blink, relaxed face, open mouth) and the tissue weights are half floats in a
+separate buffer, stored only for the few percent of vertices that have them; a vertex holds an
+index into it. The vertex shader unpacks as it reads. Index buffers are 16-bit for meshes with
+at most 65,536 vertices, which is most of the scenery.
+
 ## 2.6 Frustum culling
 
 **Culling** skips objects that can't be visible before they cost GPU time. The camera sees a

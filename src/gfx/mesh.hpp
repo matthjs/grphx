@@ -8,8 +8,8 @@
 namespace grphx::gfx
 {
 
-// Vertex layouts shared with shaders/common.slang. Everything is vec4-sized to keep the GPU layout
-// trivial.
+// A static mesh's vertex, as shaders/common.slang reads it. Everything is vec4-sized to keep the
+// GPU layout trivial.
 struct Vertex
 {
     glm::vec4 position; // w: metallic (PBR shading)
@@ -19,6 +19,8 @@ struct Vertex
     glm::vec4 surface{0.0f};
 };
 
+// An animated character's vertex as loaded and edited on the CPU; the GPU gets it packed into 48
+// bytes (gfx/vertex_packing.hpp).
 struct SkinnedVertex
 {
     glm::vec4  position;

@@ -457,6 +457,11 @@ void DevUI::renderingPanel(DevModeState &state)
         ImGui::SliderFloat("Shadow distance", &s.shadowDistance, 20.0f, 400.0f);
         ImGui::SliderFloat("Shadow softness", &s.shadowSoftness, 0.0f, 4.0f);
         ImGui::Checkbox("Character shadow map", &s.characterShadows);
+        char const *depths[] = {"32-bit float", "16-bit"};
+        int depth = static_cast<int>(s.shadowDepth);
+        if (ImGui::Combo("Shadow depth", &depth, depths, IM_ARRAYSIZE(depths)))
+            s.shadowDepth = static_cast<gfx::ShadowDepth>(depth);
+        ImGui::Checkbox("Stagger far cascades", &s.staggeredCascades);
         ImGui::SliderFloat(
             "Character shadow softness", &s.characterShadowSoftness, 0.0f, 0.03f, "%.3f m");
         ImGui::Checkbox("Ambient occlusion", &s.ambientOcclusion);

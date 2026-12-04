@@ -67,7 +67,7 @@ std::optional<size_t> EmoteWheel::selected() const
     float const angle = std::atan2(d_aim.y, d_aim.x) + glm::half_pi<float>();
     auto const slot =
         static_cast<size_t>(std::lround(angle / kSlotAngle) + static_cast<long>(kSlots)) % kSlots;
-    if (slot >= kEmotes.size())
+    if (slot >= d_emotes.size())
         return std::nullopt;
     return slot;
 }
@@ -86,7 +86,7 @@ void EmoteWheel::draw(float scale) const
 
     for (size_t slot = 0; slot < kSlots; ++slot)
     {
-        bool const filled = slot < kEmotes.size();
+        bool const filled = slot < d_emotes.size();
         ImU32 color = IM_COL32(20, 22, 28, 110); // empty
         if (chosen and *chosen == slot)
             color = IM_COL32(235, 240, 250, 215);
@@ -109,7 +109,7 @@ void EmoteWheel::draw(float scale) const
         }
         if (not filled)
             continue;
-        std::string const label = std::format("{}  {}", slot + 1, kEmotes[slot].name);
+        std::string const label = std::format("{}  {}", slot + 1, d_emotes[slot].name);
         ImVec2 const textSize = ImGui::CalcTextSize(label.c_str());
         ImVec2 const middle = onCircle(center, 0.5f * (inner + outer), slotAngle(slot));
         bool const lit = chosen and *chosen == slot;
@@ -119,12 +119,12 @@ void EmoteWheel::draw(float scale) const
             label.c_str());
     }
 
-    char const *title = chosen ? kEmotes[*chosen].name : "Emotes";
-    ImVec2 const titleSize = ImGui::CalcTextSize(title);
+    std::string const title = chosen ? d_emotes[*chosen].name : "Emotes";
+    ImVec2 const titleSize = ImGui::CalcTextSize(title.c_str());
     draw->AddText(
         {center.x - 0.5f * titleSize.x, center.y - 0.5f * titleSize.y},
         IM_COL32(240, 242, 248, 255),
-        title);
+        title.c_str());
     // Where the mouse points, inside the ring.
     glm::vec2 const pointer = d_aim / kAimReach * (inner - 12.0f * scale);
     draw->AddCircleFilled(

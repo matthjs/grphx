@@ -30,6 +30,8 @@ struct AppOptions
     std::optional<std::filesystem::path> frameLog;
     // Simulated input: the player runs, sprints and jumps on its own (for automated testing).
     bool autopilot = false;
+    // Plays the emote whose name starts with this once the player stands (testing animations).
+    std::optional<std::string> emote;
     // Start next to the landmark (tea table) instead of the spawn point.
     bool       startAtLandmark = false;
     bool       startAtMirror = false;
@@ -63,8 +65,8 @@ struct AppOptions
     bool                passCulling = true;
     bool                fullBarriers = false;
     bool                aliasing = true;
-    // The display (1 = first) to open the window on; defaults to the second display when
-    // present.
+    // The display (1 = first) to open the window on; the primary display when not given (or not
+    // connected).
     std::optional<int> display;
 };
 

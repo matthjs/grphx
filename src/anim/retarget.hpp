@@ -25,6 +25,10 @@ class Retarget
         int target = 0; // node in the target model
         // The target's rest rotation (source space), aligned to the source bone.
         glm::quat restOffset{};
+        // Share of the source bone's rotation this target takes (1 = the whole change).
+        // Spreading one source spine over a target's chest chain keeps clothes from
+        // shearing at one hinge.
+        float weight = 1.0f;
     };
 
     struct FingerRest

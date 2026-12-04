@@ -39,6 +39,23 @@ depth bias at render time (stored depth pushed away, more for surfaces steep to 
 a 3×3 grid of these (**PCF**, percentage-closer filtering). The last 15% of the range fades out.
 The result is multiplied by the cloud shadow (ch. 5).
 
+**Depth format.** The map stores 32-bit float depth by default. The dev panel can switch it to
+16-bit (`ShadowDepth`), which halves its memory (80 MB to 40 MB) and the bandwidth of drawing it.
+The orthographic depth is linear, so 16 bits give steps of a few millimetres over a cascade's
+depth range, and the constant part of the depth bias (counted in steps of the format) covers them.
+GPUs that can't filter 16-bit depth keep 32 bits.
+
+**Staggered updates.** Distant shadows barely change from one frame to the next, so, as many
+open-world engines do, the far cascades are redrawn less often (`shadowLayersDue`): the first
+cascade and the character map every frame, the second every 2nd frame, and the outer two every
+4th frame in turn. That is 2 of the 4 cascades per frame instead of 4. Receivers use the matrix each
+cascade was last drawn with. Where an older cascade no longer reaches a point, the lookup moves on
+to the next, coarser one. A cascade is redrawn at once when the camera has moved more than a
+quarter of its radius away. All of them are redrawn after a frame without shadows, or when the
+shadow distance or the character map setting changes. The cost is that things moving in the far
+cascades show up to 3 frames late, which isn't visible at that distance. The dev panel can turn
+it off.
+
 **Character shadow map.** The first cascade spans several metres, so a texel is about a
 centimetre: too coarse for clothing over a body, where a hem a few centimetres from the leg casts
 a stair-stepped, swimming shadow and the normal offset lets light leak under it. As in many

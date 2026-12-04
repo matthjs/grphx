@@ -4,6 +4,7 @@
 #include "core/paths.hpp"
 #include "gfx/cloud_noise.hpp"
 #include "gfx/pipelines.hpp"
+#include "gfx/vertex_packing.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <stb_image_write.h>
@@ -52,7 +53,8 @@ struct DrawTransforms
     glm::vec4 mouth; // x: this frame, y: last frame; zw unused
 };
 static_assert(sizeof(DrawTransforms) == 176);
-static_assert(sizeof(SkinnedVertex) == 160);
+static_assert(sizeof(PackedSkinnedVertex) == 48);
+static_assert(sizeof(PackedMorph) == 32);
 
 struct MeshPush
 {
@@ -66,6 +68,7 @@ struct SkinnedPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
+    VkDeviceAddress morphs;
     VkDeviceAddress joints;
     VkDeviceAddress previousJoints;
     VkDeviceAddress transforms; // this draw's DrawTransforms
@@ -372,9 +375,20 @@ GrassRingLayout grassRingLayout(GrassRing const &ring, float density)
 struct Cascades
 {
     std::array<glm::mat4, 4> viewProj;
+    std::array<glm::vec4, 4> spheres; // xyz: centre of the slice, w: radius
     glm::vec4                splits;
     glm::vec4                texels;
 };
+
+// Can depth in this format be rendered, then sampled with filtering (comparison sampling)?
+bool filterableDepth(VkPhysicalDevice device, VkFormat format)
+{
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(device, format, &properties);
+    VkFormatFeatureFlags const needed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (properties.optimalTilingFeatures & needed) == needed;
+}
 
 // Rotates world space into the sun's view: it looks along the sunlight.
 glm::mat4 sunRotation(glm::vec3 sunDirection)
@@ -442,6 +456,7 @@ Cascades computeCascades(
             -lightCenter.z + radius);
 
         cascades.viewProj[idx] = projectionLight * lightRotation;
+        cascades.spheres[idx] = glm::vec4(center, radius);
         cascades.splits[static_cast<glm::length_t>(idx)] = sliceEnd;
         cascades.texels[static_cast<glm::length_t>(idx)] = texel;
         sliceStart = sliceEnd;
@@ -748,7 +763,20 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
 
     d_bloomTextures.fill(kInvalidIndex); // registered by createRenderTargets
     d_bloomStorage.fill(kInvalidIndex);
-    createShadowMap();
+    // Shadow map: hardware depth comparison with bilinear filtering, for smooth shadow edges for
+    // free.
+    VkSamplerCreateInfo comparisonInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    comparisonInfo.magFilter = VK_FILTER_LINEAR;
+    comparisonInfo.minFilter = VK_FILTER_LINEAR;
+    comparisonInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    comparisonInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    comparisonInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    comparisonInfo.compareEnable = VK_TRUE;
+    comparisonInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    VK_CHECK(vkCreateSampler(d_context.device(), &comparisonInfo, nullptr, &d_shadowSampler));
+    d_shadowSamplerIndex = d_bindless.addComparisonSampler(d_shadowSampler);
+    d_shadow16 = filterableDepth(context.physicalDevice(), kShadowFormat16);
+    createShadowMap(kDepthFormat);
     createSkyResources();
     createEnvironmentResources();
 
@@ -777,10 +805,8 @@ Renderer::~Renderer()
     d_context.waitIdle();
     destroyPipelines(d_pipelines);
     destroyRenderTargets();
-    for (VkImageView view : d_shadowLayerViews)
-        vkDestroyImageView(d_context.device(), view, nullptr);
+    destroyShadowMap();
     d_context.destroyBuffer(d_waterIndices);
-    d_context.destroyImage(d_shadowMap);
     d_context.destroyImage(d_transmittanceLut);
     d_context.destroyImage(d_skyViewLut);
     d_context.destroyImage(d_cloudShadow);
@@ -795,6 +821,7 @@ Renderer::~Renderer()
     for (GpuMesh &mesh : d_meshes)
     {
         d_context.destroyBuffer(mesh.vertices);
+        d_context.destroyBuffer(mesh.morphs);
         d_context.destroyBuffer(mesh.indices);
     }
     d_context.destroyBuffer(d_grassHeights);
@@ -927,30 +954,46 @@ void Renderer::setLake(Lake const &lake)
     d_waterIndexCount = static_cast<uint32_t>(indices.size());
 }
 
-void Renderer::createShadowMap()
+void Renderer::createShadowMap(VkFormat format)
 {
     d_shadowMap = d_context.createImage(
         {kShadowResolution, kShadowResolution},
-        kDepthFormat,
+        format,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT,
         kShadowLayers);
     for (uint32_t layer = 0; layer != kShadowLayers; ++layer)
         d_shadowLayerViews[layer] =
             d_context.createLayerView(d_shadowMap, VK_IMAGE_ASPECT_DEPTH_BIT, layer);
-    d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view, d_graph.sampledLayout(false));
+    VkImageLayout const sampled = d_graph.sampledLayout(false);
+    if (d_shadowMapIndex == kInvalidIndex)
+        d_shadowMapIndex = d_bindless.addTextureArray(d_shadowMap.view, sampled);
+    else
+        d_bindless.updateTextureArray(d_shadowMapIndex, d_shadowMap.view, sampled);
+    d_shadowFrame = 0; // nothing drawn into it yet
+}
 
-    // Hardware depth comparison with bilinear filtering: smooth shadow edges for free.
-    VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    samplerInfo.magFilter = VK_FILTER_LINEAR;
-    samplerInfo.minFilter = VK_FILTER_LINEAR;
-    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.compareEnable = VK_TRUE;
-    samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-    VK_CHECK(vkCreateSampler(d_context.device(), &samplerInfo, nullptr, &d_shadowSampler));
-    d_shadowSamplerIndex = d_bindless.addComparisonSampler(d_shadowSampler);
+void Renderer::destroyShadowMap()
+{
+    for (VkImageView &view : d_shadowLayerViews)
+    {
+        vkDestroyImageView(d_context.device(), view, nullptr);
+        view = VK_NULL_HANDLE;
+    }
+    d_graph.forget(d_shadowMap.image);
+    d_context.destroyImage(d_shadowMap);
+}
+
+void Renderer::applyShadowDepth(RenderSettings const &settings)
+{
+    VkFormat const format = settings.shadowDepth == ShadowDepth::Unorm16 and d_shadow16
+        ? kShadowFormat16
+        : kDepthFormat;
+    if (format == d_shadowMap.format)
+        return;
+    d_graph.waitIdle();
+    destroyShadowMap();
+    createShadowMap(format);
 }
 
 void Renderer::createSkyResources()
@@ -1230,16 +1273,38 @@ MeshId Renderer::uploadMesh(MeshData const &data)
     mesh.boundsRadius = glm::length(hi - lo) * 0.5f;
 
     // GPU-only memory through a staging copy: the fastest to read on every GPU.
-    size_t const vertexBytes = mesh.skinned ? data.skinnedVertices.size() * sizeof(SkinnedVertex)
-                                            : data.vertices.size() * sizeof(Vertex);
-    void const *vertexData = mesh.skinned ? static_cast<void const *>(data.skinnedVertices.data())
-                                          : static_cast<void const *>(data.vertices.data());
-    mesh.vertices =
-        d_context.createBufferWithData(vertexData, vertexBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    mesh.indices = d_context.createBufferWithData(
-        data.indices.data(),
-        data.indices.size() * sizeof(uint32_t),
-        VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    if (mesh.skinned)
+    {
+        PackedSkinnedMesh const packed = packSkinnedVertices(data.skinnedVertices);
+        mesh.vertices = d_context.createBufferWithData(
+            packed.vertices.data(),
+            packed.vertices.size() * sizeof(PackedSkinnedVertex),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (not packed.morphs.empty())
+            mesh.morphs = d_context.createBufferWithData(
+                packed.morphs.data(),
+                packed.morphs.size() * sizeof(PackedMorph),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    }
+    else
+        mesh.vertices = d_context.createBufferWithData(
+            data.vertices.data(),
+            data.vertices.size() * sizeof(Vertex),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+    size_t const vertexCount = mesh.skinned ? data.skinnedVertices.size() : data.vertices.size();
+    if (vertexCount <= size_t{std::numeric_limits<uint16_t>::max()} + 1)
+    {
+        std::vector<uint16_t> const indices(data.indices.begin(), data.indices.end());
+        mesh.indexType = VK_INDEX_TYPE_UINT16;
+        mesh.indices = d_context.createBufferWithData(
+            indices.data(), indices.size() * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    }
+    else
+        mesh.indices = d_context.createBufferWithData(
+            data.indices.data(),
+            data.indices.size() * sizeof(uint32_t),
+            VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     mesh.indexCount = static_cast<uint32_t>(data.indices.size());
 
     d_meshes.push_back(mesh);
@@ -1379,6 +1444,13 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     fresh.shadowMesh = createGraphicsPipeline(device, layout, shadowDesc);
     shadowDesc.vertex = &(*skinned)[2];
     fresh.shadowSkinned = createGraphicsPipeline(device, layout, shadowDesc);
+    // A 16-bit map: the constant bias, in steps of the format, is then about 1.5 steps of 1/65536
+    // (32-bit float steps are far finer, so there it hardly adds to the slope bias).
+    shadowDesc.depthFormat = kShadowFormat16;
+    shadowDesc.vertex = &(*mesh)[2];
+    fresh.shadowMesh16 = createGraphicsPipeline(device, layout, shadowDesc);
+    shadowDesc.vertex = &(*skinned)[2];
+    fresh.shadowSkinned16 = createGraphicsPipeline(device, layout, shadowDesc);
 
     fresh.grassCulling = createComputePipeline(device, layout, (*grass)[2], "cullMain");
     fresh.transmittanceLut = createComputePipeline(device, layout, (*luts)[0], "transmittanceMain");
@@ -1487,6 +1559,8 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.grassCulling,
           pipelines.shadowMesh,
           pipelines.shadowSkinned,
+          pipelines.shadowMesh16,
+          pipelines.shadowSkinned16,
           pipelines.ambientOcclusion,
           pipelines.ambientOcclusionBitmask,
           pipelines.exposure,
@@ -1544,6 +1618,7 @@ void Renderer::render(FrameInput const &input)
         settings.vsync != d_swapchain->vsync())
         recreateSwapchain(input.windowExtent, settings.vsync);
     applyRenderSize(settings);
+    applyShadowDepth(settings);
 
     auto clock = std::chrono::steady_clock::now();
     ++d_frameNumber;
@@ -1662,7 +1737,8 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
     res.skyIrradiance = image("Sky irradiance", d_skyIrradiance, true);
     res.brdfLut = persistent("BRDF LUT", d_brdfLut.image, VK_IMAGE_LAYOUT_UNDEFINED);
     res.shadowMap = d_graph.importImage(
-        "Shadow map", {.image = d_shadowMap.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+        "Shadow map", // far cascades are kept from earlier frames
+        {.image = d_shadowMap.image, .aspect = VK_IMAGE_ASPECT_DEPTH_BIT, .persistent = true});
     res.hdr = importTransient("HDR", d_hdrTarget, true);
     res.depth = importTransient("Depth", d_depthTarget, false);
     res.indirectDiffuse = importTransient("Indirect diffuse", d_indirectDiffuse, false);
@@ -1802,12 +1878,16 @@ void Renderer::addGeometryPasses(
     FrameResources const &res, Frame const &frame, FrameInput const &input)
 {
     RenderSettings const &settings = *input.settings;
-    bool const retro = retroFrame(settings);
-    if (settings.shadows and not retro)
-        d_graph.addPass("Shadows", PassType::Graphics)
-            .write(res.shadowMap, Access::DepthAttachment)
-            .record([this, &frame, &input](VkCommandBuffer cmd)
+    if (d_shadowLayersDue != 0)
+    {
+        RenderGraph::PassBuilder pass = d_graph.addPass("Shadows", PassType::Graphics);
+        if (d_shadowLayersDue == (1u << kShadowLayers) - 1) // every layer drawn over
+            pass.write(res.shadowMap, Access::DepthAttachment);
+        else // the layers not drawn are kept
+            pass.modify(res.shadowMap, Access::DepthAttachment);
+        pass.record([this, &frame, &input](VkCommandBuffer cmd)
                     { recordShadowPass(cmd, frame, input); });
+    }
 
     bool const grass = settings.grass and d_grassHeights.buffer and frame.grassBlades.buffer;
     if (grass)
@@ -2075,14 +2155,23 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
         settings.sunDirection(),
         settings.shadowDistance,
         static_cast<float>(kShadowResolution));
-    for (size_t idx = 0; idx != kCascadeCount; ++idx)
-        d_shadowViewProj[idx] = cascades.viewProj[idx];
     scene.characterShadow = fitCharacterShadow(input);
+    d_shadowLayersDue = shadowLayersDue(settings, cascades.spheres);
+    for (size_t idx = 0; idx != kCascadeCount; ++idx)
+    {
+        if (not(d_shadowLayersDue & (1u << idx)))
+            continue; // receivers keep using what it was drawn with
+        auto const component = static_cast<glm::length_t>(idx);
+        d_shadowViewProj[idx] = cascades.viewProj[idx];
+        d_cascadeTexels[idx] = cascades.texels[component];
+        d_cascadeSpheres[idx] = cascades.spheres[idx];
+    }
     for (size_t idx = 0; idx != kShadowLayers; ++idx)
         scene.shadowViewProj[idx] = d_shadowViewProj[idx];
     d_viewProj = viewProj;
     scene.cascadeSplits = cascades.splits;
-    scene.cascadeTexels = cascades.texels;
+    scene.cascadeTexels =
+        glm::vec4(d_cascadeTexels[0], d_cascadeTexels[1], d_cascadeTexels[2], d_cascadeTexels[3]);
     scene.shadowParams = {
         settings.shadows ? 1.0f : 0.0f,
         settings.shadowSoftness,
@@ -2390,13 +2479,54 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     scene.waterReflectionDepth = d_waterReflectionDepthTexture;
 }
 
+// The shadow layers to draw this frame. Distant shadows change little from frame to frame, so,
+// as many engines do, the far cascades are redrawn less often: the nearest every frame, the second
+// every 2nd frame, the outer two every 4th in turn. A cascade is redrawn at once when the camera
+// has moved well away from where it was drawn (receivers it no longer reaches use the next one),
+// and all are after anything that changes what they hold.
+uint32_t Renderer::shadowLayersDue(
+    RenderSettings const &settings, std::array<glm::vec4, kCascadeCount> const &spheres)
+{
+    constexpr uint32_t kAllLayers = (1u << kShadowLayers) - 1;
+    if (not settings.shadows or retroFrame(settings))
+        return 0; // no shadow pass
+    bool const fresh = d_shadowFrame == 0 or d_shadowFrame + 1 != d_frameNumber or
+        not settings.staggeredCascades or settings.shadowDistance != d_cascadeDistance or
+        d_characterShadow != d_cascadeCharacterLayer; // characters moved in or out of them
+    d_cascadeDistance = settings.shadowDistance;
+    d_cascadeCharacterLayer = d_characterShadow;
+    if (fresh)
+        return kAllLayers;
+
+    uint64_t const phase = d_frameNumber % 4;
+    uint32_t due = 1u | (1u << kCharacterShadowLayer);
+    if (phase % 2 == 0)
+        due |= 1u << 1;
+    if (phase == 1)
+        due |= 1u << 2;
+    if (phase == 3)
+        due |= 1u << 3;
+    for (size_t idx = 0; idx != kCascadeCount; ++idx)
+    {
+        float const moved =
+            glm::distance(glm::vec3(spheres[idx]), glm::vec3(d_cascadeSpheres[idx]));
+        if (moved > 0.25f * spheres[idx].w)
+            due |= 1u << idx;
+    }
+    return due;
+}
+
 void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
 {
     ZoneScoped;
     d_shadowDraws = 0;
     VkImageLayout const layout = d_graph.layout(d_shadowMap.image);
+    bool const unorm16 = d_shadowMap.format == kShadowFormat16;
+    d_shadowFrame = d_frameNumber; // only now drawn: a frame may end before its passes run
     for (uint32_t layer = 0; layer != kShadowLayers; ++layer)
     {
+        if (not(d_shadowLayersDue & (1u << layer)))
+            continue;
         VkRenderingAttachmentInfo const depth =
             depthAttachment(d_shadowLayerViews[layer], layout, VK_ATTACHMENT_STORE_OP_STORE, 1.0f);
         VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -2409,8 +2539,8 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
             cmd,
             frame,
             input,
-            d_pipelines.shadowMesh,
-            d_pipelines.shadowSkinned,
+            unorm16 ? d_pipelines.shadowMesh16 : d_pipelines.shadowMesh,
+            unorm16 ? d_pipelines.shadowSkinned16 : d_pipelines.shadowSkinned,
             d_shadowViewProj[layer],
             layer);
         vkCmdEndRendering(cmd);
@@ -2581,6 +2711,7 @@ uint32_t Renderer::recordDraws(
             SkinnedPush const push{
                 frame.sceneData.address,
                 mesh.vertices.address,
+                mesh.morphs.address, // 0 without expression offsets (never read then)
                 joints,
                 joints + frame.joints.size / 2, // previous pose in this frame slot
                 transforms,
@@ -2596,7 +2727,7 @@ uint32_t Renderer::recordDraws(
             vkCmdPushConstants(
                 cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         }
-        vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdBindIndexBuffer(cmd, mesh.indices.buffer, 0, mesh.indexType);
         vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
     }
     return drawn;

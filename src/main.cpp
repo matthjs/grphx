@@ -26,6 +26,7 @@ void printUsage()
         "  --frame-log <file.csv> write every frame's timings (CPU steps and GPU)\n"
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
+        "  --emote <name>        play this emote once the player stands (testing)\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
@@ -39,7 +40,7 @@ void printUsage()
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
-        "  --display <n>         open on display n (1 = first, default: second if present)\n"
+        "  --display <n>         open on display n (1 = first; default: the primary display)\n"
         "  --async-compute       run passes marked async on a second queue, if there is one\n"
         "  --no-async-compute    run every pass on the graphics queue\n"
         "  --no-pass-culling     record passes even if nothing uses their results\n"
@@ -128,6 +129,8 @@ try
         }
         else if (arg == "--autopilot")
             options.autopilot = true;
+        else if (arg == "--emote" and hasValue)
+            options.emote = argv[++idx];
         else if (arg == "--debug-view" and hasValue)
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--shading" and hasValue)

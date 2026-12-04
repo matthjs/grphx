@@ -94,14 +94,22 @@ float objectShadow(SceneData scene, float3 worldPos, float3 normal)
     if (depth > range)
         return 1.0;
 
+    // The far cascades are redrawn only every few frames (Renderer::shadowLayersDue), fitted to
+    // where the camera was then: where one no longer reaches, the next, coarser one takes over.
     uint cascade = shadowCascade(scene, depth);
-    float texel = scene.cascadeTexels[cascade];
-    float3 position = worldPos + normal * texel * 1.5;
-    float4 clip = mul(scene.shadowViewProj[cascade], float4(position, 1.0));
-    float3 coord = clip.xyz / clip.w;
-    float2 uv = coord.xy * 0.5 + 0.5;
-    if (any(uv < 0.0) || any(uv > 1.0))
-        return 1.0;
+    float3 coord;
+    float2 uv;
+    for (;; ++cascade)
+    {
+        if (cascade == 4)
+            return 1.0;
+        float3 position = worldPos + normal * scene.cascadeTexels[cascade] * 1.5;
+        float4 clip = mul(scene.shadowViewProj[cascade], float4(position, 1.0));
+        coord = clip.xyz / clip.w;
+        uv = coord.xy * 0.5 + 0.5;
+        if (all(uv >= 0.0) && all(uv <= 1.0))
+            break;
+    }
 
     // 3x3 taps of hardware-filtered comparisons nearby (soft edges); far cascades cover so much
     // per texel that one filtered tap looks the same at a ninth of the cost.
