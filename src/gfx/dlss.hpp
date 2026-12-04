@@ -55,7 +55,7 @@ class Dlss
         VkExtent2D renderExtent(VkExtent2D output, DlssMode mode) const;
         // Makes DLSS ready for these sizes, mode and preset; does nothing if it is already. Waits
         // for the GPU when it has to start over.
-        void prepare(VkExtent2D render, VkExtent2D output, DlssMode mode, DlssPreset preset);
+        bool prepare(VkExtent2D output, DlssMode mode, DlssPreset preset);
         // Records the upscale into `cmd`.
         void evaluate(VkCommandBuffer cmd, DlssFrame const &frame);
 };

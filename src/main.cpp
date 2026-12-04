@@ -39,7 +39,7 @@ void printUsage()
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
-        "  --display <n>         open the window on display n (1 = first)\n"
+        "  --display <n>         open on display n (1 = first, default: second if present)\n"
         "  --async-compute       run passes marked async on a second queue, if there is one\n"
         "  --no-async-compute    run every pass on the graphics queue\n"
         "  --no-pass-culling     record passes even if nothing uses their results\n"

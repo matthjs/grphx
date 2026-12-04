@@ -89,9 +89,9 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-        std::unique_ptr<SkinnedModel> model;
-        std::unique_ptr<Retarget> retarget;
-        std::string error;
+    std::unique_ptr<SkinnedModel> model;
+    std::unique_ptr<Retarget>     retarget;
+    std::string                   error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -101,17 +101,17 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-        std::string name;
-        std::filesystem::path path;        // empty for the mannequin
-        std::optional<SkinnedModel> model; // loaded on first use
-        std::optional<Retarget> retarget;
-        gfx::MeshId mesh = 0;
-        std::string error;                          // why it could not be loaded
-        CharacterLoad load;                         // background load in flight
-        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
-        std::unique_ptr<Retarget> pendingRetarget;
-        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
-        size_t nextImage = 0;
+    std::string                   name;
+    std::filesystem::path         path;            // empty for the mannequin
+    std::optional<SkinnedModel>   model;           // loaded on first use
+    std::optional<Retarget>       retarget;
+    gfx::MeshId                   mesh = 0;
+    std::string                   error;           // why it could not be loaded
+    CharacterLoad                 load;            // background load in flight
+    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
+    std::unique_ptr<Retarget>     pendingRetarget;
+    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
+    size_t                        nextImage = 0;
 };
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
@@ -142,19 +142,27 @@ enum class UploadState
 };
 
 // Starts loading a character on a worker thread; the current appearance stays until it is ready.
-void requestCharacter(CharacterOption &character, SkinnedModel const &mannequin)
+void requestCharacter(
+    CharacterOption &character, SkinnedModel const &mannequin, bool compressTextures)
 {
     if (character.model or character.pendingModel or character.load.valid() or
         not character.error.empty() or character.path.empty())
         return;
     character.load = std::async(
         std::launch::async,
-        [path = character.path,
-         name = character.name,
-         &mannequin] -> std::unique_ptr<CharacterLoadResult>
+        [path = character.path, name = character.name, &mannequin, compressTextures]
+        -> std::unique_ptr<CharacterLoadResult>
         {
+            auto const start = std::chrono::steady_clock::now();
             auto result = std::make_unique<CharacterLoadResult>();
-            std::expected<SkinnedModel, std::string> loaded = loadSkinnedModel(path, 1.6f);
+            std::expected<SkinnedModel, std::string> loaded =
+                loadSkinnedModel(path, 1.6f, compressTextures);
+            log::info(
+                "Loaded {} in {:.0f} ms{}",
+                name,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                    .count(),
+                compressTextures ? " (textures BC7)" : "");
             if (not loaded)
             {
                 result->error = loaded.error();
@@ -247,14 +255,15 @@ void applyWindowMode(SDL_Window *window, WindowMode mode)
         log::warn("Could not change the window mode: {}", SDL_GetError());
 }
 
-// The display to open the window on: the requested one (1 = first) if it exists, else the primary.
+// Prefer the second display when present. An explicit selection takes precedence.
 SDL_DisplayID chooseDisplay(std::optional<int> requested)
 {
     int count = 0;
     SDL_DisplayID *displays = SDL_GetDisplays(&count);
     SDL_DisplayID chosen = SDL_GetPrimaryDisplay();
-    if (displays and requested and *requested >= 1 and *requested <= count)
-        chosen = displays[*requested - 1];
+    int const index = requested.value_or(2);
+    if (displays and index >= 1 and index <= count)
+        chosen = displays[index - 1];
     else if (requested)
         log::warn(
             "Display {} not found ({} connected); using the primary display", *requested, count);
@@ -289,10 +298,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-        std::array<double, 6> d_totals{};
-        double d_worstFrame = 0.0;
-        uint64_t d_start = 0;
-        uint64_t d_frames = 0;
+    std::array<double, 6> d_totals{};
+    double                d_worstFrame = 0.0;
+    uint64_t              d_start = 0;
+    uint64_t              d_frames = 0;
 
     public:
         enum Section : size_t
@@ -315,10 +324,11 @@ class CpuProfile
         }
         void addFrame(double ms)
         {
+            ++d_frames;
             d_totals[Frame] += ms;
             d_worstFrame = std::max(d_worstFrame, ms);
         }
-        void countFrame() { ++d_frames; }
+
         void log() const
         {
             char const *names[] = {"player", "physics", "animation", "dev ui", "render", "frame"};
@@ -337,7 +347,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -463,7 +473,8 @@ int run(AppOptions const &options)
                         applyCharacter(idx);
                     else
                     {
-                        requestCharacter(characters[idx], characterModel);
+                        requestCharacter(
+                            characters[idx], characterModel, renderer.compressedTextures());
                         requestedCharacter = idx;
                     }
                     break;
@@ -606,7 +617,10 @@ int run(AppOptions const &options)
                                     applyCharacter(idx);
                                 else if (character.error.empty())
                                 {
-                                    requestCharacter(characters[idx], characterModel);
+                                    requestCharacter(
+                                        characters[idx],
+                                        characterModel,
+                                        renderer.compressedTextures());
                                     requestedCharacter = idx;
                                 }
                             }
@@ -771,6 +785,7 @@ int run(AppOptions const &options)
         while (running)
         {
             ZoneScopedN("Frame");
+            uint64_t const frameStart = SDL_GetTicksNS();
 
             // --- Events ---
             float mouseDx = 0.0f;
@@ -1168,9 +1183,10 @@ int run(AppOptions const &options)
                     frameLog << ',' << step.milliseconds;
                 frameLog << ',' << renderer.gpuFrameMs() << '\n';
             }
-            if (frame > 2) // the first frames include waiting for the initial shader compile
-                cpuProfile.addFrame(rawSeconds * 1000.0);
-            cpuProfile.countFrame();
+            if (frame <= 2) // exclude initial shader compilation from every section
+                cpuProfile = {};
+            else
+                cpuProfile.addFrame(static_cast<double>(SDL_GetTicksNS() - frameStart) * 1e-6);
             FrameMark;
 
             if (lastFrame)

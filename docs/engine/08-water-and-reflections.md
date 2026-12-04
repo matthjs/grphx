@@ -201,6 +201,10 @@ Bodies in the water (player, balls) push the surface down over their cross-secti
 faster they move. As they move on, the surface springs back and leaves a wake. The edges absorb
 outgoing waves so nothing reflects back.
 
+Only the water shader reads the waves and ripples, so neither is simulated while the lake is out
+of view. The ripples then pause, and they resume without a long step or a jump in the bodies'
+speeds.
+
 ## 8.4 Water shading (`water.slang`)
 
 ![The lake](images/lake.jpg)

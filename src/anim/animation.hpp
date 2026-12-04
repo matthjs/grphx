@@ -78,9 +78,10 @@ struct SkinnedModel
     int findClip(std::string_view name) const;
 };
 
-// Loads a glTF / GLB / VRM character with its textures and humanoid bones.
-std::expected<SkinnedModel, std::string>
-loadSkinnedModel(std::filesystem::path const &path, float targetHeight);
+// Loads a glTF / GLB / VRM character with its textures and humanoid bones. With
+// `compressTextures` the textures come as BC7 mip chains (see gfx/texture_compression.hpp).
+std::expected<SkinnedModel, std::string> loadSkinnedModel(
+    std::filesystem::path const &path, float targetHeight, bool compressTextures = false);
 // A glTF motion library can contain just an animated skeleton.
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path);
 // Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).

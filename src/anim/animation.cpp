@@ -4,6 +4,7 @@
 #include "anim/garment_layers.hpp"
 #include "anim/spring_bones.hpp"
 #include "core/log.hpp"
+#include "gfx/texture_compression.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
@@ -49,9 +50,8 @@ template <class T> std::vector<T> readAccessor(fastgltf::Asset const &asset, siz
     return result;
 }
 
-// Decodes a PNG / JPEG image embedded in (or loaded alongside) the glTF file.
-std::optional<gfx::ImageData>
-decodeImage(fastgltf::Asset const &asset, fastgltf::Image const &image)
+// The encoded file (PNG, JPEG) of an image embedded in (or loaded alongside) the glTF file.
+std::span<std::byte const> imageFile(fastgltf::Asset const &asset, fastgltf::Image const &image)
 {
     std::span<std::byte const> bytes;
     std::visit(
@@ -63,9 +63,13 @@ decodeImage(fastgltf::Asset const &asset, fastgltf::Image const &image)
             [&](fastgltf::sources::Vector const &vector) { bytes = vector.bytes; },
             [](auto const &) {}},
         image.data);
+    return bytes;
+}
+
+std::optional<gfx::ImageData> decodeImage(std::span<std::byte const> bytes)
+{
     if (bytes.empty())
         return std::nullopt;
-
     int width = 0;
     int height = 0;
     int channels = 0;
@@ -79,11 +83,20 @@ decodeImage(fastgltf::Asset const &asset, fastgltf::Image const &image)
     if (not pixels)
         return std::nullopt;
     gfx::ImageData result{
-        static_cast<uint32_t>(width),
-        static_cast<uint32_t>(height),
-        std::vector<uint8_t>(pixels, pixels + static_cast<size_t>(width) * height * 4)};
+        .width = static_cast<uint32_t>(width),
+        .height = static_cast<uint32_t>(height),
+        .rgba = std::vector<uint8_t>(pixels, pixels + static_cast<size_t>(width) * height * 4)};
     stbi_image_free(pixels);
     return result;
+}
+
+std::optional<gfx::ImageData> loadImage(std::span<std::byte const> file, bool compress)
+{
+    if (not compress)
+        return decodeImage(file);
+    if (file.empty())
+        return std::nullopt;
+    return gfx::compressedTexture(file, [file] { return decodeImage(file); });
 }
 
 // Without a VRM table, recognise the usual bone names (VRoid, Mixamo, Blender rigify-style).
@@ -210,7 +223,7 @@ glm::vec4 &expressionOffset(gfx::SkinnedVertex &vertex, Expression expression)
 }
 
 std::expected<SkinnedModel, std::string>
-loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
+loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bool compressTextures)
 {
     auto data = fastgltf::GltfDataBuffer::FromPath(path);
     if (data.error() != fastgltf::Error::None)
@@ -240,7 +253,8 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
     std::vector<int> imageSlot(asset.images.size(), -1); // image -> index in model.images
     for (size_t idx = 0; idx != asset.images.size(); ++idx)
     {
-        std::optional<gfx::ImageData> image = decodeImage(asset, asset.images[idx]);
+        std::optional<gfx::ImageData> image =
+            loadImage(imageFile(asset, asset.images[idx]), compressTextures);
         if (not image)
             continue;
         imageSlot[idx] = static_cast<int>(model.images.size());
@@ -529,14 +543,14 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight)
 } // namespace
 
 std::expected<SkinnedModel, std::string>
-loadSkinnedModel(std::filesystem::path const &path, float targetHeight)
+loadSkinnedModel(std::filesystem::path const &path, float targetHeight, bool compressTextures)
 {
-    return loadRig(path, targetHeight);
+    return loadRig(path, targetHeight, compressTextures);
 }
 
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path)
 {
-    return loadRig(path, std::nullopt);
+    return loadRig(path, std::nullopt, false);
 }
 
 void fitToHeight(SkinnedModel &model, float targetHeight)

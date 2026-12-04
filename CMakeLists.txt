@@ -23,10 +23,10 @@ include(Format)
 
 # Debug builds keep most of the game unoptimised for debugging, but the per-frame character
 # simulation (skinning, spring bones, cloth) runs thousands of small vector operations a frame and
-# is tens of times slower unoptimised: Fern's cloth alone took 40 ms a step. Build that part
-# optimised in every configuration. The debug flags move from the directory defaults onto the
-# game target, so no source file gets conflicting optimisation options. (Dependencies were
-# configured above and keep their own flags.)
+# is tens of times slower unoptimised: Fern's cloth alone took 40 ms a step. Build that part, and
+# the texture compression, optimised in every configuration. The debug flags move from the
+# directory defaults onto the game target, so no source file gets conflicting optimisation
+# options. (Dependencies were configured above and keep their own flags.)
 if(MSVC)
     foreach(flag /RTC1 /Od /Ob0)
         string(REPLACE "${flag}" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
@@ -57,16 +57,25 @@ function(grphx_configure target)
     endif()
 endfunction()
 
+# The BC7 encoder compresses whole textures while a character loads: optimised as well.
+add_library(bc7enc STATIC ${bc7enc_SOURCE_DIR}/bc7enc.cpp)
+target_include_directories(bc7enc SYSTEM PUBLIC ${bc7enc_SOURCE_DIR})
+target_compile_options(bc7enc PRIVATE
+    $<$<CONFIG:Debug>:${GRPHX_FAST_OPTIONS}> $<IF:$<CXX_COMPILER_ID:MSVC>,/W0,-w>)
+
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
     src/anim/garment_layers.cpp
     src/anim/spring_bones.cpp
     src/anim/vrm.cpp
+    src/core/cache.cpp
+    src/core/hash.cpp
+    src/gfx/texture_compression.cpp
 )
 grphx_configure(grphx_simulation)
 target_compile_options(grphx_simulation PRIVATE $<$<CONFIG:Debug>:${GRPHX_FAST_OPTIONS}>)
-target_link_libraries(grphx_simulation PUBLIC glm::glm fastgltf::fastgltf stb)
+target_link_libraries(grphx_simulation PUBLIC glm::glm fastgltf::fastgltf stb bc7enc)
 if(TARGET fastgltf::simdjson)
     target_link_libraries(grphx_simulation PRIVATE fastgltf::simdjson)
 else()

@@ -188,12 +188,6 @@ bool retroFrame(RenderSettings const &settings)
     return settings.shadingStyle == ShadingStyle::Retro;
 }
 
-// Retro keeps its aliased edges: they belong to the 90s look.
-bool taaEnabled(RenderSettings const &settings)
-{
-    return settings.antiAliasing == AntiAliasing::Taa and not retroFrame(settings);
-}
-
 // Element `index` (from 1) of the Halton sequence in `base`: points that cover [0, 1) evenly
 // however many are taken, so the jitter samples a pixel evenly within a few frames.
 float halton(uint32_t index, uint32_t base)
@@ -757,7 +751,6 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     createShadowMap();
     createSkyResources();
     createEnvironmentResources();
-    createRenderTargets(scaledExtent());
 
     // Compiles in the background; the first frame waits for it (see render()).
     requestShaderReload();
@@ -834,7 +827,7 @@ void Renderer::setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize)
     d_mirrorMesh = glass;
     d_mirrorCenter = center;
     d_mirrorHalfSize = halfSize;
-    if (not first)
+    if (not first or d_renderExtent.width == 0)
         return;
     // Its targets are frame-local images like the others: create them all again.
     d_graph.waitIdle();
@@ -1047,28 +1040,33 @@ VkExtent2D Renderer::scaledExtent() const
     return {scaled(window.width), scaled(window.height)};
 }
 
-bool Renderer::dlssEnabled(RenderSettings const &settings) const
+bool Renderer::taaEnabled(RenderSettings const &settings) const
 {
-    return settings.antiAliasing == AntiAliasing::Dlss and d_dlss.available() and
-        not retroFrame(settings);
+    return not retroFrame(settings) and
+        (settings.antiAliasing == AntiAliasing::Taa or
+         (settings.antiAliasing == AntiAliasing::Dlss and not d_dlssMode));
 }
 
 void Renderer::applyRenderSize(RenderSettings const &settings)
 {
-    std::optional<DlssMode> const dlssMode =
-        dlssEnabled(settings) ? std::optional(settings.dlssMode) : std::nullopt;
+    std::optional<DlssMode> dlssMode;
+    if (settings.antiAliasing == AntiAliasing::Dlss and not retroFrame(settings) and
+        d_dlss.prepare(d_swapchain->extent(), settings.dlssMode, settings.dlssPreset))
+        dlssMode = settings.dlssMode;
     float const renderScale =
         dlssMode ? 1.0f : std::clamp(settings.renderScale, kMinRenderScale, 1.0f);
-    if (renderScale != d_renderScale or dlssMode != d_dlssMode) // the targets change size
+    if (d_renderExtent.width == 0 or renderScale != d_renderScale or
+        dlssMode != d_dlssMode) // the targets change size
     {
         d_renderScale = renderScale;
         d_dlssMode = dlssMode;
-        d_graph.waitIdle();
-        destroyRenderTargets();
+        if (d_renderExtent.width != 0)
+        {
+            d_graph.waitIdle();
+            destroyRenderTargets();
+        }
         createRenderTargets(scaledExtent());
     }
-    if (dlssMode) // starts DLSS over if the sizes, mode or preset changed
-        d_dlss.prepare(d_renderExtent, d_swapchain->extent(), *dlssMode, settings.dlssPreset);
 }
 
 void Renderer::createRenderTargets(VkExtent2D extent)
@@ -1175,6 +1173,9 @@ void Renderer::createRenderTargets(VkExtent2D extent)
 
 void Renderer::destroyRenderTargets()
 {
+    if (d_renderExtent.width == 0)
+        return;
+    d_renderExtent = {};
     for (Image const *image :
          {&d_hdrTarget,
           &d_indirectDiffuse,
@@ -1247,8 +1248,10 @@ MeshId Renderer::uploadMesh(MeshData const &data)
 
 uint32_t Renderer::uploadTexture(ImageData const &image)
 {
-    Image texture = d_context.createMipmappedTexture(
-        {image.width, image.height}, VK_FORMAT_R8G8B8A8_SRGB, image.rgba.data());
+    Image texture = image.bc7.empty()
+        ? d_context.createMipmappedTexture(
+              {image.width, image.height}, VK_FORMAT_R8G8B8A8_SRGB, image.rgba.data())
+        : d_context.createBc7Texture({image.width, image.height}, image.mipLevels, image.bc7);
     uint32_t const index = d_bindless.addTexture(texture.view);
     d_textures.push_back(texture);
     return index;
@@ -1460,6 +1463,7 @@ void Renderer::collectShaderReload(bool wait)
         d_context.waitIdle(); // old pipelines may still be in use by frames in flight
         destroyPipelines(d_pipelines);
         d_pipelines = *result;
+        d_transmittanceStale = true;
         d_brdfLutStale = true; // the BRDF table's shader may have changed
         d_shaderError.clear();
         log::info("Shaders compiled in {:.0f} ms", lap(d_reloadStarted));
@@ -1517,7 +1521,6 @@ void Renderer::recreateSwapchain(VkExtent2D extent, bool vsync)
     VkFormat const oldFormat = d_swapchain->format();
     d_swapchain->recreate(extent, vsync);
     destroyRenderTargets();
-    createRenderTargets(scaledExtent());
     if (d_swapchain->format() != oldFormat)
     {
         requestShaderReload(); // the present pipeline depends on the swapchain format
@@ -1591,6 +1594,8 @@ void Renderer::render(FrameInput const &input)
     d_graph.execute();
     d_cpuTimings[3].milliseconds = lap(clock);
 
+    VkExtent2D const capturedExtent = d_swapchain->extent();
+    VkFormat const capturedFormat = d_swapchain->format();
     present(imageIndex, input);
     d_cpuTimings[4].milliseconds = lap(clock);
     if (acquire == VK_SUBOPTIMAL_KHR)
@@ -1599,7 +1604,7 @@ void Renderer::render(FrameInput const &input)
     if (input.capturePath)
     {
         d_graph.waitIdle();
-        writePng(*input.capturePath, d_swapchain->extent(), d_swapchain->format());
+        writePng(*input.capturePath, capturedExtent, capturedFormat);
     }
 }
 
@@ -1642,7 +1647,8 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
             name, {.image = target, .storage = true, .persistent = true, .initialLayout = initial});
     };
     FrameResources res;
-    res.transmittance = image("Transmittance LUT", d_transmittanceLut, true);
+    res.transmittance =
+        persistent("Transmittance LUT", d_transmittanceLut.image, VK_IMAGE_LAYOUT_UNDEFINED);
     res.skyView = image("Sky view LUT", d_skyViewLut, true);
     res.clouds = image("Clouds", d_cloudTarget, true);
     res.cloudShadow = image("Cloud shadow", d_cloudShadow, true);
@@ -1667,7 +1673,7 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
     res.sceneCopy = importTransient("Scene copy", d_sceneCopy, false);
     res.motion = importTransient("Motion", d_motionTarget, false);
     res.resolved = res.hdr;
-    if (dlssEnabled(settings))
+    if (d_dlssMode)
         res.resolved =
             d_graph.importImage("DLSS output", {.image = d_upscaled.image, .storage = true});
     else if (taaEnabled(settings))
@@ -1740,11 +1746,20 @@ void Renderer::readSceneInputs(
 void Renderer::addSkyPasses(FrameResources const &res, Frame const &frame, FrameInput const &input)
 {
     RenderSettings const &settings = *input.settings;
-    d_graph.addPass("Atmosphere LUTs", PassType::Compute)
-        .write(res.transmittance, Access::StorageWrite)
-        .write(res.skyView, Access::StorageWrite)
+    RenderGraph::PassBuilder atmosphere = d_graph.addPass("Atmosphere LUTs", PassType::Compute);
+    // On separate queue families a full overwrite avoids returning the previous frame's LUT
+    // from graphics to compute. That transfer costs an extra submission.
+    bool const rebuildTransmittance = d_transmittanceStale or
+        (d_graph.options().asyncCompute and d_context.computeQueue() != VK_NULL_HANDLE and
+         d_context.computeQueueFamily() != d_context.graphicsQueueFamily());
+    if (rebuildTransmittance)
+        atmosphere.write(res.transmittance, Access::StorageWrite);
+    else
+        atmosphere.read(res.transmittance, Access::Sampled);
+    atmosphere.write(res.skyView, Access::StorageWrite)
         .async()
-        .record([this, &frame](VkCommandBuffer cmd) { recordAtmosphere(cmd, frame); });
+        .record([this, &frame, rebuildTransmittance](VkCommandBuffer cmd)
+                { recordAtmosphere(cmd, frame, rebuildTransmittance); });
 
     RenderGraph::PassBuilder clouds = d_graph.addPass("Clouds", PassType::Compute);
     clouds.read(res.transmittance, Access::Sampled)
@@ -1908,14 +1923,12 @@ void Renderer::addLightingPasses(
     if (ao)
         indirect.read(res.ao, Access::Sampled);
 
-    if (not d_hasLake or not settings.water)
+    if (not d_hasLake or not settings.water or (not d_waterVisible and not d_cameraUnderwater))
         return;
     RenderGraph::PassBuilder waves = d_graph.addPass("Waves", PassType::Compute);
     for (ImageHandle const wave : res.waves) // written, and the lower mips by blits
         waves.modify(wave, Access::StorageReadWrite).modify(wave, Access::TransferWrite);
     waves.record([this](VkCommandBuffer cmd) { d_waves.record(cmd, d_pipelines.waves); });
-    if (not d_waterVisible and not d_cameraUnderwater)
-        return;
 
     // The water refracts the finished scene, so it reads a copy of the image it draws into.
     d_graph.addPass("Scene copy", PassType::Transfer)
@@ -1950,12 +1963,13 @@ void Renderer::addOutputPasses(
             .write(res.resolved, Access::StorageWrite)
             .record([this, &frame, &settings](VkCommandBuffer cmd)
                     { recordTaa(cmd, frame, settings); });
-    if (dlssEnabled(settings))
+    if (d_dlssMode)
         d_graph.addPass("DLSS", PassType::Compute)
             .read(res.hdr, Access::Sampled)
             .read(res.depth, Access::Sampled)
             .read(res.motion, Access::Sampled)
             .write(res.resolved, Access::StorageWrite)
+            .write(res.resolved, Access::TransferWrite) // NGX may clear the output
             .record([this](VkCommandBuffer cmd) { recordDlss(cmd); });
 
     bool const retro = retroFrame(settings); // retro light is display-ready already
@@ -2222,7 +2236,7 @@ void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
 
     // A new method (or none) starts its history over.
     AntiAliasing method = AntiAliasing::Off;
-    if (dlssEnabled(settings))
+    if (d_dlssMode)
         method = AntiAliasing::Dlss;
     else if (taaEnabled(settings))
         method = AntiAliasing::Taa;
@@ -2337,7 +2351,23 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     if (not water)
         return;
 
-    d_waves.update(settings, input.time, glm::vec3(input.player), input.waterBodies, d_lake.level);
+    // The debug views other than normals show the scene's own data: no water.
+    bool const view = settings.debugView == DebugView::Lit or
+        settings.debugView == DebugView::Normals or retroFrame(settings); // retro: no debug views
+    glm::vec3 const center{d_lake.center.x, d_lake.level, d_lake.center.y};
+    d_waterVisible =
+        view and sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f);
+    glm::vec2 const fromCenter =
+        glm::abs(glm::vec2(input.cameraPosition.x, input.cameraPosition.z) - d_lake.center);
+    d_cameraUnderwater = view and input.cameraPosition.y < d_lake.level and
+        fromCenter.x < d_lake.halfSize and fromCenter.y < d_lake.halfSize;
+
+    // Only the water pass reads the waves, so they are simulated only while it draws.
+    if (d_waterVisible or d_cameraUnderwater)
+        d_waves.update(
+            settings, input.time, glm::vec3(input.player), input.waterBodies, d_lake.level);
+    else
+        d_waves.pause();
     WaveTextures const &waves = d_waves.textures();
     scene.waveScales = glm::vec4(waves.scales, settings.refraction);
     scene.waterAbsorption = glm::vec4(settings.waterAbsorption, 0.0f);
@@ -2349,16 +2379,6 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     scene.rippleTexture = waves.ripples;
     scene.waveSampler = d_waveSamplerIndex;
 
-    // The debug views other than normals show the scene's own data: no water.
-    bool const view = settings.debugView == DebugView::Lit or
-        settings.debugView == DebugView::Normals or retroFrame(settings); // retro: no debug views
-    glm::vec3 const center{d_lake.center.x, d_lake.level, d_lake.center.y};
-    d_waterVisible =
-        view and sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f);
-    glm::vec2 const fromCenter =
-        glm::abs(glm::vec2(input.cameraPosition.x, input.cameraPosition.z) - d_lake.center);
-    d_cameraUnderwater = view and input.cameraPosition.y < d_lake.level and
-        fromCenter.x < d_lake.halfSize and fromCenter.y < d_lake.halfSize;
     d_waterReflectionVisible = d_waterVisible and settings.waterReflections and
         not retroFrame(settings) and input.cameraPosition.y > d_lake.level + 0.05f;
     if (not d_waterReflectionVisible)
@@ -2822,7 +2842,7 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
 }
 
 // The atmosphere's lookup tables: transmittance first, since the sky view reads it.
-void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame)
+void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame, bool rebuildTransmittance)
 {
     ZoneScoped;
     auto const lut = [&](VkPipeline pipeline, uint32_t target, VkExtent2D size)
@@ -2833,8 +2853,12 @@ void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame)
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     };
-    lut(d_pipelines.transmittanceLut, d_transmittanceStorage, kTransmittanceSize);
-    computeToCompute(cmd);
+    if (rebuildTransmittance)
+    {
+        lut(d_pipelines.transmittanceLut, d_transmittanceStorage, kTransmittanceSize);
+        computeToCompute(cmd);
+        d_transmittanceStale = false;
+    }
     lut(d_pipelines.skyViewLut, d_skyViewStorage, kSkyViewSize);
 }
 
@@ -2940,7 +2964,7 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
     float const deltaTime = std::clamp(input.time - d_lastTime, 0.0f, 0.25f);
     d_lastTime = input.time;
 
-    VkExtent2D const resolved = dlssEnabled(settings) ? d_upscaled.extent : d_hdrTarget.extent;
+    VkExtent2D const resolved = d_dlssMode ? d_upscaled.extent : d_hdrTarget.extent;
     ExposurePush const push{
         d_exposure.address,
         resolvedTexture(settings),
@@ -3001,7 +3025,7 @@ void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
 
 uint32_t Renderer::resolvedTexture(RenderSettings const &settings) const
 {
-    if (dlssEnabled(settings))
+    if (d_dlssMode)
         return d_upscaledTexture;
     return taaEnabled(settings) ? d_historyTexture[historySlot()] : d_hdrTextureIndex;
 }

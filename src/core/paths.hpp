@@ -10,5 +10,8 @@ namespace grphx::paths
 // executable, or in Contents/Resources inside a macOS app bundle.
 std::filesystem::path shaderDirectory();
 std::filesystem::path assetDirectory();
+// Where derived data (compiled shaders, compressed textures) is kept between runs: the user's
+// cache folder. Everything in it can be made again, so deleting it is always safe.
+std::filesystem::path cacheDirectory();
 
 } // namespace grphx::paths

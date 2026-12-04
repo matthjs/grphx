@@ -1,4 +1,4 @@
-﻿#include "gfx/dlss.hpp"
+#include "gfx/dlss.hpp"
 
 #include "core/log.hpp"
 
@@ -216,6 +216,9 @@ VkExtent2D Dlss::renderExtent(VkExtent2D output, DlssMode mode) const
 {
     if (not d_available)
         return output;
+    if (d_ngx->output.width == output.width and d_ngx->output.height == output.height and
+        d_ngx->mode == mode)
+        return d_ngx->render;
     NVSDK_NGX_Parameter *parameters = d_ngx->parameters;
     void *callback = nullptr;
     NVSDK_NGX_Parameter_GetVoidPointer(
@@ -239,16 +242,20 @@ VkExtent2D Dlss::renderExtent(VkExtent2D output, DlssMode mode) const
     return render;
 }
 
-void Dlss::prepare(VkExtent2D render, VkExtent2D output, DlssMode mode, DlssPreset preset)
+bool Dlss::prepare(VkExtent2D output, DlssMode mode, DlssPreset preset)
 {
     if (not d_available)
-        return;
+        return false;
     Ngx &ngx = *d_ngx;
-    bool const same = ngx.feature and ngx.render.width == render.width and
-        ngx.render.height == render.height and ngx.output.width == output.width and
-        ngx.output.height == output.height and ngx.mode == mode and ngx.preset == preset;
+    bool const same = ngx.output.width == output.width and ngx.output.height == output.height and
+        ngx.mode == mode and ngx.preset == preset;
     if (same)
-        return;
+        return ngx.feature != nullptr;
+    VkExtent2D const render = renderExtent(output, mode);
+    ngx.render = render;
+    ngx.output = output;
+    ngx.mode = mode;
+    ngx.preset = preset;
     ngx.context.waitIdle();
     if (ngx.feature)
         NVSDK_NGX_VULKAN_ReleaseFeature(ngx.feature);
@@ -282,13 +289,11 @@ void Dlss::prepare(VkExtent2D render, VkExtent2D output, DlssMode mode, DlssPres
     if (failed(result))
     {
         ngx.feature = nullptr;
-        log::error("DLSS: could not create the feature ({})", resultText(result));
-        return;
+        d_status = "Feature creation failed (" + resultText(result) + "), using TAA";
+        log::error("DLSS: {}", d_status);
+        return false;
     }
-    ngx.render = render;
-    ngx.output = output;
-    ngx.mode = mode;
-    ngx.preset = preset;
+    d_status = "Available";
     log::info(
         "DLSS: {} from {}x{} to {}x{}, preset {}",
         kDlssModeNames[static_cast<size_t>(mode)],
@@ -297,6 +302,7 @@ void Dlss::prepare(VkExtent2D render, VkExtent2D output, DlssMode mode, DlssPres
         output.width,
         output.height,
         kDlssPresetNames[static_cast<size_t>(preset)]);
+    return true;
 }
 
 void Dlss::evaluate(VkCommandBuffer cmd, DlssFrame const &frame)
@@ -357,8 +363,9 @@ VkExtent2D Dlss::renderExtent(VkExtent2D output, DlssMode) const
     return output;
 }
 
-void Dlss::prepare(VkExtent2D, VkExtent2D, DlssMode, DlssPreset)
+bool Dlss::prepare(VkExtent2D, DlssMode, DlssPreset)
 {
+    return false;
 }
 
 void Dlss::evaluate(VkCommandBuffer, DlssFrame const &)

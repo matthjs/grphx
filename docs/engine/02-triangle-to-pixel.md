@@ -81,8 +81,12 @@ every pixel, or every thread of a grid. Three kinds are used:
 They write into **render targets**, the images being drawn into. Here these are mostly HDR colour
 (high dynamic range: 16-bit floats, so values may exceed 1 like real light levels) plus 32-bit
 depth. Shaders are written in **Slang** (`shaders/`), a shading language close to HLSL. They are
-compiled at runtime in parallel and **hot-reloaded**: saving a shader file updates the running
-game. On a compile error the old pipelines (compiled shaders plus GPU state, ch. 3) stay.
+compiled at runtime on four threads and **hot-reloaded**: saving a shader file updates the running
+game. On a compile error the old pipelines (compiled shaders plus GPU state, ch. 3) stay. The
+compiled code (SPIR-V) is cached on disk, keyed by a hash of every shader source and the
+compiler's version; when nothing changed the compiler isn't started at all. That saves about a
+second of startup and about 700 MB of memory: each compiler thread holds its own copy of Slang's
+core module, and the memory isn't returned after compiling.
 
 A **fullscreen triangle** is one oversized triangle covering the whole screen. Its three vertices
 are computed from `SV_VertexID` (the vertex's number, supplied by the GPU), so no vertex buffer is
@@ -100,6 +104,15 @@ sampling theorem). The fix is to average the detail over the pixel's footprint f
 do this ahead of time: a chain of successively half-size, averaged copies of the texture (**mip
 levels**). The GPU picks the level whose texel size matches the pixel's footprint. Mip chains also
 serve as a cheap blur: rough reflections read a smaller mip.
+
+**Texture compression.** A character's textures are stored **BC7**-compressed where the GPU
+supports it (`gfx/texture_compression.*`): each block of 4×4 texels becomes 16 bytes (endpoint
+colours plus an index per texel), a quarter of RGBA8. The GPU decodes blocks as it samples, so
+compressed textures also need less memory bandwidth. Encoding is slow, so it runs once per texture,
+on a background thread when a character first loads. The mip chain is made on the CPU, averaged in
+linear light rather than in sRGB so that smaller levels don't darken. The result is cached on disk,
+keyed by a hash of the image file, and later loads read the blocks directly without decoding the
+image.
 
 ## 2.6 Frustum culling
 

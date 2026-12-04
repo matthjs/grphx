@@ -17,6 +17,7 @@ The full license of each is in this folder as `<name>-LICENSE.txt`.
 | stb | MIT (or public domain) |
 | Jolt Physics | MIT |
 | fastgltf | MIT |
+| bc7enc (BC7 texture encoder) | MIT (or public domain) |
 | simdjson and simdutf (used by fastgltf) | Apache-2.0 (or MIT) |
 | Tracy (profiler client, compiled out of packages) | BSD-3-Clause |
 

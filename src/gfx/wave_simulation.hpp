@@ -130,6 +130,9 @@ class WaveSimulation
         // Records this frame's simulation. Barriers between it and the passes that read the
         // outputs are the render graph's; only those between its own steps are recorded here.
         void record(VkCommandBuffer cmd, WavePipelines const &pipelines);
+        // While the water is out of sight nothing is simulated; the next update starts again
+        // from that frame, without a long step or a jump in the bodies' speeds.
+        void pause() { d_lastTime = -1.0f; }
 
         WaveTextures const &textures() const { return d_textures; }
         // The images other passes read (for the render graph): displacement, derivatives,

@@ -545,10 +545,10 @@ void DevUI::renderingPanel(DevModeState &state)
 void DevUI::dlssControls(DevModeState &state)
 {
     gfx::RenderSettings &s = state.settings;
+    ImGui::TextDisabled("DLSS: %s", state.dlssStatus);
     if (not state.dlssAvailable)
     {
-        ImGui::TextColored({0.9f, 0.8f, 0.4f, 1.0f}, "DLSS: %s", state.dlssStatus);
-        ImGui::TextDisabled("Drawn without anti-aliasing instead");
+        ImGui::TextDisabled("Using TAA");
         return;
     }
     auto const &modes = gfx::kDlssModeNames;

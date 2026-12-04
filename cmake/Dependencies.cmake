@@ -83,6 +83,15 @@ FetchContent_MakeAvailable(stb)
 add_library(stb INTERFACE)
 target_include_directories(stb SYSTEM INTERFACE ${stb_SOURCE_DIR})
 
+# --- bc7enc: BC7 texture compression (character textures, cached on disk) ---
+# Only its encoder is built; SOURCE_SUBDIR skips the repository's own tools.
+FetchContent_Declare(bc7enc
+    GIT_REPOSITORY https://github.com/richgel999/bc7enc_rdo.git
+    GIT_TAG b9438627eef73a1157e84201b6fa6eb2ffd6d9f0
+    SOURCE_SUBDIR none
+    SYSTEM)
+FetchContent_MakeAvailable(bc7enc) # its target is made in CMakeLists.txt, built optimised
+
 # --- Jolt Physics: rigid bodies, terrain collision, character controller ---
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)

@@ -182,7 +182,8 @@ shaders/              Slang shaders, hot-reloaded
 | `Bindless` | Global texture table and the one pipeline layout (ch. 3) |
 | `RenderGraph` | Orders, synchronises and records the declared passes; async compute (ch. 3) |
 | `TransientMemory` | Places frame-local images so those never alive together share memory (ch. 3) |
-| `ShaderCompiler` | Slang → SPIR-V at runtime; watches files for hot reload |
+| `ShaderCompiler` | Slang → SPIR-V at runtime, cached on disk; watches files for hot reload |
+| `texture_compression.cpp` | BC7 mip chains for character textures, cached on disk (ch. 2) |
 | `pipelines.cpp` | Builds graphics and compute pipeline objects from a small description |
 | `WaveSimulation` | FFT ocean simulation, recorded by the water pass (ch. 8) |
 | `World` | Builds terrain, lake and props: meshes plus physics bodies |

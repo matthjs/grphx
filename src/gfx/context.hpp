@@ -4,7 +4,9 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
+#include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 
 struct SDL_Window;
@@ -77,6 +79,7 @@ class Context
     bool             d_unifiedImageLayouts = false;
     bool             d_wireframe = false;             // fillModeNonSolid
     bool             d_memoryBudget = false;
+    bool             d_bc7 = false;                   // BC7 textures can be sampled
     VmaAllocator     d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};
@@ -108,6 +111,9 @@ class Context
             VkDeviceSize size);
         // Sampled RGBA8 texture with a full mip chain, generated on the GPU by downscaling.
         Image createMipmappedTexture(VkExtent2D extent, VkFormat format, void const *data);
+        // Sampled sRGB BC7 texture from its blocks, every mip level, largest first (see bc7()).
+        Image
+        createBc7Texture(VkExtent2D extent, uint32_t mipLevels, std::span<uint8_t const> blocks);
         // Records commands into a one-off command buffer and waits for the GPU (load time only).
         void submitNow(std::function<void(VkCommandBuffer)> const &record);
         void flush(Buffer const &buffer);      // make CPU writes visible to the GPU
@@ -148,6 +154,8 @@ class Context
         // VK_KHR_unified_image_layouts: images may stay in VK_IMAGE_LAYOUT_GENERAL for every use.
         bool unifiedImageLayouts() const { return d_unifiedImageLayouts; }
         bool wireframe() const { return d_wireframe; }
+        // BC7 textures are supported (createBc7Texture).
+        bool bc7() const { return d_bc7; }
         VkPhysicalDeviceProperties const &properties() const { return d_properties; }
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }

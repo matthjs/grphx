@@ -123,6 +123,11 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     VkPhysicalDeviceFeatures lines{};
     lines.fillModeNonSolid = VK_TRUE;
     d_wireframe = d_vkbPhysicalDevice.enable_features_if_present(lines);
+    // Optional: BC compressed textures (desktop GPUs, Apple silicon); without them textures stay
+    // uncompressed.
+    VkPhysicalDeviceFeatures compression{};
+    compression.textureCompressionBC = VK_TRUE;
+    d_bc7 = d_vkbPhysicalDevice.enable_features_if_present(compression);
     d_memoryBudget =
         d_vkbPhysicalDevice.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
@@ -163,6 +168,12 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     allocatorInfo.instance = d_instance;
     allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_4;
     VK_CHECK(vmaCreateAllocator(&allocatorInfo, &d_allocator));
+
+    VkFormatProperties bc7{};
+    vkGetPhysicalDeviceFormatProperties(d_physicalDevice, VK_FORMAT_BC7_SRGB_BLOCK, &bc7);
+    VkFormatFeatureFlags const sampled =
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    d_bc7 = d_bc7 and (bc7.optimalTilingFeatures & sampled) == sampled;
 
     log::info(
         "GPU: {} (Vulkan {}.{}.{})",
@@ -324,6 +335,73 @@ Image Context::createTextureWithData(
             region.imageExtent = {extent.width, extent.height, 1};
             vkCmdCopyBufferToImage(
                 cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            imageBarrier(
+                cmd,
+                image.image,
+                VK_IMAGE_ASPECT_COLOR_BIT,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        });
+    destroyBuffer(staging);
+    return image;
+}
+
+Image Context::createBc7Texture(
+    VkExtent2D extent, uint32_t mipLevels, std::span<uint8_t const> blocks)
+{
+    Image image = createImage(
+        extent,
+        VK_FORMAT_BC7_SRGB_BLOCK,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        1,
+        mipLevels);
+    Buffer staging =
+        createBuffer(blocks.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+    std::memcpy(staging.mapped, blocks.data(), blocks.size());
+    flush(staging);
+
+    // One copy per level; each is 16 bytes per block of 4x4 texels, partial blocks rounded up.
+    std::vector<VkBufferImageCopy> regions;
+    VkDeviceSize offset = 0;
+    for (uint32_t level = 0; level != mipLevels; ++level)
+    {
+        uint32_t const width = std::max(extent.width >> level, 1u);
+        uint32_t const height = std::max(extent.height >> level, 1u);
+        VkBufferImageCopy region{};
+        region.bufferOffset = offset;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        region.imageExtent = {width, height, 1};
+        regions.push_back(region);
+        offset += VkDeviceSize{(width + 3) / 4} * ((height + 3) / 4) * 16;
+    }
+    if (offset != blocks.size())
+        fatal("BC7 texture data does not match its size");
+
+    submitNow(
+        [&](VkCommandBuffer cmd)
+        {
+            imageBarrier(
+                cmd,
+                image.image,
+                VK_IMAGE_ASPECT_COLOR_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_NONE,
+                VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            vkCmdCopyBufferToImage(
+                cmd,
+                staging.buffer,
+                image.image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                static_cast<uint32_t>(regions.size()),
+                regions.data());
             imageBarrier(
                 cmd,
                 image.image,

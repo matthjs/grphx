@@ -351,6 +351,7 @@ class Renderer
     uint32_t                                  d_brdfLutTexture = kInvalidIndex;
     uint32_t                                  d_brdfLutStorage = kInvalidIndex;
     bool                                      d_brdfLutStale = true;
+    bool                                      d_transmittanceStale = true;
 
     // Cascaded shadow map: one array layer per cascade.
     Image                                  d_shadowMap;
@@ -411,6 +412,8 @@ class Renderer
         MeshId uploadMesh(MeshData const &mesh);
         // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
         uint32_t uploadTexture(ImageData const &image);
+        // Textures may be given as BC7 mip chains (ImageData::bc7) on this GPU.
+        bool compressedTextures() const { return d_context.bc7(); }
         void setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize);
         void setGrassField(GrassField const &field);
         void setLake(Lake const &lake);
@@ -526,7 +529,7 @@ class Renderer
         void recordTaa(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordDlss(VkCommandBuffer cmd);
         // DLSS is chosen, and this GPU has it (Retro shading keeps its aliased look).
-        bool dlssEnabled(RenderSettings const &settings) const;
+        bool taaEnabled(RenderSettings const &settings) const;
         // Makes the render targets match the render scale or DLSS mode in `settings`.
         void applyRenderSize(RenderSettings const &settings);
         // The finished light the passes after TAA read: TAA's result, or the HDR image.
@@ -538,7 +541,7 @@ class Renderer
         void createEnvironmentResources();
         void recordIndirect(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);
-        void recordAtmosphere(VkCommandBuffer cmd, Frame const &frame);
+        void recordAtmosphere(VkCommandBuffer cmd, Frame const &frame, bool rebuildTransmittance);
         void recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBrdfLut(VkCommandBuffer cmd);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);

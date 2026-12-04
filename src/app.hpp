@@ -63,7 +63,8 @@ struct AppOptions
     bool                passCulling = true;
     bool                fullBarriers = false;
     bool                aliasing = true;
-    // The display (1 = first) to open the window on; the primary display if not set.
+    // The display (1 = first) to open the window on; defaults to the second display when
+    // present.
     std::optional<int> display;
 };
 

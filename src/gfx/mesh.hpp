@@ -33,12 +33,14 @@ struct SkinnedVertex
     glm::vec4  mouthPosition{0.0f}; // xyz: offset with the mouth open ("aa")
 };
 
-// Decoded image: tightly packed RGBA8 texels (sRGB colour).
+// An sRGB colour texture: RGBA8 texels, or a BC7-compressed mip chain.
 struct ImageData
 {
     uint32_t             width = 0;
     uint32_t             height = 0;
-    std::vector<uint8_t> rgba;
+    std::vector<uint8_t> rgba;          // mip 0, tightly packed; empty when compressed
+    std::vector<uint8_t> bc7;           // 16-byte blocks of 4x4 texels, every level, largest first
+    uint32_t             mipLevels = 1; // of bc7
 };
 
 // CPU-side mesh, uploaded once with Renderer::uploadMesh. Either `vertices` or `skinnedVertices` is

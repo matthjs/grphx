@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/hash.hpp"
+
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -49,7 +51,8 @@ class ShaderCompiler
         // Compiles the entry points of a shader module.
         // Returns one SPIR-V blob per entry point, or the compiler's error message.
         ShaderResult compile(std::string_view moduleName, std::span<char const *const> entryPoints);
-        // Compiles several modules at once, one thread each; results in request order.
+        // Compiles several modules on a few threads; results in request order. SPIR-V compiled
+        // from the same sources before is read from the cache instead.
         std::vector<ShaderResult> compileAll(std::span<ShaderRequest const> requests);
 
         // True if any .slang file changed since the last call (main thread only).
@@ -61,6 +64,8 @@ class ShaderCompiler
         slang::IGlobalSession *acquireSession();
         void releaseSession(slang::IGlobalSession *session);
         std::filesystem::file_time_type newestShaderTime() const;
+        // A fingerprint of every shader source and the compiler's version.
+        Hash sourceHash() const;
 };
 
 } // namespace grphx::gfx
