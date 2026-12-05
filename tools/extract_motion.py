@@ -12,6 +12,10 @@ The shared motion comes from two CC0 packs (see docs/THIRD_PARTY.md):
         --clips Running_Strafe_Left Running_Strafe_Right
 
 Only the bones from the root to the given leaves are kept; the mesh is dropped.
+
+To see what a pack offers first, list its clips with their lengths, and its bones:
+
+    python tools/extract_motion.py UAL1_Standard_RM.glb --list
 """
 
 import argparse
@@ -20,11 +24,29 @@ import struct
 from pathlib import Path
 
 
-def extract(source, destination, leaves, clips):
+def read_glb(source):
     data = source.read_bytes()
+    if data[:4] != b"glTF":
+        raise ValueError(f"{source} is not a binary glTF (.glb)")
     json_size = struct.unpack_from("<I", data, 12)[0]
-    original = json.loads(data[20:20 + json_size])
-    binary = data[28 + json_size:]
+    return json.loads(data[20:20 + json_size]), data[28 + json_size:]
+
+
+def list_contents(source):
+    original, _ = read_glb(source)
+    accessors = original.get("accessors", [])
+    animations = original.get("animations", [])
+    print(f"{len(animations)} clips:")
+    for animation in sorted(animations, key=lambda a: a["name"]):
+        length = max((accessors[sampler["input"]].get("max", [0.0])[0]
+                      for sampler in animation["samplers"]), default=0.0)
+        print(f"  {animation['name']:<32} {length:6.2f} s")
+    names = [node.get("name", "") for node in original.get("nodes", [])]
+    print(f"{len(names)} nodes: {' '.join(names)}")
+
+
+def extract(source, destination, leaves, clips):
+    original, binary = read_glb(source)
     output = {"asset": {"version": "2.0"}, "scenes": [{"nodes": []}], "scene": 0,
               "nodes": [], "animations": [], "accessors": [], "bufferViews": []}
     payload = bytearray()
@@ -78,8 +100,9 @@ def extract(source, destination, leaves, clips):
             clip["samplers"].append(dict(sampler, input=copy_accessor(sampler["input"]),
                                          output=copy_accessor(sampler["output"])))
         output["animations"].append(clip)
-    if {a["name"] for a in output["animations"]} != clips:
-        raise ValueError("Source is missing a required clip")
+    missing = clips - {a["name"] for a in output["animations"]}
+    if missing:
+        raise ValueError(f"Source has no clip {', '.join(sorted(missing))} (see --list)")
     output["buffers"] = [{"byteLength": len(payload)}]
     header = json.dumps(output, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
@@ -90,10 +113,17 @@ def extract(source, destination, leaves, clips):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", type=Path)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--leaves", nargs="+", required=True, help="bones to keep with ancestors")
-    parser.add_argument("--clips", nargs="+", required=True, help="animations to keep")
+    parser.add_argument("destination", type=Path, nargs="?")
+    parser.add_argument("--list", action="store_true", help="print the clips and bones, then stop")
+    parser.add_argument("--leaves", nargs="+", help="bones to keep with ancestors")
+    parser.add_argument("--clips", nargs="+", help="animations to keep")
     args = parser.parse_args()
-    extract(args.source, args.destination, set(args.leaves), set(args.clips))
+    if args.list:
+        list_contents(args.source)
+    elif not (args.destination and args.leaves and args.clips):
+        parser.error("extracting needs a destination, --leaves and --clips (or use --list)")
+    else:
+        extract(args.source, args.destination, set(args.leaves), set(args.clips))

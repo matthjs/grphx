@@ -1,13 +1,15 @@
 #include "app.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/emote_manifest.hpp"
 #include "anim/mannequin.hpp"
+#include "anim/model_overrides.hpp"
 #include "anim/retarget.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
+#include "dev/contact_sheet.hpp"
 #include "dev/dev_ui.hpp"
 #include "game/emote_wheel.hpp"
-#include "game/emotes.hpp"
 #include "game/level_menu.hpp"
 #include "game/player.hpp"
 #include "game/player_camera.hpp"
@@ -32,12 +34,17 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace grphx
 {
 
 namespace
 {
+
+constexpr float kCharacterHeight = 1.8f;   // the mannequin's; contact sheets frame this much
+constexpr float kModelHeight = 1.6f;       // characters from model files are fitted to this
+constexpr uint64_t kModelSheetWarmup = 90; // frames the loaded character stands first
 
 constexpr char const *kControlsHint =
     "WASD move  |  Shift sprint  |  Ctrl / C slide  |  Space jump, again in the air: double jump\n"
@@ -89,9 +96,9 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-    std::unique_ptr<SkinnedModel> model;
-    std::unique_ptr<Retarget>     retarget;
-    std::string                   error;
+        std::unique_ptr<SkinnedModel> model;
+        std::unique_ptr<Retarget> retarget;
+        std::string error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -101,18 +108,55 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-    std::string                   name;
-    std::filesystem::path         path;            // empty for the mannequin
-    std::optional<SkinnedModel>   model;           // loaded on first use
-    std::optional<Retarget>       retarget;
-    gfx::MeshId                   mesh = 0;
-    std::string                   error;           // why it could not be loaded
-    CharacterLoad                 load;            // background load in flight
-    std::unique_ptr<SkinnedModel> pendingModel;    // loaded, waiting for the GPU
-    std::unique_ptr<Retarget>     pendingRetarget;
-    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
-    size_t                        nextImage = 0;
+        std::string name;
+        std::filesystem::path path;        // empty for the mannequin
+        std::string variant;               // of the model's overrides, empty for none
+        std::optional<SkinnedModel> model; // loaded on first use
+        std::optional<Retarget> retarget;
+        gfx::MeshId mesh = 0;
+        std::string error;                          // why it could not be loaded
+        CharacterLoad load;                         // background load in flight
+        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
+        std::unique_ptr<Retarget> pendingRetarget;
+        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
+        size_t nextImage = 0;
 };
+
+// Where the head bone of a character drawn with `modelMatrix` and skinned with `joints` is, for
+// framing the face; nothing for models without a head bone among their joints.
+std::optional<glm::vec3> headPosition(
+    SkinnedModel const &model, std::vector<glm::mat4> const &joints, glm::mat4 const &modelMatrix)
+{
+    auto const head = model.humanBones.find("head");
+    if (head == model.humanBones.end())
+        return std::nullopt;
+    for (size_t idx = 0; idx != std::min(model.palette.size(), joints.size()); ++idx)
+        if (model.palette[idx].node == head->second) // joint = global * inverse bind
+            return glm::vec3(
+                modelMatrix * joints[idx] * glm::inverse(model.palette[idx].inverseBind)[3]);
+    return std::nullopt;
+}
+
+// The box around the posed skeleton drawn with `modelMatrix`, for framing a whole-body pose in a
+// contact sheet; nothing for a character without joints.
+std::optional<std::pair<glm::vec3, glm::vec3>> jointBounds(
+    SkinnedModel const &model, std::vector<glm::mat4> const &joints, glm::mat4 const &modelMatrix)
+{
+    std::optional<std::pair<glm::vec3, glm::vec3>> bounds;
+    for (size_t idx = 0; idx != std::min(model.palette.size(), joints.size()); ++idx)
+    {
+        glm::vec3 const point =
+            glm::vec3(modelMatrix * joints[idx] * glm::inverse(model.palette[idx].inverseBind)[3]);
+        if (not bounds)
+        {
+            bounds = std::pair{point, point};
+            continue;
+        }
+        bounds->first = glm::min(bounds->first, point);
+        bounds->second = glm::max(bounds->second, point);
+    }
+    return bounds;
+}
 
 std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
 {
@@ -126,9 +170,15 @@ std::vector<CharacterOption> findCharacters(gfx::MeshId mannequinMesh)
         for (auto const &entry : std::filesystem::directory_iterator(directory, error))
         {
             std::string const extension = entry.path().extension().string();
-            if (extension == ".glb" or extension == ".gltf" or extension == ".vrm")
+            if (extension != ".glb" and extension != ".gltf" and extension != ".vrm")
+                continue;
+            std::string const stem = entry.path().stem().string();
+            characters.push_back({.name = stem + suffix, .path = entry.path()});
+            for (std::string const &variant : modelVariants(entry.path()))
                 characters.push_back(
-                    {.name = entry.path().stem().string() + suffix, .path = entry.path()});
+                    {.name = std::format("{} {}{}", stem, variant, suffix),
+                     .path = entry.path(),
+                     .variant = variant});
         }
     }
     return characters;
@@ -150,13 +200,16 @@ void requestCharacter(
         return;
     character.load = std::async(
         std::launch::async,
-        [path = character.path, name = character.name, &mannequin, compressTextures]
-        -> std::unique_ptr<CharacterLoadResult>
+        [path = character.path,
+         variant = character.variant,
+         name = character.name,
+         &mannequin,
+         compressTextures] -> std::unique_ptr<CharacterLoadResult>
         {
             auto const start = std::chrono::steady_clock::now();
             auto result = std::make_unique<CharacterLoadResult>();
             std::expected<SkinnedModel, std::string> loaded =
-                loadSkinnedModel(path, 1.6f, compressTextures);
+                loadSkinnedModel(path, kModelHeight, compressTextures, variant);
             log::info(
                 "Loaded {} in {:.0f} ms{}",
                 name,
@@ -302,10 +355,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-    std::array<double, 6> d_totals{};
-    double                d_worstFrame = 0.0;
-    uint64_t              d_start = 0;
-    uint64_t              d_frames = 0;
+        std::array<double, 6> d_totals{};
+        double d_worstFrame = 0.0;
+        uint64_t d_start = 0;
+        uint64_t d_frames = 0;
 
     public:
         enum Section : size_t
@@ -351,7 +404,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -398,19 +451,21 @@ std::filesystem::path screenshotPath()
 
 int run(AppOptions const &options)
 {
-    // Automated runs (--frames) stay in the background: on macOS the app would otherwise
-    // become the active one and take the focus from whatever the user is doing.
-    if (options.frameLimit)
+    // Automated runs (--frames, contact and model sheets) stay in the background: on macOS the
+    // app would otherwise become the active one and take the focus from whatever the user is
+    // doing.
+    bool const automated = options.frameLimit or options.contactSheet or options.modelSheet;
+    if (automated)
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     if (not SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         fatal(std::format("SDL_Init failed: {}", SDL_GetError()));
+    int exitCode = 0;
 
     SDL_DisplayID const display = chooseDisplay(options.display);
     SDL_Point const windowSize = initialWindowSize(display);
-    // Automated runs (--frames) don't take the keyboard focus from whatever the user is doing.
-    SDL_WindowFlags const background =
-        options.frameLimit ? SDL_WINDOW_NOT_FOCUSABLE : SDL_WindowFlags{0};
-    if (options.frameLimit)
+    // Automated runs don't take the keyboard focus from whatever the user is doing.
+    SDL_WindowFlags const background = automated ? SDL_WINDOW_NOT_FOCUSABLE : SDL_WindowFlags{0};
+    if (automated)
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
     SDL_Window *window = SDL_CreateWindow(
         "grphx",
@@ -454,13 +509,16 @@ int run(AppOptions const &options)
         startupStep("World");
         renderer.setGrassField(world.grassField());
         renderer.setLake(world.lake());
-        Mannequin mannequin = buildMannequin(1.8f);
+        Mannequin mannequin = buildMannequin(kCharacterHeight);
         gfx::MeshId const characterMesh = renderer.uploadMesh(mannequin.model.mesh);
         Player player(physics, mannequin.model, world.spawnPoint());
-        // Public emotes plus the private ones baked into the mannequin.
-        std::vector<Emote> emotes = publicEmotes();
-        for (std::string const &clip : mannequin.privateEmotes)
-            emotes.push_back({.name = clip, .clip = clip});
+        // Every emote baked into the mannequin; the wheel offers those not marked hidden.
+        std::vector<Emote> const &emotes = mannequin.emotes;
+        std::vector<Emote> wheelEmotes;
+        std::ranges::copy_if(
+            emotes,
+            std::back_inserter(wheelEmotes),
+            [](Emote const &emote) { return not emote.hidden; });
         std::optional<std::string> pendingEmote = options.emote; // --emote, played once
         std::vector<CharacterOption> characters = findCharacters(characterMesh);
         size_t activeCharacter = 0;
@@ -553,6 +611,27 @@ int run(AppOptions const &options)
         bool running = true;
         bool screenshotRequested = false;
         uint64_t frame = 0;
+        // --contact-sheet / --model-sheet: shots are rendered into one image, then the game quits.
+        std::optional<ContactSheet> contactSheet;
+        if (options.contactSheet)
+            contactSheet.emplace(
+                *options.contactSheet,
+                SheetKind::Emote,
+                options.sheetMoments,
+                options.sheetAngle,
+                options.sheetZoom,
+                options.sheetElevation);
+        else if (options.modelSheet)
+            contactSheet.emplace(
+                *options.modelSheet,
+                SheetKind::Model,
+                0,
+                0.0f,
+                options.sheetZoom,
+                options.sheetElevation);
+        uint64_t characterReadyFrame = 0;         // when the requested character appeared
+        std::optional<ContactShot> sheetShot;     // this frame's
+        std::optional<gfx::ImageData> sheetFrame; // the image captured for it
         float shaderPollTimer = 0.0f;
         std::vector<gfx::DrawItem> draws;
         std::vector<gfx::WaterBody> waterBodies;
@@ -667,6 +746,23 @@ int run(AppOptions const &options)
                             t.secondaryMotion = {};
                         ImGui::TreePop();
                     }
+                    bool const upperShape = player.hasSoftTissue(SoftTissue::Upper);
+                    bool const lowerShape = player.hasSoftTissue(SoftTissue::Lower);
+                    if ((upperShape or lowerShape) and ImGui::TreeNode("Soft tissue size"))
+                    {
+                        auto const slider = [](char const *label, float &size)
+                        {
+                            ImGui::SliderFloat(
+                                label, &size, 0.5f, 3.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+                        };
+                        if (upperShape)
+                            slider("Upper body##size", t.softTissue.upper);
+                        if (lowerShape)
+                            slider("Lower body##size", t.softTissue.lower);
+                        if (ImGui::Button("Reset sizes"))
+                            t.softTissue = {};
+                        ImGui::TreePop();
+                    }
                     ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
                     ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
                     ImGui::SliderFloat("Acceleration", &t.groundAcceleration, 1.0f, 40.0f);
@@ -763,12 +859,31 @@ int run(AppOptions const &options)
             .gameOverlay =
                 [&]
             {
+                if (sheetShot and not sheetShot->label.empty())
+                {
+                    ImDrawList *draw = ImGui::GetForegroundDrawList();
+                    ImVec2 const at{sheetShot->labelPosition.x, sheetShot->labelPosition.y};
+                    ImVec2 const size = ImGui::GetFont()->CalcTextSizeA(
+                        sheetShot->labelSize, FLT_MAX, 0.0f, sheetShot->label.c_str());
+                    float const pad = 0.2f * sheetShot->labelSize;
+                    draw->AddRectFilled(
+                        {at.x - pad, at.y - pad},
+                        {at.x + size.x + pad, at.y + size.y + pad},
+                        IM_COL32(20, 22, 28, 190));
+                    draw->AddText(
+                        ImGui::GetFont(),
+                        sheetShot->labelSize,
+                        at,
+                        IM_COL32(240, 242, 248, 255),
+                        sheetShot->label.c_str());
+                }
                 emoteWheel.draw(devUI.scale());
                 if (std::optional<Level> const chosen =
                         levelMenu.draw(world.level(), devUI.scale()))
                     travel(*chosen);
             },
-            .controlsHint = options.capturePath ? "" : kControlsHint, // clean automated captures
+            // Clean automated captures.
+            .controlsHint = options.capturePath or contactSheet ? "" : kControlsHint,
         };
 
         uint64_t const startTicks = SDL_GetTicksNS();
@@ -824,10 +939,14 @@ int run(AppOptions const &options)
                             travel(kLevels[event.key.key - SDLK_1].level);
                         else if (
                             emoteWheel.isOpen() and event.key.key >= SDLK_1 and
-                            event.key.key < SDLK_1 + emoteWheel.size())
+                            event.key.key <= SDLK_8)
                         {
-                            emoteWheel.cancel();
-                            player.playEmote(emoteWheel.emote(event.key.key - SDLK_1));
+                            if (std::optional<size_t> const slot =
+                                    emoteWheel.atSlot(event.key.key - SDLK_1))
+                            {
+                                emoteWheel.cancel();
+                                player.playEmote(emoteWheel.emote(*slot));
+                            }
                         }
                         else if (event.key.key == SDLK_F1 or event.key.key == SDLK_ESCAPE)
                             devUI.toggle();
@@ -892,7 +1011,7 @@ int run(AppOptions const &options)
                             event.key.key == SDLK_B and not devUI.visible() and not freeCamera and
                             not levelMenu.isOpen())
                         {
-                            emoteWheel.setEmotes(emotes);
+                            emoteWheel.setEmotes(wheelEmotes);
                             emoteWheel.open();
                         }
                         else if (event.key.key == SDLK_L and not emoteWheel.isOpen())
@@ -928,7 +1047,12 @@ int run(AppOptions const &options)
                     case SDL_EVENT_MOUSE_WHEEL:
                         if (devUI.wantsMouse() or freeCamera)
                             break;
-                        if (isTrackpadScroll(lastTrackpadScroll, event.wheel))
+                        if (emoteWheel.isOpen()) // the wheel turns the emote pages
+                        {
+                            if (event.wheel.y != 0.0f)
+                                emoteWheel.turnPage(event.wheel.y > 0.0f ? -1 : 1);
+                        }
+                        else if (isTrackpadScroll(lastTrackpadScroll, event.wheel))
                         {
                             // Two-finger swipe turns the camera like moving the mouse would.
                             float const flip =
@@ -957,9 +1081,9 @@ int run(AppOptions const &options)
 
             // Playing: the mouse controls the camera. Dev mode: the mouse is free unless right
             // mouse is held.
-            // Automated runs (--frames) leave the mouse alone: someone may be working meanwhile.
+            // Automated runs leave the mouse alone: someone may be working meanwhile.
             bool const wantCapture = (not devUI.visible() or mouseLook) and
-                not levelMenu.isOpen() and not options.autopilot and not options.frameLimit;
+                not levelMenu.isOpen() and not options.autopilot and not automated;
             if (wantCapture != mouseCaptured)
             {
                 SDL_SetWindowRelativeMouseMode(window, wantCapture);
@@ -1030,7 +1154,10 @@ int run(AppOptions const &options)
                 if (not requestedCharacter or *requestedCharacter != idx)
                     continue;
                 if (state == UploadState::Ready)
+                {
                     applyCharacter(idx);
+                    characterReadyFrame = frame;
+                }
                 else if (state == UploadState::Failed)
                 {
                     log::warn("{}", characters[idx].error);
@@ -1128,10 +1255,14 @@ int run(AppOptions const &options)
 
             // --- Render ---
             draws.clear();
-            world.collectDraws(draws, fraction);
+            if (contactSheet)
+                world.collectTerrain(draws);
+            else
+                world.collectDraws(draws, fraction);
             glm::mat4 renderModel = player.modelMatrix();
             renderModel[3] += glm::vec4(feet - player.position(), 0.0f);
-            bool const showPlayer = freeCamera or not playerCamera.firstPerson();
+            bool const showPlayer =
+                freeCamera or not playerCamera.firstPerson() or contactSheet.has_value();
             draws.push_back(
                 {characters[activeCharacter].mesh,
                  renderModel,
@@ -1141,14 +1272,70 @@ int run(AppOptions const &options)
                  player.blink(),
                  player.relaxed(),
                  player.mouth(),
-                 player.tissueOffset()});
+                 player.tissueOffset(),
+                 player.tissueSize()});
 
-            CameraView const view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
+            CameraView view = freeCamera ? flyCamera.cameraView() : playerCamera.cameraView();
             VkExtent2D const extent = windowPixelSize(window);
             float const aspect =
                 static_cast<float>(extent.width) / static_cast<float>(std::max(1u, extent.height));
+            // The contact sheet holds the emote at each moment and frames it with its own camera,
+            // once the emote has blended in fully.
+            sheetShot.reset();
+            sheetFrame.reset();
+            bool const emoteSheet = contactSheet and contactSheet->kind() == SheetKind::Emote;
+            bool const modelSheet = contactSheet and contactSheet->kind() == SheetKind::Model;
+            bool const modelReady = modelSheet and not requestedCharacter and player.grounded() and
+                frame >= characterReadyFrame + kModelSheetWarmup;
+            if ((emoteSheet and player.emoteDuration() > 0.0f) or modelReady)
+            {
+                CharacterOption const &shown = characters[activeCharacter];
+                SkinnedModel const &shownModel = shown.model ? *shown.model : mannequin.model;
+                float const height = shown.model ? kModelHeight : kCharacterHeight;
+                std::optional<std::pair<glm::vec3, glm::vec3>> const bounds =
+                    jointBounds(shownModel, player.jointMatrices(), renderModel);
+                SheetSubject const subject{
+                    .feet = feet,
+                    .forward = glm::vec3(renderModel[2]),
+                    .height = height,
+                    .head = headPosition(shownModel, player.jointMatrices(), renderModel)
+                                .value_or(feet + glm::vec3(0.0f, 0.87f * height, 0.0f)),
+                    .boundsMin = bounds ? bounds->first : glm::vec3(0.0f),
+                    .boundsMax = bounds ? bounds->second : glm::vec3(0.0f),
+                };
+                sheetShot = contactSheet->shot(
+                    subject,
+                    glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height)),
+                    player.emoteDuration(),
+                    player.emote().loop);
+                view = sheetShot->view;
+                if (emoteSheet and player.emoteWeight() < 0.99f)
+                {
+                    sheetShot->capture = false;
+                    sheetShot->label.clear();
+                    player.freezeEmote(0.0f);
+                }
+                else if (emoteSheet)
+                    player.freezeEmote(sheetShot->emoteTime);
+            }
+            else if (contactSheet and frame > 1200 + characterReadyFrame)
+            {
+                if (emoteSheet)
+                    log::error("Contact sheet: no emote played (see --emote)");
+                else
+                    log::error("Model sheet: the character did not load or stand still");
+                running = false;
+            }
 
             ++frame;
+            if (std::optional<std::string> const next = player.emoteFollowUp())
+            {
+                auto const named = [&](Emote const &emote) { return emote.name == *next; };
+                if (auto const found = std::ranges::find_if(emotes, named); found != emotes.end())
+                    player.playEmote(*found);
+                else
+                    player.stopEmote();
+            }
             if (pendingEmote and player.grounded() and not requestedCharacter)
             {
                 auto const named = [&](Emote const &emote)
@@ -1156,7 +1343,17 @@ int run(AppOptions const &options)
                 if (auto const found = std::ranges::find_if(emotes, named); found != emotes.end())
                     player.playEmote(*found);
                 else
-                    log::warn("No emote named {}", *pendingEmote);
+                {
+                    std::string names;
+                    for (Emote const &emote : emotes)
+                        names += (names.empty() ? "" : ", ") + emote.name;
+                    log::warn("No emote named {} (the emotes: {})", *pendingEmote, names);
+                    if (contactSheet)
+                    {
+                        exitCode = 1;
+                        running = false;
+                    }
+                }
                 pendingEmote.reset();
             }
             bool const lastFrame = options.frameLimit and frame >= *options.frameLimit;
@@ -1170,6 +1367,11 @@ int run(AppOptions const &options)
             // The meadow's grass and lake are not part of the other levels.
             gfx::RenderSettings levelSettings = settings;
             if (world.level() != Level::Meadow)
+            {
+                levelSettings.grass = false;
+                levelSettings.water = false;
+            }
+            if (contactSheet) // nothing hides the feet or reflects the body
             {
                 levelSettings.grass = false;
                 levelSettings.water = false;
@@ -1189,11 +1391,23 @@ int run(AppOptions const &options)
             else if (lastFrame and options.capturePath)
                 frameInput.capturePath = options.capturePath;
             screenshotRequested = false;
+            if (sheetShot and sheetShot->capture)
+                frameInput.onCapture = [&](gfx::ImageData const &image) { sheetFrame = image; };
 
             double const updateMs = static_cast<double>(SDL_GetTicksNS() - nowTicks) * 1e-6;
             cpuProfile.start();
             renderer.render(frameInput);
             cpuProfile.stop(CpuProfile::Render);
+            if (sheetShot and (modelSheet or player.emoteWeight() >= 0.99f))
+            {
+                contactSheet->advance(sheetFrame ? &*sheetFrame : nullptr);
+                if (contactSheet->done())
+                {
+                    if (not contactSheet->save())
+                        exitCode = 1;
+                    running = false;
+                }
+            }
             if (frameLog)
             {
                 frameLog << frame << ',' << frameSeconds * 1000.0f << ',' << rawSeconds * 1000.0
@@ -1255,7 +1469,7 @@ int run(AppOptions const &options)
 
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return 0;
+    return exitCode;
 }
 
 } // namespace grphx

@@ -1,14 +1,18 @@
 #pragma once
 
+#include "anim/emote_manifest.hpp"
 #include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <expected>
 #include <filesystem>
+#include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -62,8 +66,9 @@ struct PaletteEntry
 struct SkinnedModel
 {
     gfx::MeshData              mesh;
-    std::vector<int>           parents; // per node, -1 for roots
-    std::vector<int>           order;   // nodes sorted so parents come before children
+    std::vector<int>           parents;   // per node, -1 for roots
+    std::vector<std::string>   nodeNames; // per node, as the file names them
+    std::vector<int>           order;     // nodes sorted so parents come before children
     Pose                       restPose;
     std::vector<PaletteEntry>  palette;
     std::vector<AnimationClip> clips;
@@ -74,14 +79,23 @@ struct SkinnedModel
     // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
     std::unordered_map<std::string, int> humanBones;
     VrmRig                               vrm;
+    // Whether the vertices carry an upper- and a lower-body soft tissue size shape
+    // (SoftTissue).
+    std::array<bool, 2> tissueShapes{};
+    // How this character plays emotes differently (its override file's "emotes").
+    std::map<std::string, EmoteTweak, std::less<>> emoteTweaks;
 
     int findClip(std::string_view name) const;
 };
 
-// Loads a glTF / GLB / VRM character with its textures and humanoid bones. With
+// Loads a glTF / GLB / VRM character with its textures and humanoid bones, changed by the
+// overrides next to it (see model_overrides.hpp), with those of `variant` on top. With
 // `compressTextures` the textures come as BC7 mip chains (see gfx/texture_compression.hpp).
 std::expected<SkinnedModel, std::string> loadSkinnedModel(
-    std::filesystem::path const &path, float targetHeight, bool compressTextures = false);
+    std::filesystem::path const &path,
+    float targetHeight,
+    bool compressTextures = false,
+    std::string_view variant = {});
 // A glTF motion library can contain just an animated skeleton.
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path);
 // Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).

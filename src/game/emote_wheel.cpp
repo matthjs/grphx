@@ -1,10 +1,11 @@
 #include "game/emote_wheel.hpp"
 
-#include "game/emotes.hpp"
+#include "anim/emote_manifest.hpp"
 
 #include <glm/gtc/constants.hpp>
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -32,12 +33,38 @@ ImVec2 onCircle(ImVec2 center, float radius, float angle)
     return {center.x + radius * std::cos(angle), center.y + radius * std::sin(angle)};
 }
 
+size_t pageCount(size_t emotes)
+{
+    return std::max<size_t>(1, (emotes + kSlots - 1) / kSlots);
+}
+
 } // namespace
+
+void EmoteWheel::setEmotes(std::vector<Emote> emotes)
+{
+    d_emotes = std::move(emotes);
+    d_page = std::min(d_page, pageCount(d_emotes.size()) - 1);
+}
 
 void EmoteWheel::open()
 {
     d_open = true;
     d_aim = glm::vec2(0.0f);
+}
+
+void EmoteWheel::turnPage(int pages)
+{
+    auto const count = static_cast<long>(pageCount(d_emotes.size()));
+    long const page = (static_cast<long>(d_page) + pages) % count;
+    d_page = static_cast<size_t>(page < 0 ? page + count : page);
+}
+
+std::optional<size_t> EmoteWheel::atSlot(size_t slot) const
+{
+    size_t const idx = d_page * kSlots + slot;
+    if (slot >= kSlots or idx >= d_emotes.size())
+        return std::nullopt;
+    return idx;
 }
 
 std::optional<size_t> EmoteWheel::close()
@@ -67,9 +94,7 @@ std::optional<size_t> EmoteWheel::selected() const
     float const angle = std::atan2(d_aim.y, d_aim.x) + glm::half_pi<float>();
     auto const slot =
         static_cast<size_t>(std::lround(angle / kSlotAngle) + static_cast<long>(kSlots)) % kSlots;
-    if (slot >= d_emotes.size())
-        return std::nullopt;
-    return slot;
+    return atSlot(slot);
 }
 
 void EmoteWheel::draw(float scale) const
@@ -86,9 +111,11 @@ void EmoteWheel::draw(float scale) const
 
     for (size_t slot = 0; slot < kSlots; ++slot)
     {
-        bool const filled = slot < d_emotes.size();
+        std::optional<size_t> const emote = atSlot(slot);
+        bool const filled = emote.has_value();
+        bool const lit = filled and chosen == emote;
         ImU32 color = IM_COL32(20, 22, 28, 110); // empty
-        if (chosen and *chosen == slot)
+        if (lit)
             color = IM_COL32(235, 240, 250, 215);
         else if (filled)
             color = IM_COL32(20, 22, 28, 185);
@@ -107,19 +134,21 @@ void EmoteWheel::draw(float scale) const
                 onCircle(center, inner, to),
                 color);
         }
-        if (not filled)
+        if (not emote)
             continue;
-        std::string const label = std::format("{}  {}", slot + 1, d_emotes[slot].name);
+        std::string const label = std::format("{}  {}", slot + 1, d_emotes[*emote].name);
         ImVec2 const textSize = ImGui::CalcTextSize(label.c_str());
         ImVec2 const middle = onCircle(center, 0.5f * (inner + outer), slotAngle(slot));
-        bool const lit = chosen and *chosen == slot;
         draw->AddText(
             {middle.x - 0.5f * textSize.x, middle.y - 0.5f * textSize.y},
             lit ? IM_COL32(20, 22, 28, 255) : IM_COL32(240, 242, 248, 255),
             label.c_str());
     }
 
-    std::string const title = chosen ? d_emotes[*chosen].name : "Emotes";
+    size_t const pages = pageCount(d_emotes.size());
+    std::string const title = chosen ? d_emotes[*chosen].name
+        : pages > 1                  ? std::format("Emotes {}/{}", d_page + 1, pages)
+                                     : std::string("Emotes");
     ImVec2 const titleSize = ImGui::CalcTextSize(title.c_str());
     draw->AddText(
         {center.x - 0.5f * titleSize.x, center.y - 0.5f * titleSize.y},

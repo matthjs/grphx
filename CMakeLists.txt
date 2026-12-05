@@ -66,7 +66,9 @@ target_compile_options(bc7enc PRIVATE
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
+    src/anim/soft_tissue_shape.cpp
     src/anim/garment_layers.cpp
+    src/anim/skin_surface.cpp
     src/anim/spring_bones.cpp
     src/anim/vrm.cpp
     src/core/cache.cpp
@@ -104,10 +106,17 @@ add_executable(grphx
     src/gfx/vma_impl.cpp
     src/gfx/stb_impl.cpp
     src/scene/camera.cpp
+    src/dev/contact_sheet.cpp
     src/dev/dev_ui.cpp
     src/dev/hardware_monitor.cpp
     src/physics/physics.cpp
+    src/anim/emote_fit.cpp
+    src/anim/emote_manifest.cpp
     src/anim/mannequin.cpp
+    src/anim/model_check.cpp
+    src/anim/model_overrides.cpp
+    src/anim/model_report.cpp
+    src/anim/motion_check.cpp
     src/anim/motion_matching.cpp
     src/anim/retarget.cpp
     src/world/mesh_builder.cpp

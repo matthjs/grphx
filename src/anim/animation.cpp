@@ -2,6 +2,9 @@
 
 #include "anim/body_colliders.hpp"
 #include "anim/garment_layers.hpp"
+#include "anim/model_overrides.hpp"
+#include "anim/skin_surface.hpp"
+#include "anim/soft_tissue_shape.hpp"
 #include "anim/spring_bones.hpp"
 #include "core/log.hpp"
 #include "gfx/texture_compression.hpp"
@@ -17,8 +20,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 namespace grphx
@@ -104,8 +113,8 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
 {
     struct Alias
     {
-        char const *bone;
-        std::initializer_list<char const *> names;
+            char const *bone;
+            std::initializer_list<char const *> names;
     };
     static Alias const aliases[] = {
         {"hips", {"hips", "pelvis", "chips"}},
@@ -222,9 +231,162 @@ glm::vec4 &expressionOffset(gfx::SkinnedVertex &vertex, Expression expression)
     return vertex.blinkPosition;
 }
 
-std::expected<SkinnedModel, std::string>
-loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bool compressTextures)
+// Long hair passes through the arms because VRM collider groups normally stop at the torso and
+// legs. Add the upper/lower arms and hands as colliders and let the hair chains use them.
+void addHairArmColliders(SkinnedModel &model)
 {
+    if (model.vrm.springs.empty())
+        return;
+    std::vector<size_t> indices;
+    auto const add = [&](std::string const &bone, std::string const &child, float radius)
+    {
+        auto const found = model.humanBones.find(bone);
+        if (found == model.humanBones.end())
+            return;
+        glm::vec3 tail(0.0f);
+        if (not child.empty())
+        {
+            auto const childFound = model.humanBones.find(child);
+            if (childFound == model.humanBones.end())
+                return;
+            tail = model.restPose[static_cast<size_t>(childFound->second)].translation;
+        }
+        indices.push_back(model.vrm.colliders.size());
+        model.vrm.colliders.push_back({found->second, glm::vec3(0.0f), tail, radius});
+    };
+    for (char const *side : {"left", "right"})
+    {
+        std::string const prefix = side;
+        add(prefix + "UpperArm", prefix + "LowerArm", 0.035f);
+        add(prefix + "LowerArm", prefix + "Hand", 0.03f);
+        add(prefix + "Hand", {}, 0.045f);
+    }
+    if (indices.empty())
+        return;
+    for (SpringChain &chain : model.vrm.springs)
+        if (chain.hair)
+            chain.colliders.insert(chain.colliders.end(), indices.begin(), indices.end());
+}
+
+// Reads an image file an override names.
+std::optional<gfx::ImageData> loadImageFile(std::filesystem::path const &path, bool compress)
+{
+    std::ifstream stream(path, std::ios::binary);
+    std::vector<char> const bytes{std::istreambuf_iterator<char>(stream), {}};
+    std::optional<gfx::ImageData> image = loadImage(std::as_bytes(std::span(bytes)), compress);
+    if (not image)
+        log::warn("Model override: cannot read the image {}", path.string());
+    return image;
+}
+
+// The names of a model's overrides that matched something, to report those that did not.
+struct OverrideUse
+{
+        std::set<std::string, std::less<>> hide;
+        std::set<std::string, std::less<>> materials;
+        std::set<std::string, std::less<>> images;
+};
+
+void warnUnused(ModelOverrides const &overrides, OverrideUse const &use)
+{
+    auto const check = [&](std::string_view kind, auto const &names, auto const &used)
+    {
+        for (auto const &entry : names)
+        {
+            std::string_view name;
+            if constexpr (std::is_convertible_v<decltype(entry), std::string_view>)
+                name = entry;
+            else
+                name = entry.first;
+            if (not used.contains(name))
+                log::warn(
+                    "{}: {} \"{}\" matches nothing in the model (see grphx --inspect-model)",
+                    overrides.path.filename().string(),
+                    kind,
+                    name);
+        }
+    };
+    check("hide", overrides.hide, use.hide);
+    check("material", overrides.materials, use.materials);
+    check("image", overrides.images, use.images);
+}
+
+bool containsLower(std::string_view text, std::string_view part)
+{
+    auto const lower = [](std::string_view value)
+    {
+        std::string result(value);
+        for (char &letter : result)
+            letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+        return result;
+    };
+    return lower(text).contains(lower(part));
+}
+
+// Scales the rest pose of humanoid bones or nodes, and with it everything they carry.
+void applyBoneScales(
+    SkinnedModel &model, std::span<std::string const> nodeNames, ModelOverrides const &overrides)
+{
+    for (auto const &[bone, scale] : overrides.boneScales)
+    {
+        int node = -1;
+        if (auto const human = model.humanBones.find(bone); human != model.humanBones.end())
+            node = human->second;
+        else if (auto const named = std::ranges::find(nodeNames, bone); named != nodeNames.end())
+            node = static_cast<int>(named - nodeNames.begin());
+        if (node < 0)
+        {
+            log::warn(
+                "{}: bone \"{}\" is neither a humanoid bone nor a node",
+                overrides.path.filename().string(),
+                bone);
+            continue;
+        }
+        model.restPose[static_cast<size_t>(node)].scale *= scale;
+    }
+}
+
+// Tunes the spring chains whose joint names contain an override's `match`.
+void applySpringOverrides(
+    SkinnedModel &model, std::span<std::string const> nodeNames, ModelOverrides const &overrides)
+{
+    for (SpringOverride const &change : overrides.springs)
+    {
+        size_t matched = 0;
+        for (SpringChain &chain : model.vrm.springs)
+        {
+            auto const named = [&](SpringJoint const &joint)
+            {
+                return joint.node >= 0 and
+                    containsLower(nodeNames[static_cast<size_t>(joint.node)], change.match);
+            };
+            if (not change.match.empty() and std::ranges::none_of(chain.joints, named))
+                continue;
+            ++matched;
+            for (SpringJoint &joint : chain.joints)
+            {
+                joint.stiffness *= change.stiffness;
+                joint.drag = std::min(joint.drag * change.drag, 1.0f);
+                joint.gravity *= change.gravity;
+            }
+        }
+        if (matched == 0)
+            log::warn(
+                "{}: no spring chain has a joint named like \"{}\"",
+                overrides.path.filename().string(),
+                change.match);
+    }
+}
+
+std::expected<SkinnedModel, std::string> loadRig(
+    std::filesystem::path const &path,
+    std::optional<float> targetHeight,
+    bool compressTextures,
+    ModelOverrides const &overrides)
+{
+    for (std::string const &error : overrides.errors)
+        log::warn("{}", error);
+    OverrideUse use;
     auto data = fastgltf::GltfDataBuffer::FromPath(path);
     if (data.error() != fastgltf::Error::None)
         return std::unexpected(std::format("Cannot read {}", path.string()));
@@ -253,8 +415,17 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
     std::vector<int> imageSlot(asset.images.size(), -1); // image -> index in model.images
     for (size_t idx = 0; idx != asset.images.size(); ++idx)
     {
-        std::optional<gfx::ImageData> image =
-            loadImage(imageFile(asset, asset.images[idx]), compressTextures);
+        std::optional<gfx::ImageData> image;
+        auto replaced = overrides.images.find(std::string_view(asset.images[idx].name));
+        if (replaced == overrides.images.end())
+            replaced = overrides.images.find(std::to_string(idx));
+        if (replaced != overrides.images.end())
+        {
+            use.images.insert(replaced->first);
+            image = loadImageFile(replaced->second, compressTextures);
+        }
+        if (not image)
+            image = loadImage(imageFile(asset, asset.images[idx]), compressTextures);
         if (not image)
             continue;
         imageSlot[idx] = static_cast<int>(model.images.size());
@@ -303,6 +474,8 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
         loadVrmRig(model, path, nodeNames, firstChildren);
     if (model.humanBones.empty())
         model.humanBones = humanBonesByName(nodeNames);
+    applyBoneScales(model, nodeNames, overrides);
+    applySpringOverrides(model, nodeNames, overrides);
 
     // --- Skins: one palette range per skin ---
     std::vector<std::vector<uint32_t>> skinJoints;
@@ -333,7 +506,28 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
     }
 
     // --- Meshes ---
+    std::map<std::filesystem::path, float> overrideTextures; // file -> 1 + index in model.images
+    auto const overrideTexture = [&](std::filesystem::path const &file)
+    {
+        if (auto const found = overrideTextures.find(file); found != overrideTextures.end())
+            return found->second;
+        float slot = 0.0f;
+        if (std::optional<gfx::ImageData> image = loadImageFile(file, compressTextures))
+        {
+            model.images.push_back(std::move(*image));
+            slot = static_cast<float>(model.images.size());
+        }
+        return overrideTextures[file] = slot;
+    };
+    auto const hidden = [&](std::string_view name)
+    {
+        if (name.empty() or std::ranges::find(overrides.hide, name) == overrides.hide.end())
+            return false;
+        use.hide.emplace(name);
+        return true;
+    };
     std::vector<PrimitiveRange> primitiveRanges;
+    std::optional<size_t> skinPrimitive;
     for (size_t nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
     {
         auto const &node = asset.nodes[nodeIndex];
@@ -341,8 +535,18 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
             continue;
 
         uint32_t rigidPaletteIndex = std::numeric_limits<uint32_t>::max();
-        for (auto const &primitive : asset.meshes[*node.meshIndex].primitives)
+        auto const &mesh = asset.meshes[*node.meshIndex];
+        for (auto const &primitive : mesh.primitives)
         {
+            std::string_view const materialName = primitive.materialIndex
+                ? std::string_view(asset.materials[*primitive.materialIndex].name)
+                : std::string_view();
+            // Evaluate every name, so each matching hide entry counts as used.
+            bool const byNode = hidden(node.name);
+            bool const byMesh = hidden(mesh.name);
+            bool const byMaterial = hidden(materialName);
+            if (byNode or byMesh or byMaterial)
+                continue;
             auto positionAttr = primitive.findAttribute("POSITION");
             auto normalAttr = primitive.findAttribute("NORMAL");
             auto jointsAttr = primitive.findAttribute("JOINTS_0");
@@ -379,6 +583,35 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
                 else if (material.alphaMode == fastgltf::AlphaMode::Blend)
                     cutoff = 0.5f;
             }
+            std::optional<int> skinRegion;
+            if (auto const change = overrides.materials.find(materialName);
+                change != overrides.materials.end())
+            {
+                use.materials.insert(change->first);
+                MaterialOverride const &material = change->second;
+                if (material.skinRegion)
+                {
+                    skinRegion = -1;
+                    if (*material.skinRegion != "none")
+                    {
+                        auto const bone = model.humanBones.find(*material.skinRegion);
+                        if (bone == model.humanBones.end())
+                            return std::unexpected(
+                                std::format(
+                                    "Material '{}' names unknown skin region '{}'",
+                                    materialName,
+                                    *material.skinRegion));
+                        skinRegion = bone->second;
+                    }
+                    log::info("  Garment binding: {} -> {}", materialName, *material.skinRegion);
+                }
+                color = material.color.value_or(color) * material.tint;
+                if (material.noTexture)
+                    texture = 0.0f;
+                if (material.texture)
+                    texture = overrideTexture(*material.texture);
+                cutoff = material.cutoff.value_or(cutoff);
+            }
 
             bool const skinned = node.skinIndex and jointsAttr != primitive.attributes.end() and
                 weightsAttr != primitive.attributes.end();
@@ -410,10 +643,19 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
             }
 
             auto const base = static_cast<uint32_t>(model.mesh.skinnedVertices.size());
+            if (overrides.skinMaterial and materialName == *overrides.skinMaterial)
+            {
+                if (skinPrimitive)
+                    return std::unexpected(
+                        std::format(
+                            "Skin material '{}' selects multiple primitives", materialName));
+                skinPrimitive = primitiveRanges.size();
+            }
             primitiveRanges.push_back(
                 {.node = nodeIndex,
                  .first = base,
-                 .count = static_cast<uint32_t>(positions.size())});
+                 .count = static_cast<uint32_t>(positions.size()),
+                 .skinRegion = skinRegion});
             for (size_t idx = 0; idx < positions.size(); ++idx)
             {
                 model.mesh.skinnedVertices.push_back(
@@ -454,13 +696,24 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
                             0.0f);
             }
             if (primitive.indicesAccessor)
+            {
                 for (uint32_t index : readAccessor<uint32_t>(asset, *primitive.indicesAccessor))
+                {
+                    if (index >= positions.size())
+                        return std::unexpected(
+                            "Triangle references a vertex outside its primitive");
                     model.mesh.indices.push_back(base + index);
+                }
+            }
             else
                 for (uint32_t idx = 0; idx < positions.size(); ++idx)
                     model.mesh.indices.push_back(base + idx);
         }
     }
+
+    warnUnused(overrides, use);
+    model.nodeNames = nodeNames;
+    model.emoteTweaks = overrides.emotes;
 
     // --- Animations ---
     for (auto const &animation : asset.animations)
@@ -519,8 +772,16 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
         return std::unexpected(std::format("{} contains no meshes", path.filename().string()));
     fitToHeight(model, *targetHeight);
     followOuterLayers(model, primitiveRanges);
+    if (overrides.skinMaterial and not skinPrimitive)
+        return std::unexpected(
+            std::format(
+                "Skin material '{}' selects no visible primitive", *overrides.skinMaterial));
+    SkinSurface const skin(model, primitiveRanges, skinPrimitive);
+    followSkinTissue(model, skin);
+    model.tissueShapes = buildSoftTissueShapes(model, skin);
     configureLegTissue(model, nodeNames);
     fitHairColliders(model);
+    addHairArmColliders(model);
     measureRestClearance(model);
 
     log::info(
@@ -542,15 +803,24 @@ loadRig(std::filesystem::path const &path, std::optional<float> targetHeight, bo
 
 } // namespace
 
-std::expected<SkinnedModel, std::string>
-loadSkinnedModel(std::filesystem::path const &path, float targetHeight, bool compressTextures)
+std::expected<SkinnedModel, std::string> loadSkinnedModel(
+    std::filesystem::path const &path,
+    float targetHeight,
+    bool compressTextures,
+    std::string_view variant)
 {
-    return loadRig(path, targetHeight, compressTextures);
+    ModelOverrides const overrides = loadModelOverrides(path, variant);
+    if (not overrides.path.empty())
+        log::info(
+            "Model overrides: {}{}",
+            overrides.path.filename().string(),
+            variant.empty() ? "" : std::format(", variant {}", variant));
+    return loadRig(path, targetHeight, compressTextures, overrides);
 }
 
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path)
 {
-    return loadRig(path, std::nullopt, false);
+    return loadRig(path, std::nullopt, false, {});
 }
 
 void fitToHeight(SkinnedModel &model, float targetHeight)

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "anim/animation.hpp"
+#include "anim/emote_fit.hpp"
+#include "anim/emote_manifest.hpp"
 #include "anim/motion_matching.hpp"
 #include "anim/retarget.hpp"
+#include "anim/soft_tissue_shape.hpp"
 #include "anim/spring_bones.hpp"
-#include "game/emotes.hpp"
 #include "physics/physics.hpp"
 #include "scene/camera.hpp"
 
@@ -22,84 +24,86 @@ namespace grphx
 
 struct PlayerInput
 {
-    glm::vec2 move{0.0f};          // x = right, y = forward, length <= 1
-    bool      sprint = false;
-    bool      slide = false;       // held
-    bool      jumpPressed = false; // true only on the frame the button went down
-    bool      jumpHeld = false;    // still held: releasing early makes a shorter jump
+        glm::vec2 move{0.0f}; // x = right, y = forward, length <= 1
+        bool sprint = false;
+        bool slide = false;       // held
+        bool jumpPressed = false; // true only on the frame the button went down
+        bool jumpHeld = false;    // still held: releasing early makes a shorter jump
 };
 
 // Gameplay feel. All of it is tweakable live in dev mode.
 struct PlayerTuning
 {
-    SecondaryMotionStrength secondaryMotion;
-    float                   runSpeed = 8.0f;
-    float                   sprintSpeed = 13.0f;
-    float                   maxSpeed = 32.0f;
-    // how quickly speed reaches the target (1/s)
-    float groundAcceleration = 18.0f;
-    // how quickly extra speed (after a slide) bleeds off (1/s)
-    float groundDeceleration = 2.0f;
-    // how quickly the player stops without input (1/s)
-    float groundBraking = 12.0f;
-    // how quickly running turns; turning keeps the speed (1/s)
-    float turnGrip = 12.0f;
-    // steering in the air (m/s^2); never brakes the speed
-    float airControl = 16.0f;
-    // how fast the character rotates to face its movement
-    float turnSpeed = 14.0f;
+        SecondaryMotionStrength secondaryMotion;
+        SoftTissueSettings softTissue;
+        float runSpeed = 8.0f;
+        float sprintSpeed = 13.0f;
+        float maxSpeed = 32.0f;
+        // how quickly speed reaches the target (1/s)
+        float groundAcceleration = 18.0f;
+        // how quickly extra speed (after a slide) bleeds off (1/s)
+        float groundDeceleration = 2.0f;
+        // how quickly the player stops without input (1/s)
+        float groundBraking = 12.0f;
+        // how quickly running turns; turning keeps the speed (1/s)
+        float turnGrip = 12.0f;
+        // steering in the air (m/s^2); never brakes the speed
+        float airControl = 16.0f;
+        // how fast the character rotates to face its movement
+        float turnSpeed = 14.0f;
 
-    float jumpSpeed = 10.5f;
-    float gravityScale = 2.4f;   // > 1 makes jumps snappier
-    float fallGravity = 1.5f;    // extra gravity while falling: quick up, quicker down
-    float apexGravity = 0.55f;   // gravity near the top of a held jump: a little hang time
-    float jumpCut = 0.45f;       // vertical speed kept when jump is released while rising
-    float doubleJumpSpeed = 9.0f;
-    int   airJumps = 1;          // jumps allowed in the air
-    float coyoteTime = 0.12f;    // a jump still counts this long after running off a ledge
-    float jumpBuffer = 0.12f;    // a jump pressed this long before landing still happens
-    float slideJumpBoost = 2.0f; // extra forward speed when jumping out of a slide
+        float jumpSpeed = 10.5f;
+        float gravityScale = 2.4f; // > 1 makes jumps snappier
+        float fallGravity = 1.5f;  // extra gravity while falling: quick up, quicker down
+        float apexGravity = 0.55f; // gravity near the top of a held jump: a little hang time
+        float jumpCut = 0.45f;     // vertical speed kept when jump is released while rising
+        float doubleJumpSpeed = 9.0f;
+        int airJumps = 1;            // jumps allowed in the air
+        float coyoteTime = 0.12f;    // a jump still counts this long after running off a ledge
+        float jumpBuffer = 0.12f;    // a jump pressed this long before landing still happens
+        float slideJumpBoost = 2.0f; // extra forward speed when jumping out of a slide
 
-    float slideMinSpeed = 4.0f;  // needed to start a slide
-    float slideBoost = 2.5f;     // extra speed when a slide starts (at most once per second)
-    float slideFriction = 0.3f;  // fraction of speed lost per second on flat ground
-    float slideGravity = 1.2f;   // how strongly slopes speed up (or slow down) a slide
-    float slideSteering = 1.5f;  // how quickly a slide turns towards the input direction (1/s)
-    float slideStopSpeed = 2.5f; // a slide ends below this speed
+        float slideMinSpeed = 4.0f;  // needed to start a slide
+        float slideBoost = 2.5f;     // extra speed when a slide starts (at most once per second)
+        float slideFriction = 0.3f;  // fraction of speed lost per second on flat ground
+        float slideGravity = 1.2f;   // how strongly slopes speed up (or slow down) a slide
+        float slideSteering = 1.5f;  // how quickly a slide turns towards the input direction (1/s)
+        float slideStopSpeed = 2.5f; // a slide ends below this speed
 
-    // Walls: run along them, jump off them, slide down them
-    float wallRunMinSpeed = 6.0f;  // along the wall, to start a wall run
-    float wallRunMinHeight = 0.8f; // above the ground: brushing a wall on foot doesn't count
-    float wallRunDuration = 1.5f;  // longest wall run (s)
-    float wallRunLift = 4.0f;      // upward speed when a wall run starts
-    float wallRunGravity = 0.2f;   // share of gravity during a wall run: a long, flat arc
-    float wallJumpPush = 7.5f;     // speed away from the wall
-    float wallJumpSpeed = 10.0f;   // speed upwards
-    float wallJumpGrace = 0.15f;   // a wall jump still works this long after leaving the wall
-    float wallSlideSpeed = 3.0f;   // fastest fall while pressing into a wall
+        // Walls: run along them, jump off them, slide down them
+        float wallRunMinSpeed = 6.0f;  // along the wall, to start a wall run
+        float wallRunMinHeight = 0.8f; // above the ground: brushing a wall on foot doesn't count
+        float wallRunDuration = 1.5f;  // longest wall run (s)
+        float wallRunLift = 4.0f;      // upward speed when a wall run starts
+        float wallRunGravity = 0.2f;   // share of gravity during a wall run: a long, flat arc
+        float wallJumpPush = 7.5f;     // speed away from the wall
+        float wallJumpSpeed = 10.0f;   // speed upwards
+        float wallJumpGrace = 0.15f;   // a wall jump still works this long after leaving the wall
+        float wallSlideSpeed = 3.0f;   // fastest fall while pressing into a wall
 
-    // Ledges: caught in the air when moving towards them
-    float hangReach = 2.2f;      // highest ledge above the feet the hands catch
-    float mantleHeight = 1.2f;   // ledges up to this high are vaulted onto without hanging
-    float climbDuration = 0.55f; // pulling up from hanging
-    float mantleDuration = 0.3f; // vaulting onto a low ledge
-    float shimmySpeed = 1.6f;    // sideways while hanging
+        // Ledges: caught in the air when moving towards them
+        float hangReach = 2.2f;      // highest ledge above the feet the hands catch
+        float mantleHeight = 1.2f;   // ledges up to this high are vaulted onto without hanging
+        float climbDuration = 0.55f; // pulling up from hanging
+        float mantleDuration = 0.3f; // vaulting onto a low ledge
+        float shimmySpeed = 1.6f;    // sideways while hanging
 };
 
 // The top edge of a wall the player can hang from or climb onto.
 struct Ledge
 {
-    glm::vec3 edge{0.0f};    // on the edge, straight in front of the player
-    glm::vec3 normal{0.0f};  // horizontal, pointing away from the wall
-    float     height = 0.0f; // of the top, above the player's feet
+        glm::vec3 edge{0.0f};   // on the edge, straight in front of the player
+        glm::vec3 normal{0.0f}; // horizontal, pointing away from the wall
+        float height = 0.0f;    // of the top, above the player's feet
 };
 
 // A hand on a ledge: planted where it grips, or moving hand over hand to a new grip.
 struct Grip
 {
-    glm::vec3 at{0.0f};    // the grip, on the edge
-    glm::vec3 from{0.0f};  // where a moving hand let go
-    float     step = 1.0f; // 0..1 through a move, 1 when planted
+        glm::vec3 at{0.0f};   // the grip, on the edge
+        glm::vec3 from{0.0f}; // where a moving hand let go
+        glm::vec3 to{0.0f};   // where it will plant on the edge
+        float step = 1.0f;    // 0..1 through a move, 1 when planted
 };
 
 enum class LedgeMove
@@ -112,95 +116,95 @@ enum class LedgeMove
 // The playable character: a Jolt "virtual character" (capsule) for movement + an animated model.
 class Player
 {
-    Physics            &d_physics;
-    SkinnedModel const &d_model; // the mannequin: animations are made for it
-    MotionMatching      d_motion;
-    glm::vec2           d_motionIntent{0.0f};
-    // first person: moving sideways or backwards strafes
-    bool                             d_faceCamera = false;
-    SkinnedModel const              *d_shown = nullptr;    // another character shown instead
-    Retarget const                  *d_retarget = nullptr; // mannequin poses -> d_shown
-    JPH::Ref<JPH::CharacterVirtual>  d_character;
-    PlayerTuning                     d_tuning;
+        Physics &d_physics;
+        SkinnedModel const &d_model; // the mannequin: animations are made for it
+        MotionMatching d_motion;
+        glm::vec2 d_motionIntent{0.0f};
+        // first person: moving sideways or backwards strafes
+        bool d_faceCamera = false;
+        SkinnedModel const *d_shown = nullptr; // another character shown instead
+        Retarget const *d_retarget = nullptr;  // mannequin poses -> d_shown
+        JPH::Ref<JPH::CharacterVirtual> d_character;
+        PlayerTuning d_tuning;
 
-    glm::vec3 d_previousPosition{0.0f};
-    float     d_facingYaw = 0.0f;     // radians; the model faces +Z rotated by this
-    float     d_flightPhase = 0.08f;
-    bool      d_sliding = false;
-    float     d_slideCooldown = 0.0f; // time until a slide can boost again
-    float     d_coyote = 0.0f;        // time left to jump after leaving the ground
-    float     d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
-    int       d_airJumpsLeft = 0;
-    bool      d_jumpRising = false;   // rising from a jump that is still held
-    float     d_squash = 0.0f;        // squash (< 0) and stretch (> 0) of the model, a spring
-    float     d_squashVelocity = 0.0f;
-    bool      d_wasGrounded = true;
-    float     d_fallSpeed = 0.0f;     // downward speed before landing
+        glm::vec3 d_previousPosition{0.0f};
+        float d_facingYaw = 0.0f; // radians; the model faces +Z rotated by this
+        float d_flightPhase = 0.08f;
+        bool d_sliding = false;
+        float d_slideCooldown = 0.0f; // time until a slide can boost again
+        float d_coyote = 0.0f;        // time left to jump after leaving the ground
+        float d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
+        int d_airJumpsLeft = 0;
+        bool d_jumpRising = false; // rising from a jump that is still held
+        float d_squash = 0.0f;     // squash (< 0) and stretch (> 0) of the model, a spring
+        float d_squashVelocity = 0.0f;
+        bool d_wasGrounded = true;
+        float d_fallSpeed = 0.0f; // downward speed before landing
 
-    glm::vec3 d_wallNormal{0.0f};    // the wall last touched, pointing away from it
-    float     d_wallGrace = 0.0f;    // time left to jump off that wall
-    bool      d_wallRunning = false;
-    float     d_wallRunTime = 0.0f;
-    bool      d_wallSliding = false;
-    glm::vec3 d_usedWall{0.0f};      // run along or jumped off last: counts again after landing
-    glm::vec3 d_lean{0.0f};          // smoothed wall normal while wall running (model and camera)
-    glm::vec3 d_wallClearance{0.0f}; // model offset away from a wall it slides down (smoothed)
+        glm::vec3 d_wallNormal{0.0f}; // the wall last touched, pointing away from it
+        float d_wallGrace = 0.0f;     // time left to jump off that wall
+        bool d_wallRunning = false;
+        float d_wallRunTime = 0.0f;
+        bool d_wallSliding = false;
+        glm::vec3 d_usedWall{0.0f}; // run along or jumped off last: counts again after landing
+        glm::vec3 d_lean{0.0f};     // smoothed wall normal while wall running (model and camera)
+        glm::vec3 d_wallClearance{0.0f}; // model offset away from a wall it slides down (smoothed)
 
-    LedgeMove              d_ledgeMove = LedgeMove::None;
-    Ledge                  d_ledge;
-    glm::vec3              d_climbFrom{0.0f};
-    glm::vec3              d_climbTo{0.0f};
-    float                  d_climbTime = 0.0f;      // 0..1 through the climb
-    float                  d_climbDuration = 0.0f;
-    float                  d_climbExitSpeed = 0.0f; // forward speed once on top
-    float                  d_ledgeCooldown = 0.0f;  // after letting go: no grabbing straight away
-    float                  d_reach = 0.0f;          // animation blend of the hands onto the ledge
-    float                  d_hangDepth = 1.9f;      // feet below a ledge hung from
-    float                  d_reachScale = 1.0f;     // the shown character's reach / the rig's
-    std::vector<glm::mat4> d_nodes;                 // node transforms, for the hands' IK
-    std::array<Grip, 2>    d_grips;                 // left hand, right hand
+        LedgeMove d_ledgeMove = LedgeMove::None;
+        Ledge d_ledge;
+        glm::vec3 d_climbFrom{0.0f};
+        glm::vec3 d_climbTo{0.0f};
+        float d_climbTime = 0.0f; // 0..1 through the climb
+        float d_climbDuration = 0.0f;
+        float d_climbExitSpeed = 0.0f;  // forward speed once on top
+        float d_ledgeCooldown = 0.0f;   // after letting go: no grabbing straight away
+        float d_reach = 0.0f;           // animation blend of the hands onto the ledge
+        float d_hangDepth = 1.9f;       // feet below a ledge hung from
+        std::vector<glm::mat4> d_nodes; // node transforms, for the hands' IK
+        std::array<Grip, 2> d_grips;    // left hand, right hand
 
-    int                    d_idleClip = -1;
-    int                    d_walkClip = -1;
-    int                    d_jogClip = -1;
-    int                    d_runClip = -1;
-    int                    d_jumpClip = -1;
-    int                    d_landClip = -1;
-    float                  d_landTime = 0.0f;
-    float                  d_landWeight = 0.0f;
-    int                    d_slideClip = -1;
-    float                  d_idleTime = 0.0f;
-    float                  d_gaitPhase = 0.25f;
-    float                  d_animationYaw = 0.0f;
-    float                  d_turnLean = 0.0f;
-    float                  d_nextGlance = 0.0f;
-    float                  d_glance = 0.0f;
-    float                  d_gazeYaw = 0.0f;
-    float                  d_relaxed = 0.0f;
-    float                  d_blink = 0.0f;
-    float                  d_mouth = 0.0f;       // open mouth, while talking
-    int                    d_emoteClip = -1;     // the emote playing or fading out
-    bool                   d_emoting = false;    // false: the emote fades out
-    bool                   d_emoteTalks = false;
-    bool                   d_emoteGlides = false;
-    float                  d_emoteTime = 0.0f;
-    float                  d_emoteWeight = 0.0f; // animation blend towards the emote
-    float                  d_nextBlink = 2.4f;
-    float                  d_gaitSpeed = 0.0f;   // smoothed ground speed the gaits are blended by
-    float                  d_air = 0.0f;         // animation blend towards the jump pose
-    float                  d_slide = 0.0f;       // animation blend towards the slide pose
-    Pose                   d_poseA;
-    Pose                   d_poseB;
-    Pose                   d_poseC;
-    Pose                   d_poseD;
-    Pose                   d_blended;
-    SpringBones            d_springBones;
-    glm::vec2              d_tissueOffset{0.0f};
-    glm::vec2              d_tissueVelocity{0.0f};
-    glm::vec2              d_lastLegHeight{0.0f};
-    glm::vec2              d_lastLegSpeed{0.0f};
-    bool                   d_legHistory = false;
-    std::vector<glm::mat4> d_palette;
+        int d_idleClip = -1;
+        int d_walkClip = -1;
+        int d_jogClip = -1;
+        int d_runClip = -1;
+        int d_jumpClip = -1;
+        int d_landClip = -1;
+        float d_landTime = 0.0f;
+        float d_landWeight = 0.0f;
+        int d_slideClip = -1;
+        float d_idleTime = 0.0f;
+        float d_gaitPhase = 0.25f;
+        float d_animationYaw = 0.0f;
+        float d_turnLean = 0.0f;
+        float d_nextGlance = 0.0f;
+        float d_glance = 0.0f;
+        float d_gazeYaw = 0.0f;
+        float d_relaxed = 0.0f;
+        float d_blink = 0.0f;
+        float d_mouth = 0.0f;   // open mouth, while talking
+        int d_emoteClip = -1;   // the emote playing or fading out
+        bool d_emoting = false; // false: the emote fades out
+        Emote d_emote;          // how it plays
+        float d_emoteTime = 0.0f;
+        std::optional<float> d_emoteFrozen; // the emote stands still at this time
+        float d_emoteWeight = 0.0f;         // animation blend towards the emote
+        float d_nextBlink = 2.4f;
+        float d_gaitSpeed = 0.0f; // smoothed ground speed the gaits are blended by
+        float d_air = 0.0f;       // animation blend towards the jump pose
+        float d_slide = 0.0f;     // animation blend towards the slide pose
+        Pose d_poseA;
+        Pose d_poseB;
+        Pose d_poseC;
+        Pose d_poseD;
+        Pose d_blended;
+        SpringBones d_springBones;
+        EmoteFit d_emoteFit; // emote contacts and tweaks for the shown character
+        glm::vec2 d_tissueOffset{0.0f};
+        glm::vec2 d_tissueVelocity{0.0f};
+        glm::vec2 d_lastLegHeight{0.0f};
+        glm::vec2 d_lastLegSpeed{0.0f};
+        bool d_legHistory = false;
+        std::vector<glm::mat4> d_palette;
 
     public:
         Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosition);
@@ -218,6 +222,15 @@ class Player
         void setAppearance(SkinnedModel const *model, Retarget const *retarget);
         // Plays an emote while standing. Moving, jumping or sliding ends it.
         void playEmote(Emote const &emote);
+        void stopEmote() { d_emoting = false; }
+        // A one-shot emote that has finished and continues with another: that emote's name.
+        std::optional<std::string> emoteFollowUp() const;
+        // Holds the emote at this time instead of playing it (contact sheets); nullopt plays on.
+        void freezeEmote(std::optional<float> seconds) { d_emoteFrozen = seconds; }
+        // Length of the emote playing, 0 if none; and how far it has blended in (0..1).
+        float emoteDuration() const;
+        float emoteWeight() const { return d_emoteWeight; }
+        Emote const &emote() const { return d_emote; }
 
         glm::vec3 position() const;
         glm::vec3 renderPosition(float fraction) const
@@ -244,6 +257,10 @@ class Player
         float blink() const { return d_blink; }
         float mouth() const { return d_mouth; }
         std::vector<glm::mat4> const &jointMatrices() const { return d_palette; }
+        // Whether the shown character has a size shape for this soft tissue.
+        bool hasSoftTissue(SoftTissue part) const;
+        // How much of each soft tissue size shape to add (upper, lower), from the tuning.
+        glm::vec2 tissueSize() const;
 
         PlayerTuning &tuning() { return d_tuning; }
         PlayerTuning const &tuning() const { return d_tuning; }
@@ -287,8 +304,10 @@ class Player
         void measureReach();
         // A ledge ahead of feet at `feet`, within reach of the hands.
         std::optional<Ledge> findLedge(glm::vec3 feet, glm::vec3 forward) const;
-        // Puts the hands on the ledge (two-bone IK on the arms of d_blended).
-        void reachForLedge(float dt);
+        // Blends the body into the current ledge action before retargeting.
+        void animateLedge(float dt);
+        // Puts the hands on the ledge using the visible character's arm lengths.
+        void reachForLedge(Pose &pose, SkinnedModel const &model);
         void plantHands();
         // Shimmying moves one hand at a time: the leading hand reaches ahead, then the other
         // follows.
@@ -299,11 +318,14 @@ class Player
         // Where a hand is drawn: its grip, lifted off the edge while moving.
         glm::vec3 handPosition(size_t hand) const;
         void reachArm(
+            Pose &pose,
+            SkinnedModel const &model,
             std::string const &upper,
             std::string const &lower,
             std::string const &hand,
             glm::vec3 target,
-            glm::vec3 pole);
+            glm::vec3 pole,
+            float weight) const;
 };
 
 } // namespace grphx

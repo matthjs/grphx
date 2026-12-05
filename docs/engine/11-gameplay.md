@@ -92,19 +92,22 @@ than by forces), for precise control of feel. All parameters are tunable in dev 
   The body moves faster while both hands hold and swings under the holding hand. No clip
   has hands on a ledge, so two-bone IK (inverse kinematics: the elbow placed by the law of
   cosines, bent towards a pole) puts them on the edge over the jump pose. The IK runs on the
-  animation rig, whose rotations the shown character takes over at its own size, so the targets
-  are scaled about the feet by the ratio of the two characters' reach.
+  shown character itself, with its own arm lengths and the grips' positions in its skeleton
+  space, so a shorter-armed character reaches the same grips without straightening; the elbows
+  hang down close to the body and tuck in as the shoulders come over the hands to climb.
 
 **Camera:** an orbit camera (circling the player at a distance) with collision (ray cast); full
 zoom-in becomes first person. The field of view (FOV) widens with speed. Its height follows
 smoothly, so after a respawn or travelling to a level it starts 12 m above the player and comes
 down onto them rather than rising from where it was.
 
-**Emotes** (`game/emotes.hpp`, `game/emote_wheel.*`): holding B opens a wheel of up to 8 emotes;
-the mouse aims at one (it steers the wheel, not the camera, while open) and releasing B or
-clicking plays it; number keys pick one directly, Esc cancels. An emote is a clip baked with the
-other motion (stance narrowed like the idle) and blended over the motion-matched pose with its own
-weight, fading in and out; moving, jumping or sliding ends it. The talking emote also drives the
+**Emotes** (`anim/emote_manifest.*`, `game/emote_wheel.*`): holding B opens a wheel of 8 emotes
+a page (the scroll wheel turns pages); the mouse aims at one (it steers the wheel, not the camera,
+while open) and releasing B or clicking plays it; number keys pick one directly, Esc cancels. The
+emotes are listed in `assets/motion/emotes.json` (see [chapter 13](13-making-emotes.md) for how to
+add one). Each is a clip baked onto the mannequin at startup and blended over the motion-matched
+pose with its own weight, fading in and out; moving, jumping or sliding ends it. One-shot emotes
+end, hold their last pose, or continue with another emote. The talking emote also drives the
 mouth: the VRM's "aa" expression, baked like blink and relaxed as a per-vertex offset, opens with
 a syllable rhythm (a cosine with a wobbling phase) gated by slower phrase pauses, and the face
 relaxes into a slight smile.
@@ -185,3 +188,23 @@ over it: fully within 8 cm, blending back to its own weights by 15 cm. Covered l
 one, as with the weight transfer clothing tools use. A spatial grid finds the nearest vertex, so
 large meshes load quickly. On a long robe over a dress, the time the dress spends in front of the
 robe while running fell from about 7% to 1%.
+
+Clothing over soft tissue the spring bones move (chest, hips) also takes the skin's weights for
+those bones, from the skin triangle under each garment vertex (barycentric, fully within 6 cm,
+fading out by 15 cm). Tight clothing then jiggles with the body instead of the body passing
+through it.
+
+**Soft tissue size** (`anim/soft_tissue_shape.cpp`, `anim/skin_surface.cpp`): the Player panel's
+upper- and lower-body sliders (0.5× to 3× the model's volume) use morph targets (blend shapes),
+as body sliders in games and character creators do; the bones keep only the jiggle. At load, the
+skin is found as the primitive that the most tissue chains move. For each kind of tissue the
+engine builds two shapes: a fuller one, which swells the skin along its smoothed normals by as
+much as the tissue stands out from its outline (where its weights fade), with upper-body tissue
+sinking a little under its weight; and a slimmer one, which flattens it towards the outline along
+the chain's outward direction, so the surface never folds. Clothing takes the offset of the skin
+triangle under each vertex, as outfit tools conform clothes to a body, and is then pushed out
+wherever the skin at the fullest or slimmest size would still pass through it. Offsets are linear
+in the shape weight, so clear at both ends means clear in between. A slider at size `s` weighs
+the shape by `cbrt(s) - 1`: scaling volume by `s` scales lengths by its cube root. The vertex
+shader adds the shapes in bind space before skinning, also for the previous frame (motion
+vectors) and the shadow pass.

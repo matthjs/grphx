@@ -76,7 +76,11 @@ bool hasMorph(SkinnedVertex const &vertex)
 {
     glm::vec4 const zero(0.0f);
     return vertex.blinkPosition != zero or glm::vec3(vertex.blinkNormal) != glm::vec3(0.0f) or
-        vertex.relaxedPosition != zero or glm::vec3(vertex.mouthPosition) != glm::vec3(0.0f);
+        vertex.relaxedPosition != zero or glm::vec3(vertex.mouthPosition) != glm::vec3(0.0f) or
+        std::ranges::any_of(
+               vertex.tissueShapes,
+               [](TissueShape const &shape)
+               { return shape.fuller != glm::vec3(0.0f) or shape.slimmer != glm::vec3(0.0f); });
 }
 
 PackedMorph packMorph(SkinnedVertex const &vertex)
@@ -85,6 +89,15 @@ PackedMorph packMorph(SkinnedVertex const &vertex)
     glm::vec3 const blinkNormal(vertex.blinkNormal);
     glm::vec3 const relaxed(vertex.relaxedPosition);
     glm::vec3 const mouth(vertex.mouthPosition);
+    // The size offsets in PackedMorph's order, two halves to a word.
+    std::array<TissueShape, 2> const &tissue = vertex.tissueShapes;
+    std::array<glm::vec3, 4> const sizes{
+        tissue[0].fuller, tissue[0].slimmer, tissue[1].fuller, tissue[1].slimmer};
+    std::array<uint32_t, 6> words{};
+    for (size_t half = 0; half < 12; half += 2)
+        words[half / 2] = glm::packHalf2x16(
+            {sizes[half / 3][static_cast<glm::length_t>(half % 3)],
+             sizes[(half + 1) / 3][static_cast<glm::length_t>((half + 1) % 3)]});
     return {
         {glm::packHalf2x16({blink.x, blink.y}),
          glm::packHalf2x16({blink.z, blinkNormal.x}),
@@ -93,7 +106,9 @@ PackedMorph packMorph(SkinnedVertex const &vertex)
         {glm::packHalf2x16({relaxed.z, mouth.x}),
          glm::packHalf2x16({mouth.y, mouth.z}),
          glm::packHalf2x16({vertex.blinkPosition.w, vertex.relaxedPosition.w}),
-         0}};
+         words[0]},
+        {words[1], words[2], words[3], words[4]},
+        {words[5], 0, 0, 0}};
 }
 
 } // namespace

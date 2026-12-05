@@ -18,6 +18,7 @@ namespace
 {
 
 constexpr float kSpringStep = 1.0f / 60.0f;
+constexpr float kMaxTailSpeed = 6.0f; // m/s: no chain may pump itself faster than this
 
 NodePose splitTransform(glm::mat4 const &matrix)
 {
@@ -43,6 +44,19 @@ glm::vec3 directionOr(glm::vec3 delta, glm::vec3 fallback)
 {
     float const squared = glm::dot(delta, delta);
     return squared > 1e-10f ? delta / std::sqrt(squared) : fallback;
+}
+
+// Constrains the tail to the ground plane without changing the length of the joint.
+glm::vec3 aboveGround(glm::vec3 tip, glm::vec3 root, glm::vec3 rest, float length, float groundY)
+{
+    if (tip.y >= groundY)
+        return tip;
+    float const rise = std::clamp(groundY - root.y, -length, length);
+    glm::vec3 const flat = directionOr(
+        glm::vec3(tip.x - root.x, 0.0f, tip.z - root.z),
+        directionOr(glm::vec3(rest.x, 0.0f, rest.z), glm::vec3(1.0f, 0.0f, 0.0f)));
+    float const reach = std::sqrt(std::max(0.0f, length * length - rise * rise));
+    return root + reach * flat + glm::vec3(0.0f, rise, 0.0f);
 }
 
 // A fast turn can drag a free tail behind its attachment. Limit flips around that attachment.
@@ -207,6 +221,32 @@ glm::quat swingTissue(
     return glm::rotation(axis, glm::normalize(swung));
 }
 
+// How far the bone a spring chain hangs from is tipped from upright: the turn that would stand it
+// up again, without a twist about the vertical, and the point it turns about.
+struct Tilt
+{
+    glm::quat turn{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 pivot{0.0f};
+};
+
+Tilt tiltOf(
+    SkinnedModel const &model,
+    std::vector<glm::mat4> const &animated,
+    glm::mat4 const &toWorld,
+    glm::vec3 up,
+    int node)
+{
+    if (node < 0)
+        return {};
+    glm::mat3 rest(1.0f);
+    for (int bone = node; bone >= 0; bone = model.parents[static_cast<size_t>(bone)])
+        rest = glm::mat3(nodeMatrix(model.restPose[static_cast<size_t>(bone)])) * rest;
+    glm::vec3 const restUp = glm::inverse(rest) * glm::vec3(0.0f, 1.0f, 0.0f); // in the bone
+    glm::mat4 const now = toWorld * animated[static_cast<size_t>(node)];
+    glm::vec3 const boneUp = directionOr(glm::mat3(now) * restUp, up);
+    return {glm::rotation(boneUp, up), glm::vec3(now[3])};
+}
+
 } // namespace
 
 void measureRestClearance(SkinnedModel &model)
@@ -359,6 +399,7 @@ void SpringBones::simulate(
         size_t             chainIndex = 0;
         size_t             jointIndex = 0;
         float              lengthFromRoot = 0.0f;
+        float              freedom = 0.0f; // share of the tilt the joint hangs by (see below)
     };
     std::vector<SpringChain> const &springs = model.vrm.springs;
     std::vector<DrivenJoint> driven(base.size());
@@ -371,6 +412,8 @@ void SpringBones::simulate(
         }
 
     float const scale = maxScale(toWorld);
+    // The model's root may be offset from the soles by its fit-to-height transform.
+    float const groundY = (toWorld * glm::inverse(model.rootFix)[3]).y + 0.005f;
     float const maxHairShift = kHairDepenetrationSpeed * kSpringStep * scale;
     d_masses.resize(springs.size());
     TissueResponse const &upperResponse =
@@ -385,6 +428,17 @@ void SpringBones::simulate(
         glm::mix(d_airVelocity, -travel / kSpringStep, 1.0f - std::exp(-9.0f * kSpringStep));
     float const airSpeed = glm::length(d_airVelocity);
     glm::vec3 const airflow = d_airVelocity / std::max(airSpeed, 0.001f);
+    // Hair and garments are styled on an upright body. Tipped, the free ends of a chain hang as
+    // they would there, while its roots keep to the bone it hangs from.
+    std::vector<Tilt> tilts(springs.size());
+    for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
+        if (not springs[chainIndex].joints.empty())
+            tilts[chainIndex] = tiltOf(
+                model,
+                animated,
+                toWorld,
+                up,
+                model.parents[static_cast<size_t>(springs[chainIndex].joints.front().node)]);
     std::vector<glm::mat4> world(base.size());
     for (int const node : model.order)
     {
@@ -405,6 +459,7 @@ void SpringBones::simulate(
             continue;
         glm::vec3 const rest = (restTail - root) / length;
         glm::vec3 tip(0.0f);
+        glm::vec3 hanging = rest; // where the spring pulls the tail
         float const maxShift = chain.hair ? maxHairShift : std::numeric_limits<float>::max();
         if ((chain.upperBody or chain.tissue) and chain.depth > 0.0f)
         {
@@ -443,23 +498,37 @@ void SpringBones::simulate(
             }
             glm::vec3 const current = transformPoint(reference, state.current);
             glm::vec3 const previous = transformPoint(reference, state.previous);
+            DrivenJoint const *const parentJoint =
+                parent >= 0 and driven[static_cast<size_t>(parent)].chain == &chain
+                ? &driven[static_cast<size_t>(parent)]
+                : nullptr;
+            entry.lengthFromRoot = length + (parentJoint ? parentJoint->lengthFromRoot : 0.0f);
+            // Hair is styled at its roots; cloth drapes from where it is sewn on.
+            entry.freedom = chain.hair ? glm::smoothstep(0.05f, 0.60f, entry.lengthFromRoot) : 1.0f;
+            float const freedom = entry.freedom;
+            Tilt const &tilt = tilts[entry.chainIndex];
+            glm::quat const identity(1.0f, 0.0f, 0.0f, 0.0f);
+            glm::quat const hang = glm::slerp(identity, tilt.turn, freedom);
+            // The rest direction follows the simulated parent, which already hangs by its share.
+            hanging =
+                glm::slerp(
+                    identity, tilt.turn, freedom - (parentJoint ? parentJoint->freedom : 0.0f)) *
+                rest;
             float const drag = 1.0f - joint.drag;
             // VRM stiffness and gravity are per-second positional terms applied to the tail.
             tip = current + (current - previous) * drag +
-                (rest * joint.stiffness + joint.gravity) * (kSpringStep * scale);
-            tip = root + limitBend(directionOr(tip - root, rest), rest, chain.bendLimit) * length;
+                (hanging * joint.stiffness + joint.gravity) * (kSpringStep * scale);
+            tip = root +
+                limitBend(directionOr(tip - root, hanging), hanging, chain.bendLimit) * length;
             if (chain.hair)
             {
                 // Local bend limits alone accumulate down a long lock. Constrain its distance
                 // from the animated hairstyle, with progressively more freedom toward the end.
-                entry.lengthFromRoot = length;
-                if (parent >= 0 and driven[static_cast<size_t>(parent)].chain == &chain)
-                    entry.lengthFromRoot += driven[static_cast<size_t>(parent)].lengthFromRoot;
-                glm::vec3 const guide = transformPoint(toWorld * animated[idx], joint.tail);
+                glm::vec3 const styled = transformPoint(toWorld * animated[idx], joint.tail);
+                glm::vec3 const guide = tilt.pivot + hang * (styled - tilt.pivot);
                 // Air resistance acts across the lock. Long free ends trail the head, while short
                 // bangs and roots keep their shape. The load dies away as the character slows.
-                float const freedom = glm::smoothstep(0.05f, 0.60f, entry.lengthFromRoot);
-                glm::vec3 const transverse = airflow - rest * glm::dot(airflow, rest);
+                glm::vec3 const transverse = airflow - hanging * glm::dot(airflow, hanging);
                 float const pressure = airSpeed * airSpeed / (36.0f + airSpeed * airSpeed);
                 tip += transverse * (joint.stiffness * scale * kSpringStep * freedom * pressure);
                 glm::vec3 const offset = tip - guide;
@@ -467,12 +536,12 @@ void SpringBones::simulate(
                 float const distance = glm::length(offset);
                 if (distance > radius)
                     tip = guide + offset * (radius / distance);
-                tip = root + directionOr(tip - root, rest) * length;
+                tip = root + directionOr(tip - root, hanging) * length;
             }
             tip = resolveCollisions(
                 tip,
                 root,
-                rest,
+                hanging,
                 length,
                 joint.radius * maxScale(jointWorld),
                 chain,
@@ -480,6 +549,14 @@ void SpringBones::simulate(
                 colliders,
                 maxShift);
 
+            if (not chain.upperBody and not chain.tissue)
+                tip = aboveGround(tip, root, hanging, length, groundY);
+            // A tail pushed by a collider or pulled by its guide can gain speed every step until
+            // it balloons: cap how far it may travel in one step.
+            glm::vec3 const step = tip - current;
+            float const maxTravel = kMaxTailSpeed * kSpringStep * scale;
+            if (float const distance = glm::length(step); distance > maxTravel)
+                tip = current + step * (maxTravel / distance);
             state.previous = state.current;
             state.current = transformPoint(inverseCenter, tip);
         }
@@ -492,19 +569,19 @@ void SpringBones::simulate(
             gain = strength.hair;
         if (gain != 1.0f)
         {
-            glm::vec3 const direction = directionOr(tip - root, rest);
-            float const angle = glm::angle(glm::rotation(rest, direction));
+            glm::vec3 const direction = directionOr(tip - root, hanging);
+            float const angle = glm::angle(glm::rotation(hanging, direction));
             if (angle > 1e-5f)
             {
                 float const weight = std::min(gain, 1.307f / angle);
                 glm::quat const rotation =
-                    glm::slerp(glm::quat(1, 0, 0, 0), glm::rotation(rest, direction), weight);
-                tip = root + (rotation * rest) * length;
+                    glm::slerp(glm::quat(1, 0, 0, 0), glm::rotation(hanging, direction), weight);
+                tip = root + (rotation * hanging) * length;
                 if (gain > 0.0f)
                     tip = resolveCollisions(
                         tip,
                         root,
-                        rest,
+                        hanging,
                         length,
                         joint.radius * maxScale(jointWorld),
                         chain,
@@ -515,6 +592,8 @@ void SpringBones::simulate(
             if (gain == 0.0f)
                 tip = restTail;
         }
+        if (not chain.upperBody and not chain.tissue and gain > 0.0f and gain != 1.0f)
+            tip = aboveGround(tip, root, hanging, length, groundY);
         glm::mat3 const inverseParent = glm::inverse(glm::mat3(parentWorld));
         glm::vec3 const from = glm::normalize(inverseParent * rest);
         glm::vec3 const to = glm::normalize(inverseParent * (tip - root));

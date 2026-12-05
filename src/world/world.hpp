@@ -26,54 +26,56 @@ namespace grphx
 // bodies.
 class World
 {
-    struct StaticInstance
-    {
-        gfx::MeshId mesh;
-        glm::mat4   model;
-        Level       level = Level::Meadow;
-    };
+        struct StaticInstance
+        {
+                gfx::MeshId mesh;
+                glm::mat4 model;
+                Level level = Level::Meadow;
+        };
 
-    // A pad on the course: standing on it makes falling off start over from there.
-    struct Checkpoint
-    {
-        glm::vec3   min{0.0f}; // the space above the pad
-        glm::vec3   max{0.0f};
-        char const *name = "";
-    };
+        // A pad on the course: standing on it makes falling off start over from there.
+        struct Checkpoint
+        {
+                glm::vec3 min{0.0f}; // the space above the pad
+                glm::vec3 max{0.0f};
+                char const *name = "";
+        };
 
-    struct DynamicInstance
-    {
-        gfx::MeshId mesh;
-        JPH::BodyID body;
-        glm::vec3   spawnPosition;
-        glm::quat   spawnRotation;
-    };
+        struct DynamicInstance
+        {
+                gfx::MeshId mesh;
+                JPH::BodyID body;
+                glm::vec3 spawnPosition;
+                glm::quat spawnRotation;
+        };
 
-    Physics                      &d_physics;
-    Terrain                       d_terrain;
-    glm::vec3                     d_spawn{0.0f};
-    glm::vec3                     d_landmark{0.0f};
-    glm::vec3                     d_testBed{0.0f};
-    glm::vec3                     d_parkour{0.0f};  // where the wall-running course starts
-    glm::vec3                     d_arenaSpawn{0.0f};
-    std::vector<Checkpoint>       d_checkpoints;    // in course order
-    size_t                        d_checkpoint = 0; // 1 + the last one reached, 0 for none
-    Level                         d_level = Level::Meadow;
-    std::vector<gfx::MeshId>      d_terrainChunks;
-    std::vector<StaticInstance>   d_statics;
-    std::vector<DynamicInstance>  d_dynamics;
-    // The ball gun's balls: the same balls, created when fired and reused oldest first.
-    static constexpr size_t  kMaxShots = 24;
-    JPH::ShapeRefC           d_ballShape;
-    std::vector<gfx::MeshId> d_ballMeshes; // one per colour
-    std::vector<JPH::BodyID> d_shots;
-    size_t                   d_oldestShot = 0;
-    std::vector<glm::mat4>   d_previousBodies;
+        Physics &d_physics;
+        Terrain d_terrain;
+        glm::vec3 d_spawn{0.0f};
+        glm::vec3 d_landmark{0.0f};
+        glm::vec3 d_testBed{0.0f};
+        glm::vec3 d_parkour{0.0f}; // where the wall-running course starts
+        glm::vec3 d_arenaSpawn{0.0f};
+        std::vector<Checkpoint> d_checkpoints; // in course order
+        size_t d_checkpoint = 0;               // 1 + the last one reached, 0 for none
+        Level d_level = Level::Meadow;
+        std::vector<gfx::MeshId> d_terrainChunks;
+        std::vector<StaticInstance> d_statics;
+        std::vector<DynamicInstance> d_dynamics;
+        // The ball gun's balls: the same balls, created when fired and reused oldest first.
+        static constexpr size_t kMaxShots = 24;
+        JPH::ShapeRefC d_ballShape;
+        std::vector<gfx::MeshId> d_ballMeshes; // one per colour
+        std::vector<JPH::BodyID> d_shots;
+        size_t d_oldestShot = 0;
+        std::vector<glm::mat4> d_previousBodies;
 
     public:
         World(gfx::Renderer &renderer, Physics &physics, uint32_t seed);
 
         void rememberBodyTransforms();
+        // Only the meadow's ground: a clear stage for contact sheets.
+        void collectTerrain(std::vector<gfx::DrawItem> &out) const;
         void collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const;
         // Puts the balls back where they started and removes the ones the ball gun fired.
         void resetDynamicObjects();

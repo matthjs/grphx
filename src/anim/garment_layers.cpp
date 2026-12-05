@@ -2,13 +2,16 @@
 
 #include "anim/animation.hpp"
 #include "anim/body_colliders.hpp"
+#include "anim/skin_surface.hpp"
 #include "core/log.hpp"
 
 #include <glm/glm.hpp>
+#include <glm/gtx/component_wise.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -22,18 +25,19 @@ namespace
 constexpr float kFollowFully = 0.08f;    // metres behind the outer layer: moves exactly with it
 constexpr float kFollowReach = 0.15f;    // metres: further behind, a vertex keeps its own weights
 constexpr float kSimulatedShare = 0.05f; // vertices hardly moved by garment bones stay as they are
+constexpr float kSameBind = 1e-4f;       // skinning matrices this close are the same bind
 
 struct Candidate
 {
-    uint32_t vertex = 0;
-    size_t   primitive = 0;
+        uint32_t vertex = 0;
+        size_t primitive = 0;
 };
 
 struct Influences
 {
-    uint32_t   vertex = 0;
-    glm::uvec4 joints{0};
-    glm::vec4  weights{0.0f};
+        uint32_t vertex = 0;
+        glm::uvec4 joints{0};
+        glm::vec4 weights{0.0f};
 };
 
 using Grid = std::unordered_map<uint64_t, std::vector<Candidate>>;
@@ -51,53 +55,67 @@ glm::ivec3 cellOf(glm::vec3 position, float size)
     return cell;
 }
 
-// Mixes two vertices' four influences by `t` and keeps the strongest four.
-Influences blendInfluences(gfx::SkinnedVertex const &own, gfx::SkinnedVertex const &outer, float t)
+// Weights of a few joints, added up per joint (at most three vertices' four influences).
+struct WeightMix
 {
-    std::array<std::pair<uint32_t, float>, 8> merged{};
-    size_t count = 0;
-    auto const add = [&](uint32_t joint, float weight)
-    {
-        if (weight <= 0.0f)
+        std::array<std::pair<uint32_t, float>, 12> entries{};
+        size_t count = 0;
+};
+
+void addWeight(WeightMix &mix, uint32_t joint, float weight)
+{
+    if (weight <= 0.0f)
+        return;
+    for (size_t idx = 0; idx < mix.count; ++idx)
+        if (mix.entries[idx].first == joint)
+        {
+            mix.entries[idx].second += weight;
             return;
-        for (size_t idx = 0; idx < count; ++idx)
-            if (merged[idx].first == joint)
-            {
-                merged[idx].second += weight;
-                return;
-            }
-        merged[count++] = {joint, weight};
-    };
-    for (glm::length_t component = 0; component < 4; ++component)
-    {
-        add(own.joints[component], own.weights[component] * (1.0f - t));
-        add(outer.joints[component], outer.weights[component] * t);
-    }
+        }
+    mix.entries[mix.count++] = {joint, weight};
+}
+
+// The four strongest joints of `mix`, their weights summing to one.
+Influences strongestFour(WeightMix mix)
+{
+    auto const end = mix.entries.begin() + static_cast<std::ptrdiff_t>(mix.count);
     std::sort(
-        merged.begin(),
-        merged.begin() + static_cast<std::ptrdiff_t>(count),
-        [](auto const &a, auto const &b) { return a.second > b.second; });
+        mix.entries.begin(), end, [](auto const &a, auto const &b) { return a.second > b.second; });
     Influences result;
+    size_t const kept = std::min<size_t>(mix.count, 4);
     float total = 0.0f;
-    for (size_t idx = 0; idx < std::min<size_t>(count, 4); ++idx)
-        total += merged[idx].second;
-    for (glm::length_t component = 0; std::cmp_less(component, std::min<size_t>(count, 4));
-         ++component)
+    for (size_t idx = 0; idx < kept; ++idx)
+        total += mix.entries[idx].second;
+    if (total <= 0.0f)
+        return result;
+    for (glm::length_t component = 0; std::cmp_less(component, kept); ++component)
     {
-        result.joints[component] = merged[static_cast<size_t>(component)].first;
-        result.weights[component] = merged[static_cast<size_t>(component)].second / total;
+        result.joints[component] = mix.entries[static_cast<size_t>(component)].first;
+        result.weights[component] = mix.entries[static_cast<size_t>(component)].second / total;
     }
     return result;
 }
 
-// The nearest candidate on another layer, or nullptr.
+// Mixes two vertices' four influences by `t` and keeps the strongest four.
+Influences blendInfluences(gfx::SkinnedVertex const &own, gfx::SkinnedVertex const &outer, float t)
+{
+    WeightMix mix;
+    for (glm::length_t component = 0; component < 4; ++component)
+    {
+        addWeight(mix, own.joints[component], own.weights[component] * (1.0f - t));
+        addWeight(mix, outer.joints[component], outer.weights[component] * t);
+    }
+    return strongestFour(mix);
+}
+
+// The nearest candidate on another layer to `position`, or nullptr.
 Candidate const *nearestOnOtherLayer(
     Grid const &grid,
-    std::vector<gfx::SkinnedVertex> const &vertices,
-    Candidate const &from,
+    std::span<glm::vec3 const> positions,
+    glm::vec3 position,
+    size_t primitive,
     float reach)
 {
-    glm::vec3 const position(vertices[from.vertex].position);
     glm::ivec3 const cell = cellOf(position, reach);
     Candidate const *nearest = nullptr;
     float best = reach * reach;
@@ -110,9 +128,9 @@ Candidate const *nearestOnOtherLayer(
                     continue;
                 for (Candidate const &other : found->second)
                 {
-                    if (other.primitive == from.primitive)
+                    if (other.primitive == primitive)
                         continue;
-                    glm::vec3 const offset = glm::vec3(vertices[other.vertex].position) - position;
+                    glm::vec3 const offset = positions[other.vertex] - position;
                     float const squared = glm::dot(offset, offset);
                     if (squared < best)
                     {
@@ -124,32 +142,88 @@ Candidate const *nearestOnOtherLayer(
     return nearest;
 }
 
+std::vector<bool> drawnVertices(SkinnedModel const &model)
+{
+    std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
+    for (uint32_t const index : model.mesh.indices)
+        drawn[index] = true;
+    return drawn;
+}
+
+void applyInfluences(std::vector<gfx::SkinnedVertex> &vertices, std::span<Influences const> changes)
+{
+    for (Influences const &change : changes)
+    {
+        vertices[change.vertex].joints = change.joints;
+        vertices[change.vertex].weights = change.weights;
+    }
+}
+
+bool isGarment(SpringChain const &chain)
+{
+    return not chain.hair and not chain.upperBody and not chain.tissue;
+}
+
+// `own` with its share of the tissue joints moved `follow` of the way to the skin's there, and
+// the rest of its weights scaled to fill what is left.
+Influences takeTissue(
+    std::span<gfx::SkinnedVertex const> vertices,
+    gfx::SkinnedVertex const &own,
+    SkinSample const &skin,
+    std::vector<bool> const &tissue)
+{
+    float const follow = skin.follow;
+    float const ownTissue = jointShare(own, tissue);
+    float skinTissue = 0.0f;
+    for (glm::length_t corner = 0; corner < 3; ++corner)
+        skinTissue += skin.weights[corner] *
+            jointShare(vertices[skin.corners[static_cast<size_t>(corner)]], tissue);
+    float const target = glm::mix(ownTissue, skinTissue, follow);
+    // The rest comes from the vertex's own other bones, or the skin's if it has none.
+    glm::length_t nearest = 0;
+    for (glm::length_t corner = 1; corner < 3; ++corner)
+        if (skin.weights[corner] > skin.weights[nearest])
+            nearest = corner;
+    gfx::SkinnedVertex const &donor =
+        ownTissue < 0.999f ? own : vertices[skin.corners[static_cast<size_t>(nearest)]];
+    float const donorTissue = jointShare(donor, tissue);
+    float const others = donorTissue < 0.999f ? (1.0f - target) / (1.0f - donorTissue) : 0.0f;
+    auto const isTissue = [&tissue](uint32_t joint)
+    { return joint < tissue.size() and tissue[joint]; };
+    WeightMix mix;
+    for (glm::length_t component = 0; component < 4; ++component)
+    {
+        if (isTissue(own.joints[component]))
+            addWeight(mix, own.joints[component], own.weights[component] * (1.0f - follow));
+        if (not isTissue(donor.joints[component]))
+            addWeight(mix, donor.joints[component], donor.weights[component] * others);
+        for (glm::length_t corner = 0; corner < 3; ++corner)
+        {
+            gfx::SkinnedVertex const &at = vertices[skin.corners[static_cast<size_t>(corner)]];
+            if (isTissue(at.joints[component]))
+                addWeight(
+                    mix,
+                    at.joints[component],
+                    at.weights[component] * skin.weights[corner] * follow);
+        }
+    }
+    return strongestFour(mix);
+}
+
 } // namespace
 
 void followOuterLayers(SkinnedModel &model, std::span<PrimitiveRange const> primitives)
 {
     std::vector<gfx::SkinnedVertex> &vertices = model.mesh.skinnedVertices;
     // Bones the spring simulation moves as garments: not hair, not soft tissue.
-    std::vector<bool> garmentBone(model.parents.size(), false);
-    for (SpringChain const &chain : model.vrm.springs)
-        if (not chain.hair and not chain.upperBody and not chain.tissue)
-            for (SpringJoint const &joint : chain.joints)
-                garmentBone[static_cast<size_t>(joint.node)] = true;
-    std::vector<bool> drawn(vertices.size(), false);
-    for (uint32_t const index : model.mesh.indices)
-        drawn[index] = true;
-    auto const simulated = [&](gfx::SkinnedVertex const &vertex)
-    {
-        float share = 0.0f;
-        for (glm::length_t component = 0; component < 4; ++component)
-        {
-            uint32_t const joint = vertex.joints[component];
-            if (joint < model.palette.size() and
-                garmentBone[static_cast<size_t>(model.palette[joint].node)])
-                share += vertex.weights[component];
-        }
-        return share >= kSimulatedShare;
-    };
+    std::vector<bool> const garmentBone = springJoints(model, isGarment);
+    std::vector<bool> const drawn = drawnVertices(model);
+    std::vector<glm::vec3> bind;
+    bind.reserve(vertices.size());
+    for (gfx::SkinnedVertex const &vertex : vertices)
+        bind.emplace_back(vertex.position);
+    auto const simulated = [&garmentBone](gfx::SkinnedVertex const &vertex)
+    { return jointShare(vertex, garmentBone) >= kSimulatedShare; };
 
     // Positions are in model units; the distances are in metres once fitted to height.
     float const metre = 1.0f / maxScale(model.rootFix);
@@ -183,7 +257,10 @@ void followOuterLayers(SkinnedModel &model, std::span<PrimitiveRange const> prim
                 candidate);
         for (Candidate const &candidate : candidates)
         {
-            Candidate const *outer = nearestOnOtherLayer(grid, vertices, candidate, reach);
+            if (primitives[candidate.primitive].skinRegion)
+                continue; // the authored skin binding owns this layer
+            Candidate const *outer =
+                nearestOnOtherLayer(grid, bind, bind[candidate.vertex], candidate.primitive, reach);
             if (outer == nullptr)
                 continue;
             gfx::SkinnedVertex const &over = vertices[outer->vertex];
@@ -198,14 +275,99 @@ void followOuterLayers(SkinnedModel &model, std::span<PrimitiveRange const> prim
         }
     }
     // Applied afterwards, so every vertex follows the outer layer's own weights.
-    for (Influences const &change : changes)
-    {
-        vertices[change.vertex].joints = change.joints;
-        vertices[change.vertex].weights = change.weights;
-    }
+    applyInfluences(vertices, changes);
     if (not changes.empty())
         log::info(
             "  Garment layers: {} covered vertices follow the layer over them", changes.size());
+}
+
+namespace
+{
+
+// A palette entry for `joint`'s bone that is bound like the vertex: at rest it equals `space`.
+// Meshes bound in different spaces need their own entry for a bone they share; one is added if
+// the model has none yet.
+uint32_t entryInSpace(
+    SkinnedModel &model,
+    std::vector<glm::mat4> &restPalette,
+    std::vector<glm::mat4> const &restNodes,
+    uint32_t joint,
+    glm::mat4 const &space)
+{
+    auto const close = [](glm::mat4 const &a, glm::mat4 const &b)
+    {
+        float most = 0.0f;
+        for (glm::length_t column = 0; column < 4; ++column)
+            most = std::max(most, glm::compMax(glm::abs(a[column] - b[column])));
+        return most < kSameBind;
+    };
+    if (close(restPalette[joint], space))
+        return joint;
+    int const node = model.palette[joint].node;
+    glm::mat4 const inverseBind = glm::inverse(restNodes[static_cast<size_t>(node)]) * space;
+    for (size_t idx = 0; idx < model.palette.size(); ++idx)
+        if (model.palette[idx].node == node and close(model.palette[idx].inverseBind, inverseBind))
+            return static_cast<uint32_t>(idx);
+    model.palette.push_back({.node = node, .inverseBind = inverseBind});
+    restPalette.push_back(space);
+    return static_cast<uint32_t>(model.palette.size() - 1);
+}
+
+} // namespace
+
+void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
+{
+    std::vector<gfx::SkinnedVertex> &vertices = model.mesh.skinnedVertices;
+    std::vector<bool> const tissue = springJoints(model, isTissue);
+    if (not skin.found() or std::ranges::none_of(tissue, [](bool marked) { return marked; }))
+        return;
+    std::vector<bool> const hair = springJoints(model, isHair);
+    std::vector<Influences> changes;
+    for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
+    {
+        if (not skin.drawn(vertex) or jointShare(vertices[vertex], hair) >= kSimulatedShare)
+            continue; // hair swings on its own
+        std::optional<SkinSample> const under = skin.under(vertex);
+        if (not under)
+            continue;
+        bool const skinHasTissue = std::ranges::any_of(
+            under->corners,
+            [&](uint32_t corner) { return jointShare(vertices[corner], tissue) > 0.0f; });
+        if (jointShare(vertices[vertex], tissue) == 0.0f and not skinHasTissue)
+            continue;
+        Influences change = takeTissue(vertices, vertices[vertex], *under, tissue);
+        change.vertex = vertex;
+        changes.push_back(change);
+    }
+
+    // The skin's bones are bound in its own mesh's space: the garment uses entries in its own, and
+    // each vertex is rebound where it was at rest under its new weights.
+    std::vector<glm::mat4> palette;
+    computePalette(model, model.restPose, palette);
+    std::vector<glm::mat4> restNodes;
+    computeNodeTransforms(model, model.restPose, restNodes);
+    for (Influences &change : changes)
+    {
+        gfx::SkinnedVertex &vertex = vertices[change.vertex];
+        glm::length_t strongest = 0;
+        for (glm::length_t component = 1; component < 4; ++component)
+            if (vertex.weights[component] > vertex.weights[strongest])
+                strongest = component;
+        glm::mat4 const space = palette[vertex.joints[strongest]];
+        for (glm::length_t component = 0; component < 4; ++component)
+            if (change.weights[component] > 0.0f)
+                change.joints[component] =
+                    entryInSpace(model, palette, restNodes, change.joints[component], space);
+        glm::mat4 const after = blendedMatrix(palette, change.joints, change.weights);
+        glm::vec3 const normal = glm::inverse(glm::mat3(after)) * skin.normal(change.vertex);
+        vertex.position = glm::inverse(after) * glm::vec4(skin.position(change.vertex), 1.0f);
+        if (glm::length(normal) > 0.0f)
+            vertex.normal = glm::vec4(glm::normalize(normal), vertex.normal.w);
+        vertex.joints = change.joints;
+        vertex.weights = change.weights;
+    }
+    if (not changes.empty())
+        log::info("  Soft tissue: {} garment vertices follow the skin under them", changes.size());
 }
 
 } // namespace grphx

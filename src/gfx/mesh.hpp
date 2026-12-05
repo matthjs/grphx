@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -19,6 +20,14 @@ struct Vertex
     glm::vec4 surface{0.0f};
 };
 
+// A vertex's offsets (bind space) for one kind of soft tissue's size, per unit of growth from the
+// model's own: one for fuller, one for slimmer (separate morphs, as body sliders use).
+struct TissueShape
+{
+    glm::vec3 fuller{0.0f};
+    glm::vec3 slimmer{0.0f};
+};
+
 // An animated character's vertex as loaded and edited on the CPU; the GPU gets it packed into 48
 // bytes (gfx/vertex_packing.hpp).
 struct SkinnedVertex
@@ -28,11 +37,13 @@ struct SkinnedVertex
     glm::vec4  color;
     glm::uvec4 joints; // indices into the model's joint palette
     glm::vec4  weights;
-    glm::vec4  texcoord; // xy: uv, z: 1 + texture index (0 = untextured), w: alpha cutoff
-    glm::vec4  blinkPosition{0.0f};
-    glm::vec4  blinkNormal{0.0f};
-    glm::vec4  relaxedPosition{0.0f};
-    glm::vec4  mouthPosition{0.0f}; // xyz: offset with the mouth open ("aa")
+    // xy: uv, z: 1 + texture index (0 = untextured), w: alpha cutoff
+    glm::vec4                  texcoord;
+    glm::vec4                  blinkPosition{0.0f};
+    glm::vec4                  blinkNormal{0.0f};
+    glm::vec4                  relaxedPosition{0.0f};
+    glm::vec4                  mouthPosition{0.0f}; // xyz: offset with the mouth open ("aa")
+    std::array<TissueShape, 2> tissueShapes{};      // upper, lower body (SoftTissue)
 };
 
 // An sRGB colour texture: RGBA8 texels, or a BC7-compressed mip chain.
@@ -72,6 +83,7 @@ struct DrawItem
     float     relaxed = 0.0f;
     float     mouth = 0.0f;
     glm::vec2 tissueOffset{0.0f};
+    glm::vec2 tissueSize{0.0f}; // upper, lower: soft tissue growth (tissueGrowth)
 };
 
 // Motion keys of draws that aren't physics bodies (those use their body's id plus one).

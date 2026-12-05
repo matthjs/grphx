@@ -107,6 +107,7 @@ public struct DrawTransforms
     public float4 expression; // xy: current/previous blink, zw: current/previous relaxed expression
     public float4 tissueOffset; // xy: current left/right, zw: previous left/right (metres)
     public float4 mouth;        // x: current, y: previous open mouth; zw unused
+    public float4 tissueSize;   // xy: current upper/lower soft tissue size, zw: previous
 };
 
 // Fullscreen triangle from the vertex index alone: covers the screen with 3 vertices and no buffers.

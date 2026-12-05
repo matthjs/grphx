@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace grphx
@@ -173,6 +174,7 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     retarget.d_linkOfTarget.assign(target.restPose.size(), -1);
     std::optional<glm::vec3> previousSourceDirection;
     std::optional<glm::vec3> previousTargetDirection;
+    glm::quat spineAlign(1.0f, 0.0f, 0.0f, 0.0f); // aligns the target's spine chain with the source
     for (Chain const &chain : kChains)
     {
         std::optional<int> const sourceBone = humanBone(source, chain.bone);
@@ -193,6 +195,8 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
         glm::quat align(1.0f, 0.0f, 0.0f, 0.0f); // maps the source direction onto the target's
         if (fromDirection and toDirection)
             align = rotationBetween(*fromDirection, *toDirection);
+        if (std::string_view(chain.bone) == "spine")
+            spineAlign = align;
         glm::quat const targetRestRotation =
             retarget.d_facing * targetRest.rotations[static_cast<size_t>(*targetBone)];
         retarget.d_linkOfTarget[static_cast<size_t>(*targetBone)] =
@@ -214,15 +218,15 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
         {
             retarget.d_linkOfTarget[static_cast<size_t>(node)] =
                 static_cast<int>(retarget.d_links.size());
-            glm::quat const targetRestRotation =
-                retarget.d_facing * targetRest.rotations[static_cast<size_t>(node)];
+            glm::quat const targetRestRotation = glm::inverse(spineAlign) * retarget.d_facing *
+                targetRest.rotations[static_cast<size_t>(node)];
             retarget.d_links.push_back({*sourceSpine, node, targetRestRotation, weight});
         };
         int const spineLink = retarget.d_linkOfTarget[static_cast<size_t>(*targetSpine)];
         if (spineLink >= 0)
             retarget.d_links[static_cast<size_t>(spineLink)].weight =
-                targetUpperChest ? 0.5f : 0.65f;
-        share(*targetChest, targetUpperChest ? 0.8f : 1.0f);
+                targetUpperChest ? 0.75f : 0.8f;
+        share(*targetChest, targetUpperChest ? 0.9f : 1.0f);
         if (targetUpperChest)
             share(*targetUpperChest, 1.0f);
     }
@@ -238,8 +242,14 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     glm::mat3 const parentRest = hipsParent < 0
         ? glm::mat3(1.0f)
         : glm::mat3(targetRest.matrices[static_cast<size_t>(hipsParent)]);
-    retarget.d_toHipsParent =
-        glm::inverse(parentRest) * glm::mat3_cast(glm::inverse(retarget.d_facing));
+    // The source's hips move in their parent's frame, which need not be model space: a Z-up
+    // armature's root turns the hips' bob into what would otherwise read as a step forward.
+    int const sourceHipsParent = source.parents[static_cast<size_t>(retarget.d_sourceHips)];
+    glm::mat3 const sourceParentRest = sourceHipsParent < 0
+        ? glm::mat3(1.0f)
+        : glm::mat3(sourceRest.matrices[static_cast<size_t>(sourceHipsParent)]);
+    retarget.d_toHipsParent = glm::inverse(parentRest) *
+        glm::mat3_cast(glm::inverse(retarget.d_facing)) * sourceParentRest;
     retarget.d_eyes = {
         humanBone(target, "leftEye").value_or(-1), humanBone(target, "rightEye").value_or(-1)};
     // The shared rig has no finger tracks. Give straight bind-pose fingers a loose curl
@@ -627,7 +637,34 @@ Pose Retarget::apply(
             : glm::normalize(glm::inverse(parentRotation) * rotations[idx]);
     }
 
-    // Hips offset from the rest position (in the source's parent frame, here its model space).
+    // A large head-versus-chest bend is shared with the neck instead of hinging entirely at the
+    // head, so the neck mesh curves over two joints. Ordinary head motion is below the gate.
+    int const neck = humanBone(target, "neck").value_or(-1);
+    int const head = humanBone(target, "head").value_or(-1);
+    if (neck >= 0 and head >= 0 and target.parents[static_cast<size_t>(head)] == neck)
+    {
+        int const parent = target.parents[static_cast<size_t>(neck)];
+        if (parent >= 0)
+        {
+            auto const upperIdx = static_cast<size_t>(parent);
+            auto const neckIdx = static_cast<size_t>(neck);
+            auto const headIdx = static_cast<size_t>(head);
+            glm::quat const upperRotation = rotations[upperIdx];
+            glm::quat const headRotation = rotations[headIdx];
+            float const bend = glm::angle(glm::inverse(upperRotation) * headRotation);
+            float const blend = glm::smoothstep(glm::radians(45.0f), glm::radians(90.0f), bend);
+            if (blend > 0.0f)
+            {
+                glm::quat const neckRotation =
+                    glm::slerp(upperRotation, headRotation, 0.5f * blend);
+                pose[neckIdx].rotation = glm::normalize(glm::inverse(upperRotation) * neckRotation);
+                pose[headIdx].rotation = glm::normalize(glm::inverse(neckRotation) * headRotation);
+                rotations[neckIdx] = neckRotation;
+            }
+        }
+    }
+
+    // Hips offset from the rest position, in the source hips' parent frame.
     auto const sourceHips = static_cast<size_t>(d_sourceHips);
     glm::vec3 const offset =
         sourcePose[sourceHips].translation - source.restPose[sourceHips].translation;

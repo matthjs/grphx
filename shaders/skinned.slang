@@ -11,11 +11,13 @@ struct PackedSkinnedVertex
     uint4 b;
     uint4 c;
 };
-// Expression offsets as half floats, only for the vertices that have them.
+// Expression and body shape offsets as half floats, only for the vertices that have them.
 struct PackedMorph
 {
     uint4 a;
     uint4 b;
+    uint4 c;
+    uint4 d;
 };
 static const uint kNoMorph = 0xffffffff;
 
@@ -65,6 +67,9 @@ struct SkinnedVertex
     float3 relaxedPosition;
     float3 mouthPosition;  // with the mouth open ("aa")
     float2 tissueWeights; // left, right: how much the tissue offset moves this vertex
+    // Soft tissue size offsets per unit of growth (upper body, lower body; see TissueShape).
+    float3 tissueFuller[2];
+    float3 tissueSlimmer[2];
 };
 
 float4 unorm8x4(uint packed)
@@ -97,6 +102,11 @@ SkinnedVertex loadVertex(uint vertexId)
     v.relaxedPosition = float3(0.0);
     v.mouthPosition = float3(0.0);
     v.tissueWeights = float2(0.0);
+    for (uint part = 0; part < 2; ++part)
+    {
+        v.tissueFuller[part] = float3(0.0);
+        v.tissueSlimmer[part] = float3(0.0);
+    }
     if (packed.c.w != kNoMorph)
     {
         PackedMorph morph = push.morphs[packed.c.w];
@@ -111,8 +121,28 @@ SkinnedVertex loadVertex(uint vertexId)
         v.relaxedPosition = float3(h3, h4.x);
         v.mouthPosition = float3(h4.y, h5);
         v.tissueWeights = halves(morph.b.z);
+        float2 s0 = halves(morph.b.w);
+        float2 s1 = halves(morph.c.x);
+        float2 s2 = halves(morph.c.y);
+        float2 s3 = halves(morph.c.z);
+        float2 s4 = halves(morph.c.w);
+        float2 s5 = halves(morph.d.x);
+        v.tissueFuller[0] = float3(s0, s1.x);
+        v.tissueSlimmer[0] = float3(s1.y, s2);
+        v.tissueFuller[1] = float3(s3, s4.x);
+        v.tissueSlimmer[1] = float3(s4.y, s5);
     }
     return v;
+}
+
+// The soft tissue size offsets for `size` (upper, lower: growth, see tissueGrowth).
+float3 tissueShape(SkinnedVertex v, float2 size)
+{
+    float3 offset = float3(0.0);
+    for (uint part = 0; part < 2; ++part)
+        offset += v.tissueFuller[part] * max(size[part], 0.0) +
+            v.tissueSlimmer[part] * max(-size[part], 0.0);
+    return offset;
 }
 
 float4x4 skinMatrix(float4x4 *joints, SkinnedVertex v)
@@ -132,9 +162,11 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
     float3 position = v.position + v.blinkPosition * transforms.expression.x +
-        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x;
+        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x +
+        tissueShape(v, transforms.tissueSize.xy);
     float3 previousPosition = v.position + v.blinkPosition * transforms.expression.y +
-        v.relaxedPosition * transforms.expression.w + v.mouthPosition * transforms.mouth.y;
+        v.relaxedPosition * transforms.expression.w + v.mouthPosition * transforms.mouth.y +
+        tissueShape(v, transforms.tissueSize.zw);
     float4 worldPos = mul(world, float4(position, 1.0));
     worldPos.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
     float4 previousWorld = mul(previous, float4(previousPosition, 1.0));
@@ -207,7 +239,8 @@ float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
     DrawTransforms transforms = push.transforms[0];
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
     float3 local = v.position + v.blinkPosition * transforms.expression.x +
-        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x;
+        v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x +
+        tissueShape(v, transforms.tissueSize.xy);
     float4 position = mul(world, float4(local, 1.0));
     position.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
     return mul(push.scene[0].shadowViewProj[push.cascade], position);

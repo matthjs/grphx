@@ -12,8 +12,11 @@
 #include <cmath>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -122,9 +125,9 @@ void buildSkeleton(SkinnedModel &model)
 {
     struct BoneSetup
     {
-        Bone      bone;
-        Bone      parent;
-        glm::vec3 offset; // from the parent's origin, in the rest pose
+            Bone bone;
+            Bone parent;
+            glm::vec3 offset; // from the parent's origin, in the rest pose
     };
     BoneSetup const bones[] = {
         {Bone::Pelvis, Bone::Count, {0.0f, 0.98f, 0.0f}},
@@ -234,14 +237,14 @@ void setRotation(Pose &pose, Bone bone, glm::quat rotation)
 // Gait parameters shared by walking and running.
 struct Gait
 {
-    float legSwing;
-    float kneeBase;
-    float kneeBend;
-    float armSwing;
-    float elbowBend;
-    float lean;
-    float twist;
-    float bob;
+        float legSwing;
+        float kneeBase;
+        float kneeBend;
+        float armSwing;
+        float elbowBend;
+        float lean;
+        float twist;
+        float bob;
 };
 
 void swingArm(Pose &pose, Gait const &gait, bool left, float swing, float lag)
@@ -418,8 +421,8 @@ void slidePose(float phase, Pose &pose)
     glm::quat const chest = rotY(-0.12f) * rotX(-0.30f - 0.15f * brace);
     setRotation(pose, Bone::Chest, chest);
     setRotation(pose, Bone::Head, rotX(0.35f));
-    // The trailing (left) hand reaches down beside the hip, nearly straight. The leading arm is
-    // held out to the side and forward for balance, the forearm pointing ahead.
+    // Let the trailing hand hang beside the hip with a soft elbow. The leading elbow stays low
+    // and bends a little more as the player braces, with the wrist relaxed.
     aimArm(
         pose,
         Bone::UpperArmL,
@@ -427,15 +430,16 @@ void slidePose(float phase, Pose &pose)
         pelvis * chest,
         {0.45f + 0.05f * brace, -1.0f, -0.25f},
         {0.0f, 0.0f, 1.0f},
-        0.15f);
+        0.27f - 0.06f * brace);
     aimArm(
         pose,
         Bone::UpperArmR,
         Bone::LowerArmR,
         pelvis * chest,
-        {-0.70f, -0.35f - 0.10f * brace, 0.55f},
-        {0.3f, 0.2f, 1.0f},
-        0.8f);
+        {-0.58f, -0.58f - 0.10f * brace, 0.48f},
+        {0.22f, 0.12f, 1.0f},
+        0.95f + 0.10f * brace);
+    setRotation(pose, Bone::HandR, rotX(0.10f));
 }
 
 // The moonwalk's numbers, in mannequin metres: a cycle is two steps.
@@ -532,15 +536,15 @@ AnimationClip makeClip(
 // One stretch of a source clip baked into a mannequin clip.
 struct Segment
 {
-    char const *source;
-    char const *name;
-    float       start;              // where the baked clip starts, as a fraction of the source clip
-    float       span = 1.0f;        // how much of the source clip it covers
-    bool        loop = true;
-    bool        reverse = false;
-    bool        narrowArms = false; // the source holds its elbows out around a broad torso
-    float       stance = 1.0f;      // scales how far the feet stand apart and staggered
-    float       speed = 0.0f;       // travel per second when the source has no root motion
+        char const *source;
+        char const *name;
+        float start;       // where the baked clip starts, as a fraction of the source clip
+        float span = 1.0f; // how much of the source clip it covers
+        bool loop = true;
+        bool reverse = false;
+        bool narrowArms = false; // the source holds its elbows out around a broad torso
+        float stance = 1.0f;     // scales how far the feet stand apart and staggered
+        float speed = 0.0f;      // travel per second when the source has no root motion
 };
 
 // Model-space position of a node in a pose.
@@ -553,21 +557,26 @@ glm::vec3 nodePosition(SkinnedModel const &model, Pose const &pose, int node)
 }
 
 // Brings the feet closer under the hips by `stance` (sideways from each hip, front to back from
-// their midpoint), turning each whole leg at the hip so the knee keeps its bend.
+// their midpoint), turning each whole leg at the hip so the knee keeps its bend. The hips are
+// taken where they stand before swaying: measured from the swaying hips, planted feet would sway
+// along and slide.
 void scaleStance(SkinnedModel const &model, Pose &pose, float stance)
 {
     std::vector<glm::mat4> transforms;
     computeNodeTransforms(model, pose, transforms);
     auto position = [&](Bone bone) { return glm::vec3(transforms[index(bone)][3]); };
     float const middle = 0.5f * (position(Bone::FootL).z + position(Bone::FootR).z);
+    float const sway =
+        pose[index(Bone::Pelvis)].translation.x - model.restPose[index(Bone::Pelvis)].translation.x;
     glm::quat const pelvis = glm::quat_cast(glm::mat3(transforms[index(Bone::Pelvis)]));
     for (auto const [thigh, foot] :
          {std::pair{Bone::ThighL, Bone::FootL}, std::pair{Bone::ThighR, Bone::FootR}})
     {
         glm::vec3 const hip = position(thigh);
         glm::vec3 const ankle = position(foot);
+        float const anchor = hip.x - sway;
         glm::vec3 const target(
-            hip.x + (ankle.x - hip.x) * stance, ankle.y, middle + (ankle.z - middle) * stance);
+            anchor + (ankle.x - anchor) * stance, ankle.y, middle + (ankle.z - middle) * stance);
         glm::quat const swing =
             glm::rotation(glm::normalize(ankle - hip), glm::normalize(target - hip));
         glm::quat &rotation = pose[index(thigh)].rotation;
@@ -730,66 +739,350 @@ bool bakeLocomotion(SkinnedModel &model)
     if (not strafeRetarget or not bakeAll(*strafe, *strafeRetarget, strafeSegments))
         log::warn("Sideways motion unavailable");
 
-    // Emotes: played on request while standing. They stand like the idle, so they get its stance.
-    std::array<Segment, 1> const emoteSegments{{
-        {.source = "Idle_Talking_Loop", .name = "Talk", .start = 0.0f, .stance = 0.4f},
-    }};
-    auto const emotes = loadMotionRig(directory / "emotes.glb");
-    auto const emoteRetarget = emotes
-        ? Retarget::create(*emotes, model)
-        : std::expected<Retarget, std::string>(std::unexpected(emotes.error()));
-    if (not emoteRetarget or not bakeAll(*emotes, *emoteRetarget, emoteSegments))
-        log::warn("Emotes unavailable");
-
     model.clips = std::move(clips);
     log::info("Baked {} shared motion clips", model.clips.size());
     return true;
 }
 
-// Private animations: the .private. files in assets/motion/ (never published) are baked into
-// the mannequin as emotes, played on request.
-std::vector<std::string> bakePrivateEmotes(SkinnedModel &model)
+// Mannequin bones swapped with their other side when an emote is mirrored.
+constexpr std::array<Bone, kBoneCount> kMirrored{
+    Bone::Pelvis,
+    Bone::Chest,
+    Bone::Head,
+    Bone::ShoulderR,
+    Bone::UpperArmR,
+    Bone::LowerArmR,
+    Bone::HandR,
+    Bone::ShoulderL,
+    Bone::UpperArmL,
+    Bone::LowerArmL,
+    Bone::HandL,
+    Bone::ThighR,
+    Bone::ShinR,
+    Bone::ThighL,
+    Bone::ShinL,
+    Bone::FootR,
+    Bone::FootL,
+};
+
+bool inPart(Bone bone, BodyPart part)
 {
-    std::vector<std::string> names;
+    bool const leftArm = bone >= Bone::ShoulderL and bone <= Bone::HandL;
+    bool const rightArm = bone >= Bone::ShoulderR and bone <= Bone::HandR;
+    bool const lowerBody = bone == Bone::Pelvis or bone >= Bone::ThighL;
+    switch (part)
+    {
+        case BodyPart::FullBody:
+            return true;
+        case BodyPart::UpperBody:
+            return not lowerBody;
+        case BodyPart::LowerBody:
+            return lowerBody;
+        case BodyPart::Arms:
+            return leftArm or rightArm;
+        case BodyPart::LeftArm:
+            return leftArm;
+        case BodyPart::RightArm:
+            return rightArm;
+        case BodyPart::Head:
+            return bone == Bone::Head;
+    }
+    return false;
+}
+
+// The pose seen in a mirror at x = 0: left and right swap, and every rotation turns the other way
+// about the vertical and forward axes. The mannequin's rest pose is symmetric with unrotated
+// bones, so this holds for the local rotations as well.
+Pose mirrored(Pose const &pose)
+{
+    Pose result = pose;
+    for (size_t bone = 0; bone != kBoneCount; ++bone)
+    {
+        NodePose const &other = pose[index(kMirrored[bone])];
+        glm::quat const rotation = other.rotation;
+        result[bone].rotation = glm::quat(rotation.w, rotation.x, -rotation.y, -rotation.z);
+        result[bone].translation = other.translation * glm::vec3(-1.0f, 1.0f, 1.0f);
+    }
+    return result;
+}
+
+// A motion file loaded for baking emotes, with its retarget onto the mannequin.
+// MSVC's unordered_map (in SkinnedModel) may throw when moved; sources are moved only on load.
+// NOLINTNEXTLINE(bugprone-exception-escape)
+struct MotionSource
+{
+        SkinnedModel rig;
+        Retarget retarget;
+};
+
+// Loads each motion file once.
+class MotionSources
+{
+        SkinnedModel const &d_model;
+        std::filesystem::path d_directory;
+        std::map<std::string, std::expected<MotionSource, std::string>> d_sources;
+
+    public:
+        MotionSources(SkinnedModel const &model, std::filesystem::path directory) :
+            d_model(model),
+            d_directory(std::move(directory))
+        {
+        }
+
+        std::expected<MotionSource, std::string> const &operator[](std::string const &file);
+};
+
+std::expected<MotionSource, std::string> const &MotionSources::operator[](std::string const &file)
+{
+    if (auto const found = d_sources.find(file); found != d_sources.end())
+        return found->second;
+    auto rig = loadMotionRig(d_directory / file);
+    std::expected<MotionSource, std::string> source = std::unexpected(std::string());
+    if (not rig)
+        source = std::unexpected(std::format("{}: {}", file, rig.error()));
+    else if (auto retarget = Retarget::create(*rig, d_model); not retarget)
+        source = std::unexpected(std::format("{}: {}", file, retarget.error()));
+    else
+        source = MotionSource{std::move(*rig), std::move(*retarget)};
+    return d_sources.emplace(file, std::move(source)).first->second;
+}
+
+// Bakes `clip` of `file` onto the mannequin, trimmed to [start, start + span].
+std::expected<AnimationClip, std::string> bakeSource(
+    SkinnedModel const &model,
+    MotionSources &sources,
+    std::string const &name,
+    std::string const &file,
+    std::string const &clip,
+    Segment segment)
+{
+    auto const &source = sources[file];
+    if (not source)
+        return std::unexpected(source.error());
+    int const found = source->rig.findClip(clip);
+    if (found < 0)
+    {
+        std::string available;
+        for (AnimationClip const &candidate : source->rig.clips)
+            available += (available.empty() ? "" : ", ") + candidate.name;
+        return std::unexpected(
+            std::format("{} has no clip {} (it has: {})", file, clip, available));
+    }
+    segment.source = clip.c_str();
+    segment.name = name.c_str();
+    return bakeSegment(
+        model,
+        source->rig,
+        source->retarget,
+        source->rig.clips[static_cast<size_t>(found)],
+        segment);
+}
+
+// One layer of an emote, baked onto the mannequin.
+struct BakedLayer
+{
+        EmoteLayer const *layer;
+        AnimationClip clip;
+        Pose reference; // its first frame, which additive layers move relative to
+};
+
+// Resamples `base` with the emote's layers, mirroring and playback rate applied.
+AnimationClip combine(
+    SkinnedModel const &model,
+    Emote const &emote,
+    AnimationClip const &base,
+    std::vector<BakedLayer> const &layers)
+{
+    auto poseAt = [&](float phase, Pose &pose)
+    {
+        float const time = phase * base.duration;
+        sampleClip(base, time, pose);
+        for (BakedLayer const &baked : layers)
+        {
+            float const length = std::max(baked.clip.duration, 1e-3f);
+            Pose layerPose = model.restPose;
+            sampleClip(baked.clip, emote.loop ? std::fmod(time, length) : time, layerPose);
+            float const weight = baked.layer->weight;
+            for (size_t bone = 0; bone != kBoneCount; ++bone)
+            {
+                if (not inPart(static_cast<Bone>(bone), baked.layer->part))
+                    continue;
+                NodePose &target = pose[bone];
+                NodePose const &layer = layerPose[bone];
+                NodePose const &reference = baked.reference[bone];
+                bool const hips = bone == index(Bone::Pelvis);
+                if (baked.layer->additive)
+                {
+                    glm::quat const delta = glm::inverse(reference.rotation) * layer.rotation;
+                    target.rotation = glm::normalize(
+                        target.rotation * glm::slerp(glm::quat(1, 0, 0, 0), delta, weight));
+                    if (hips)
+                        target.translation += (layer.translation - reference.translation) * weight;
+                    continue;
+                }
+                target.rotation = glm::slerp(target.rotation, layer.rotation, weight);
+                if (hips)
+                    target.translation = glm::mix(target.translation, layer.translation, weight);
+            }
+        }
+        if (emote.mirror)
+            pose = mirrored(pose);
+    };
+    float const duration = base.duration / emote.rate;
+    AnimationClip clip = makeClip(
+        emote.name,
+        duration,
+        model.restPose,
+        poseAt,
+        static_cast<size_t>(std::max(std::ceil(duration * 60.0f), 1.0f)),
+        emote.loop);
+    clip.speed = base.speed * emote.rate;
+    return clip;
+}
+
+// Bakes one emote onto the mannequin: its source clip (or a built-in one), then its layers,
+// mirroring and playback rate.
+std::expected<AnimationClip, std::string>
+bakeEmote(SkinnedModel const &model, MotionSources &sources, Emote const &emote)
+{
+    Segment const segment{
+        .source = "",
+        .name = "",
+        .start = emote.start,
+        .span = emote.span,
+        .loop = emote.loop,
+        .reverse = emote.reverse,
+        .stance = emote.stance,
+    };
+    std::expected<AnimationClip, std::string> base = std::unexpected(std::string());
+    if (emote.file.empty())
+    {
+        int const builtin = model.findClip(emote.clip);
+        if (builtin < 0)
+            return std::unexpected(std::format("no built-in clip {}", emote.clip));
+        base = model.clips[static_cast<size_t>(builtin)];
+        base->name = emote.name;
+    }
+    else
+        base = bakeSource(model, sources, emote.name, emote.file, emote.clip, segment);
+    if (not base)
+        return base;
+    if (emote.layers.empty() and not emote.mirror and emote.rate == 1.0f)
+        return base;
+
+    std::vector<BakedLayer> layers;
+    for (EmoteLayer const &layer : emote.layers)
+    {
+        Segment const layerSegment{
+            .source = "",
+            .name = "",
+            .start = layer.start,
+            .span = layer.span,
+            .loop = emote.loop,
+            .stance = emote.stance,
+        };
+        auto clip = bakeSource(model, sources, emote.name, layer.file, layer.clip, layerSegment);
+        if (not clip)
+            return std::unexpected(std::format("layer: {}", clip.error()));
+        Pose reference = model.restPose;
+        sampleClip(*clip, 0.0f, reference);
+        layers.push_back({&layer, std::move(*clip), std::move(reference)});
+    }
+    return combine(model, emote, *base, layers);
+}
+
+// The emote manifests in assets/motion/: emotes.json (published) and emotes.private.json
+// (git-ignored, never published). Every clip of a .private. motion file that no emote uses
+// becomes an emote too, so a private animation plays without a manifest entry. Returns the
+// emotes that baked; their clips are added to the mannequin.
+std::vector<Emote> bakeEmotes(SkinnedModel &model)
+{
     std::filesystem::path const directory = paths::assetDirectory() / "motion";
+    std::vector<Emote> wanted;
+    for (char const *filename : {"emotes.json", "emotes.private.json"})
+    {
+        std::filesystem::path const path = directory / filename;
+        if (not std::filesystem::exists(path))
+            continue;
+        auto manifest = loadEmoteManifest(path);
+        if (not manifest)
+        {
+            log::warn("Emotes: {}", manifest.error());
+            continue;
+        }
+        for (std::string const &error : manifest->errors)
+            log::warn("Emotes: {}", error);
+        wanted.insert(wanted.end(), manifest->emotes.begin(), manifest->emotes.end());
+    }
+
+    std::set<std::pair<std::string, std::string>> used; // (file, clip) pairs the manifests name
+    for (Emote const &emote : wanted)
+    {
+        used.emplace(emote.file, emote.clip);
+        for (EmoteLayer const &layer : emote.layers)
+            used.emplace(layer.file, layer.clip);
+    }
     std::error_code error;
+    std::vector<std::filesystem::path> privateFiles;
     for (auto const &entry : std::filesystem::directory_iterator(directory, error))
     {
         std::string const filename = entry.path().filename().string();
         std::string const extension = entry.path().extension().string();
-        if (not filename.contains(".private."))
-            continue;
-        if (extension != ".glb" and extension != ".gltf" and extension != ".vrm")
-            continue;
-        auto const rig = loadMotionRig(entry.path());
-        if (not rig)
-        {
-            log::warn("Private motion unavailable: {}", rig.error());
-            continue;
-        }
-        auto const retarget = Retarget::create(*rig, model);
-        if (not retarget)
-        {
-            log::warn("Private motion rig: {}", retarget.error());
-            continue;
-        }
-        for (AnimationClip const &clip : rig->clips)
-        {
-            if (clip.channels.empty())
-                continue;
-            Segment const segment{
-                .source = clip.name.c_str(),
-                .name = clip.name.c_str(),
-                .start = 0.0f,
-                .stance = 1.0f,
-            };
-            model.clips.push_back(bakeSegment(model, *rig, *retarget, clip, segment));
-            names.push_back(clip.name);
-        }
+        if (filename.contains(".private.") and
+            (extension == ".glb" or extension == ".gltf" or extension == ".vrm"))
+            privateFiles.push_back(entry.path());
     }
-    if (not names.empty())
-        log::info("Baked {} private emotes", names.size());
-    return names;
+    std::ranges::sort(privateFiles);
+    MotionSources sources(model, directory);
+    for (std::filesystem::path const &path : privateFiles)
+    {
+        std::string const file = path.filename().string();
+        auto const &source = sources[file];
+        if (not source)
+        {
+            log::warn("Private motion unavailable: {}", source.error());
+            continue;
+        }
+        for (AnimationClip const &clip : source->rig.clips)
+            if (not clip.channels.empty() and not used.contains({file, clip.name}))
+                wanted.push_back({.name = clip.name, .file = file, .clip = clip.name});
+    }
+
+    std::vector<Emote> baked;
+    std::vector<AnimationClip> clips;
+    for (Emote const &emote : wanted)
+    {
+        if (model.findClip(emote.name) >= 0 and emote.file.empty() and emote.clip == emote.name)
+        {
+            baked.push_back(emote); // a built-in clip under its own name: nothing to bake
+            continue;
+        }
+        bool const taken =
+            model.findClip(emote.name) >= 0 or
+            std::ranges::any_of(
+                clips, [&](AnimationClip const &clip) { return clip.name == emote.name; });
+        if (taken)
+        {
+            log::warn("Emote {}: the name is already taken", emote.name);
+            continue;
+        }
+        auto clip = bakeEmote(model, sources, emote);
+        if (not clip)
+        {
+            log::warn("Emote {}: {}", emote.name, clip.error());
+            continue;
+        }
+        clips.push_back(std::move(*clip));
+        baked.push_back(emote);
+    }
+    for (AnimationClip &clip : clips)
+        model.clips.push_back(std::move(clip));
+    for (Emote const &emote : baked)
+        if (not emote.then.empty() and
+            std::ranges::none_of(baked, [&](Emote const &next) { return next.name == emote.then; }))
+            log::warn("Emote {}: continues with {}, which is not an emote", emote.name, emote.then);
+    log::info("Baked {} emotes", baked.size());
+    return baked;
 }
 
 } // namespace
@@ -815,9 +1108,9 @@ Mannequin buildMannequin(float height)
             static_cast<size_t>(kMoonwalkCycle * 60.0f));
         moonwalk.speed = kMoonwalkSpeed;
         model.clips.push_back(std::move(moonwalk));
-        std::vector<std::string> const privateEmotes = bakePrivateEmotes(model);
+        std::vector<Emote> emotes = bakeEmotes(model);
         fitToHeight(model, height);
-        return {.model = std::move(model), .privateEmotes = privateEmotes};
+        return {.model = std::move(model), .emotes = std::move(emotes)};
     }
 
     Gait const walk{0.45f, 0.10f, 0.50f, 0.35f, 0.25f, 0.04f, 0.08f, 0.025f};
@@ -850,7 +1143,7 @@ Mannequin buildMannequin(float height)
     model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
 
     fitToHeight(model, height);
-    return {.model = std::move(model), .privateEmotes = {}};
+    return {.model = std::move(model), .emotes = {}};
 }
 
 } // namespace grphx

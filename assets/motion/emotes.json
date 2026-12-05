@@ -1,0 +1,56 @@
+{
+    "comment": "The emotes in the emote wheel, in order. See docs/engine/13-making-emotes.md for every key.",
+    "emotes": [
+        {
+            "name": "Talk",
+            "file": "emotes.glb",
+            "clip": "Idle_Talking_Loop",
+            "stance": 0.4,
+            "talks": true
+        },
+        {"name": "Moonwalk", "builtin": "Moonwalk", "glides": true},
+        {"name": "Dance", "file": "emotes.glb", "clip": "Dance_Loop", "stance": 0.6},
+        {
+            "name": "Sit",
+            "file": "emotes.glb",
+            "clip": "Sitting_Enter",
+            "loop": false,
+            "then": "Sitting",
+            "contacts": [
+                {"limb": "leftFoot", "on": "ground", "from": 0.44, "to": 1.0},
+                {"limb": "rightFoot", "on": "ground", "from": 0.44, "to": 1.0},
+                {"limb": "leftHand", "on": "leftUpperLeg", "from": 0.77, "to": 1.0},
+                {"limb": "rightHand", "on": "rightUpperLeg", "from": 0.71, "to": 1.0}
+            ]
+        },
+        {
+            "name": "Sitting",
+            "file": "emotes.glb",
+            "clip": "Sitting_Idle_Loop",
+            "hidden": true,
+            "contacts": [
+                {"limb": "leftFoot", "on": "ground"},
+                {"limb": "rightFoot", "on": "ground"},
+                {"limb": "leftHand", "on": "leftUpperLeg"},
+                {"limb": "rightHand", "on": "rightUpperLeg"}
+            ]
+        },
+        {"name": "Interact", "file": "emotes.glb", "clip": "Interact", "loop": false},
+        {
+            "name": "Punch",
+            "file": "emotes.glb",
+            "clip": "Punch_Jab",
+            "loop": false,
+            "then": "Punch cross",
+            "stance": 0.6
+        },
+        {
+            "name": "Punch cross",
+            "file": "emotes.glb",
+            "clip": "Punch_Cross",
+            "loop": false,
+            "hidden": true,
+            "stance": 0.6
+        }
+    ]
+}

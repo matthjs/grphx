@@ -1,5 +1,8 @@
 #include "app.hpp"
 
+#include "anim/model_check.hpp"
+#include "anim/model_report.hpp"
+#include "anim/motion_check.hpp"
 #include "core/log.hpp"
 
 #include <SDL3/SDL_main.h>
@@ -27,6 +30,22 @@ void printUsage()
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
         "  --emote <name>        play this emote once the player stands (testing)\n"
+        "  --contact-sheet <file.png>  with --emote: save its frames from the front and side as\n"
+        "                        one image, then quit\n"
+        "  --model-sheet <file.png>  save the character (see --character) standing and its face,\n"
+        "                        each from four sides, as one image, then quit\n"
+        "  --sheet-moments <n>   moments of the emote on the contact sheet (default 8)\n"
+        "  --sheet-angle <deg>   the contact sheet's second row: degrees from the front towards\n"
+        "                        the character's right (default 90, the side; 180 the back)\n"
+        "  --sheet-zoom <x>      frame the contact or model sheet closer (2: twice as close)\n"
+        "  --sheet-elevation <deg>  look down on the sheet's subject from this height (60: from\n"
+        "                        above, for floor poses)\n"
+        "  --check-emote <name>  check emotes (\"all\" for every one) for sliding feet, limbs in\n"
+        "                        the body or ground, balance, snaps; print a report and quit\n"
+        "  --inspect-model <name>  describe a model (a path, or the start of a file name in\n"
+        "                        assets/): bones, meshes, materials, textures; quit\n"
+        "  --check-model <name>  check models for broken weights and bones, missing expressions,\n"
+        "                        stretching skin, hair in the body; print a report and quit\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
@@ -77,6 +96,9 @@ int main(int argc, char **argv)
 try
 {
     grphx::AppOptions options;
+    std::optional<std::string> checkEmote;   // --check-emote: report on emotes instead of playing
+    std::optional<std::string> inspectModel; // --inspect-model: report on models instead
+    std::optional<std::string> checkModel;   // --check-model: check models instead
 #ifdef NDEBUG
     options.validation = false;
 #endif
@@ -131,6 +153,24 @@ try
             options.autopilot = true;
         else if (arg == "--emote" and hasValue)
             options.emote = argv[++idx];
+        else if (arg == "--contact-sheet" and hasValue)
+            options.contactSheet = argv[++idx];
+        else if (arg == "--model-sheet" and hasValue)
+            options.modelSheet = argv[++idx];
+        else if (arg == "--sheet-moments" and hasValue)
+            options.sheetMoments = std::stoul(std::string(argv[++idx]));
+        else if (arg == "--sheet-angle" and hasValue)
+            options.sheetAngle = std::stof(std::string(argv[++idx]));
+        else if (arg == "--sheet-zoom" and hasValue)
+            options.sheetZoom = std::stof(std::string(argv[++idx]));
+        else if (arg == "--sheet-elevation" and hasValue)
+            options.sheetElevation = std::stof(std::string(argv[++idx]));
+        else if (arg == "--check-emote" and hasValue)
+            checkEmote = argv[++idx];
+        else if (arg == "--inspect-model" and hasValue)
+            inspectModel = argv[++idx];
+        else if (arg == "--check-model" and hasValue)
+            checkModel = argv[++idx];
         else if (arg == "--debug-view" and hasValue)
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--shading" and hasValue)
@@ -194,6 +234,25 @@ try
     }
     if (options.capturePath and not options.frameLimit)
         options.frameLimit = 60;
+    if (checkModel) // needs no window: the models are posed and measured on the CPU
+        return grphx::checkModels(*checkModel) == 0 ? 0 : 1;
+    if (inspectModel) // needs no window: the files are read and described
+    {
+        std::vector<std::filesystem::path> const models = grphx::findModels(*inspectModel);
+        if (models.empty())
+            grphx::log::error("No model file is or starts with {}", *inspectModel);
+        bool readable = not models.empty();
+        for (std::filesystem::path const &model : models)
+            readable = grphx::printModelReport(model) and readable;
+        return readable ? 0 : 1;
+    }
+    if (checkEmote) // needs no window: the emotes are baked and measured
+        return grphx::checkEmotes(*checkEmote) == 0 ? 0 : 1;
+    if (options.contactSheet and not options.emote)
+    {
+        grphx::log::error("--contact-sheet needs --emote <name>");
+        return 1;
+    }
 
     return grphx::run(options);
 }

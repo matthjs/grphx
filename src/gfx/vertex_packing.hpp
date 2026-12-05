@@ -24,13 +24,16 @@ struct PackedSkinnedVertex
     glm::uvec4 c;
 };
 
-// The expression offsets of one vertex (half floats), stored only for vertices that have any:
-// blink position xyz and normal xyz, relaxed position xyz, open mouth xyz, then the two tissue
-// weights; the last half is unused.
+// The offsets of one vertex (half floats), stored only for vertices that have any: blink
+// position xyz and normal xyz, relaxed position xyz, open mouth xyz, the two tissue weights, then
+// the soft tissue size offsets xyz (TissueShape): upper fuller and slimmer, lower fuller and
+// slimmer; the last two halves are unused.
 struct PackedMorph
 {
     glm::uvec4 a;
     glm::uvec4 b;
+    glm::uvec4 c;
+    glm::uvec4 d;
 };
 
 // PackedSkinnedVertex::c.w of a vertex without expression offsets.
