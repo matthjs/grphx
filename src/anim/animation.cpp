@@ -382,7 +382,8 @@ std::expected<SkinnedModel, std::string> loadRig(
     std::filesystem::path const &path,
     std::optional<float> targetHeight,
     bool compressTextures,
-    ModelOverrides const &overrides)
+    ModelOverrides const &overrides,
+    bool paintBindings)
 {
     for (std::string const &error : overrides.errors)
         log::warn("{}", error);
@@ -777,7 +778,11 @@ std::expected<SkinnedModel, std::string> loadRig(
             std::format(
                 "Skin material '{}' selects no visible primitive", *overrides.skinMaterial));
     SkinSurface const skin(model, primitiveRanges, skinPrimitive);
+    model.primitives = std::move(primitiveRanges);
+    model.skinPrimitive = skin.primitive();
     followSkinTissue(model, skin);
+    if (paintBindings)
+        paintGarmentBindings(model, skin);
     model.tissueShapes = buildSoftTissueShapes(model, skin);
     configureLegTissue(model, nodeNames);
     fitHairColliders(model);
@@ -807,7 +812,8 @@ std::expected<SkinnedModel, std::string> loadSkinnedModel(
     std::filesystem::path const &path,
     float targetHeight,
     bool compressTextures,
-    std::string_view variant)
+    std::string_view variant,
+    bool paintBindings)
 {
     ModelOverrides const overrides = loadModelOverrides(path, variant);
     if (not overrides.path.empty())
@@ -815,12 +821,12 @@ std::expected<SkinnedModel, std::string> loadSkinnedModel(
             "Model overrides: {}{}",
             overrides.path.filename().string(),
             variant.empty() ? "" : std::format(", variant {}", variant));
-    return loadRig(path, targetHeight, compressTextures, overrides);
+    return loadRig(path, targetHeight, compressTextures, overrides, paintBindings);
 }
 
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path)
 {
-    return loadRig(path, std::nullopt, false, {});
+    return loadRig(path, std::nullopt, false, {}, false);
 }
 
 void fitToHeight(SkinnedModel &model, float targetHeight)

@@ -43,10 +43,10 @@ struct SkinSample
         glm::vec3 normal{0.0f}; // the skin's there, unit
 };
 
-// The skin of a character at rest, in model space (each mesh may have its own bind space): of the
-// primitives carrying much soft tissue weight, the one closest to the tissue bones. Clothing over
-// it finds the skin under each of its vertices here, the way outfit tools transfer weights and
-// shapes from a body to its clothes.
+// The skin of a character at rest, in model space (each mesh may have its own bind space): the
+// primitive reaching the most humanoid regions (the head, hands and feet), the one carrying the
+// most soft tissue among those. Clothing over it finds the skin under each of its vertices here,
+// the way outfit tools transfer weights and shapes from a body to its clothes.
 // MSVC's unordered_map may throw when moved; surfaces are only copied while a model loads.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 class SkinSurface
@@ -58,7 +58,8 @@ class SkinSurface
         std::vector<glm::vec3> d_positions; // every vertex
         std::vector<glm::vec3> d_normals;   // unit, or zero
         std::vector<bool> d_drawn;
-        std::vector<int> d_skinRegions; // nearest humanoid ancestor of each skin vertex's main bone
+        // nearest humanoid ancestor of each skin vertex's main bone
+        std::vector<int> d_skinRegions;
         std::vector<std::optional<int>> d_targetRegions;
         std::vector<std::vector<std::array<uint32_t, 3>>> d_around; // skin triangles at each vertex
         Grid d_grid;                                                // skin vertices by cell
@@ -72,19 +73,23 @@ class SkinSurface
             std::optional<size_t> skinPrimitive);
 
         bool found() const { return d_primitive.has_value(); }
+        std::optional<size_t> primitive() const { return d_primitive; }
         PrimitiveRange const &range() const { return d_range; }
         bool onSkin(uint32_t vertex) const;
         bool drawn(uint32_t vertex) const { return d_drawn[vertex]; }
         float metre() const { return d_metre; }
         glm::vec3 position(uint32_t vertex) const { return d_positions[vertex]; }
         glm::vec3 normal(uint32_t vertex) const { return d_normals[vertex]; }
+        // The humanoid node (SkinnedModel::humanBones) a skin vertex belongs to.
+        int region(uint32_t skinVertex) const { return d_skinRegions[skinVertex - d_range.first]; }
 
         // The skin under `vertex` of another primitive, if it is near enough and not inside.
         std::optional<SkinSample> under(uint32_t vertex) const;
         // The nearest point on the skin to `vertex`, inside it or not (no follow).
         std::optional<SkinSample> nearest(uint32_t vertex) const;
         glm::vec3 onSurface(SkinSample const &sample) const;
-        // The same surface with every vertex moved by `offsets` (model space), say to a shape.
+        // The same surface with every vertex moved by `offsets` (model space), say to a shape or a
+        // pose; the skin's normals follow.
         SkinSurface moved(std::span<glm::vec3 const> offsets) const;
         // Calls `visit(skinVertex, distance)` for the skin vertices within `radius` of `point`.
         template <typename Visit>

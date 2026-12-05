@@ -96,9 +96,10 @@ bool isTrackpadScroll(uint64_t &lastTrackpadScroll, SDL_MouseWheelEvent const &w
 // The background part of a character load: CPU model, retarget and an error string.
 struct CharacterLoadResult
 {
-        std::unique_ptr<SkinnedModel> model;
-        std::unique_ptr<Retarget> retarget;
-        std::string error;
+    std::unique_ptr<SkinnedModel> model;
+    std::unique_ptr<Retarget>     retarget;
+    std::unique_ptr<EmoteFit>     fit;
+    std::string                   error;
 };
 using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 
@@ -108,18 +109,20 @@ using CharacterLoad = std::future<std::unique_ptr<CharacterLoadResult>>;
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct CharacterOption
 {
-        std::string name;
-        std::filesystem::path path;        // empty for the mannequin
-        std::string variant;               // of the model's overrides, empty for none
-        std::optional<SkinnedModel> model; // loaded on first use
-        std::optional<Retarget> retarget;
-        gfx::MeshId mesh = 0;
-        std::string error;                          // why it could not be loaded
-        CharacterLoad load;                         // background load in flight
-        std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
-        std::unique_ptr<Retarget> pendingRetarget;
-        std::vector<uint32_t> pendingTextures; // bindless indices uploaded so far
-        size_t nextImage = 0;
+    std::string                   name;
+    std::filesystem::path         path; // empty for the mannequin
+    std::string                   variant; // of the model's overrides, empty for none
+    std::optional<SkinnedModel>   model; // loaded on first use
+    std::optional<Retarget>       retarget;
+    std::optional<EmoteFit>       fit; // measured from the mesh, before it goes to the GPU
+    gfx::MeshId                   mesh = 0;
+    std::string                   error; // why it could not be loaded
+    CharacterLoad                 load; // background load in flight
+    std::unique_ptr<SkinnedModel> pendingModel; // loaded, waiting for the GPU
+    std::unique_ptr<Retarget>     pendingRetarget;
+    std::unique_ptr<EmoteFit>     pendingFit;
+    std::vector<uint32_t>         pendingTextures; // bindless indices uploaded so far
+    size_t                        nextImage = 0;
 };
 
 // Where the head bone of a character drawn with `modelMatrix` and skinned with `joints` is, for
@@ -193,7 +196,10 @@ enum class UploadState
 
 // Starts loading a character on a worker thread; the current appearance stays until it is ready.
 void requestCharacter(
-    CharacterOption &character, SkinnedModel const &mannequin, bool compressTextures)
+    CharacterOption &character,
+    SkinnedModel const &mannequin,
+    bool compressTextures,
+    bool paintBindings)
 {
     if (character.model or character.pendingModel or character.load.valid() or
         not character.error.empty() or character.path.empty())
@@ -204,12 +210,13 @@ void requestCharacter(
          variant = character.variant,
          name = character.name,
          &mannequin,
-         compressTextures] -> std::unique_ptr<CharacterLoadResult>
+         compressTextures,
+         paintBindings] -> std::unique_ptr<CharacterLoadResult>
         {
             auto const start = std::chrono::steady_clock::now();
             auto result = std::make_unique<CharacterLoadResult>();
             std::expected<SkinnedModel, std::string> loaded =
-                loadSkinnedModel(path, kModelHeight, compressTextures, variant);
+                loadSkinnedModel(path, kModelHeight, compressTextures, variant, paintBindings);
             log::info(
                 "Loaded {} in {:.0f} ms{}",
                 name,
@@ -227,6 +234,7 @@ void requestCharacter(
                 result->error = std::format("Cannot animate {}: {}", name, retarget.error());
                 return result;
             }
+            result->fit = std::make_unique<EmoteFit>(mannequin, *loaded);
             result->model = std::make_unique<SkinnedModel>(std::move(*loaded));
             result->retarget = std::make_unique<Retarget>(std::move(*retarget));
             return result;
@@ -246,13 +254,14 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
             character.error = std::move(result->error);
             return UploadState::Failed;
         }
-        if (not result->model or not result->retarget)
+        if (not result->model or not result->retarget or not result->fit)
         {
             character.error = std::format("Cannot load {}", character.name);
             return UploadState::Failed;
         }
         character.pendingModel = std::move(result->model);
         character.pendingRetarget = std::move(result->retarget);
+        character.pendingFit = std::move(result->fit);
         character.nextImage = 0;
         character.pendingTextures.clear();
     }
@@ -278,7 +287,8 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
                 1 + character.pendingTextures[static_cast<size_t>(vertex.texcoord.z) - 1]);
     auto const uploadStart = std::chrono::steady_clock::now();
     character.mesh = renderer.uploadMesh(character.pendingModel->mesh);
-    character.pendingModel->mesh = {}; // Retargeting already cached the garment contact samples.
+    // Retargeting and the emote fit already measured what they need from it.
+    character.pendingModel->mesh = {};
     log::info(
         "Mesh upload: {:.1f} ms",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart)
@@ -286,8 +296,10 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
     character.pendingModel->images.clear(); // on the GPU now
     character.model = std::move(*character.pendingModel);
     character.retarget = std::move(*character.pendingRetarget);
+    character.fit = std::move(*character.pendingFit);
     character.pendingModel.reset();
     character.pendingRetarget.reset();
+    character.pendingFit.reset();
     character.pendingTextures.clear();
     return UploadState::Ready;
 }
@@ -355,10 +367,10 @@ VkExtent2D windowPixelSize(SDL_Window *window)
 // Measures CPU time per section of the frame loop, averaged over the whole run (test log).
 class CpuProfile
 {
-        std::array<double, 6> d_totals{};
-        double d_worstFrame = 0.0;
-        uint64_t d_start = 0;
-        uint64_t d_frames = 0;
+    std::array<double, 6> d_totals{};
+    double                d_worstFrame = 0.0;
+    uint64_t              d_start = 0;
+    uint64_t              d_frames = 0;
 
     public:
         enum Section : size_t
@@ -404,7 +416,7 @@ class CpuProfile
 // so the step is rounded to whole refreshes and the rounding error carried into the next frame.
 class FramePacer
 {
-        double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
+    double d_error = 0.0; // seconds the paced clock trails the real one (or leads, if negative)
 
     public:
         // refreshSeconds 0: no pacing (vsync off or unknown refresh rate).
@@ -529,7 +541,9 @@ int run(AppOptions const &options)
             activeCharacter = index;
             bool const custom = character.model.has_value();
             player.setAppearance(
-                custom ? &*character.model : nullptr, custom ? &*character.retarget : nullptr);
+                custom ? &*character.model : nullptr,
+                custom ? &*character.retarget : nullptr,
+                custom ? &*character.fit : nullptr);
             requestedCharacter.reset();
         };
         if (options.character)
@@ -541,7 +555,10 @@ int run(AppOptions const &options)
                     else
                     {
                         requestCharacter(
-                            characters[idx], mannequin.model, renderer.compressedTextures());
+                            characters[idx],
+                            mannequin.model,
+                            renderer.compressedTextures(),
+                            options.showBindings);
                         requestedCharacter = idx;
                     }
                     break;
@@ -708,7 +725,8 @@ int run(AppOptions const &options)
                                     requestCharacter(
                                         characters[idx],
                                         mannequin.model,
-                                        renderer.compressedTextures());
+                                        renderer.compressedTextures(),
+                                        options.showBindings);
                                     requestedCharacter = idx;
                                 }
                             }

@@ -3,12 +3,14 @@
 #include "anim/model_check.hpp"
 #include "anim/model_report.hpp"
 #include "anim/motion_check.hpp"
+#include "anim/pose_check.hpp"
 #include "core/log.hpp"
 
 #include <SDL3/SDL_main.h>
 
 #include <charconv>
 #include <exception>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -34,6 +36,8 @@ void printUsage()
         "                        one image, then quit\n"
         "  --model-sheet <file.png>  save the character (see --character) standing and its face,\n"
         "                        each from four sides, as one image, then quit\n"
+        "  --show-bindings       colour characters by the body regions their garments\n"
+        "                        bind to\n"
         "  --sheet-moments <n>   moments of the emote on the contact sheet (default 8)\n"
         "  --sheet-angle <deg>   the contact sheet's second row: degrees from the front towards\n"
         "                        the character's right (default 90, the side; 180 the back)\n"
@@ -46,6 +50,12 @@ void printUsage()
         "                        assets/): bones, meshes, materials, textures; quit\n"
         "  --check-model <name>  check models for broken weights and bones, missing expressions,\n"
         "                        stretching skin, hair in the body; print a report and quit\n"
+        "  --check-pose <emote>  with --character: pose it at a moment of the emote and measure\n"
+        "                        its limbs, skin in the ground or other limbs, and clothing in\n"
+        "                        the skin or spread on the ground; print a report and quit\n"
+        "  --pose-time <s>       the moment (default: the emote's middle)\n"
+        "  --pose-save <file.json>  save the measures, to compare after a change\n"
+        "  --pose-compare <file.json>  show each measure's change from the saved one\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
@@ -99,6 +109,10 @@ try
     std::optional<std::string> checkEmote;   // --check-emote: report on emotes instead of playing
     std::optional<std::string> inspectModel; // --inspect-model: report on models instead
     std::optional<std::string> checkModel;   // --check-model: check models instead
+    std::optional<grphx::PoseCheckOptions> checkPose; // --check-pose: measure one pose instead
+    std::optional<float> poseTime;
+    std::optional<std::filesystem::path> poseSave;
+    std::optional<std::filesystem::path> poseCompare;
 #ifdef NDEBUG
     options.validation = false;
 #endif
@@ -157,6 +171,8 @@ try
             options.contactSheet = argv[++idx];
         else if (arg == "--model-sheet" and hasValue)
             options.modelSheet = argv[++idx];
+        else if (arg == "--show-bindings")
+            options.showBindings = true;
         else if (arg == "--sheet-moments" and hasValue)
             options.sheetMoments = std::stoul(std::string(argv[++idx]));
         else if (arg == "--sheet-angle" and hasValue)
@@ -171,6 +187,14 @@ try
             inspectModel = argv[++idx];
         else if (arg == "--check-model" and hasValue)
             checkModel = argv[++idx];
+        else if (arg == "--check-pose" and hasValue)
+            checkPose.emplace().emote = argv[++idx];
+        else if (arg == "--pose-time" and hasValue)
+            poseTime = std::stof(std::string(argv[++idx]));
+        else if (arg == "--pose-save" and hasValue)
+            poseSave = argv[++idx];
+        else if (arg == "--pose-compare" and hasValue)
+            poseCompare = argv[++idx];
         else if (arg == "--debug-view" and hasValue)
             options.debugView = std::stoi(std::string(argv[++idx]));
         else if (arg == "--shading" and hasValue)
@@ -245,6 +269,19 @@ try
         for (std::filesystem::path const &model : models)
             readable = grphx::printModelReport(model) and readable;
         return readable ? 0 : 1;
+    }
+    if (checkPose) // needs no window: the character is posed and measured
+    {
+        if (not options.character)
+        {
+            grphx::log::error("--check-pose needs --character <name>");
+            return 1;
+        }
+        checkPose->character = *options.character;
+        checkPose->time = poseTime;
+        checkPose->save = std::move(poseSave);
+        checkPose->compare = std::move(poseCompare);
+        return grphx::checkPose(*checkPose) == 0 ? 0 : 1;
     }
     if (checkEmote) // needs no window: the emotes are baked and measured
         return grphx::checkEmotes(*checkEmote) == 0 ? 0 : 1;

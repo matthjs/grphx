@@ -1,5 +1,7 @@
 ﻿#include "anim/emote_fit.hpp"
 
+#include "anim/limb_ik.hpp"
+
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -16,6 +18,7 @@ namespace
 
 constexpr float kFade = 0.08f;             // fraction of the emote a contact fades in and out over
 constexpr float kSurfacePercentile = 0.8f; // of vertex distances: where a part's surface is
+constexpr float kGround = 0.003f;          // metres: limbs resting on the ground keep this above it
 
 int boneNode(SkinnedModel const &model, std::string_view name)
 {
@@ -43,144 +46,6 @@ std::string nextBone(std::string_view part)
     return {};
 }
 
-glm::quat rotationOf(glm::mat4 const &transform)
-{
-    glm::mat3 basis(transform);
-    for (glm::length_t column = 0; column < 3; ++column)
-        basis[column] = glm::normalize(basis[column]);
-    return glm::normalize(glm::quat_cast(basis));
-}
-
-// The shortest rotation turning direction `from` into direction `to`.
-glm::quat arc(glm::vec3 from, glm::vec3 to)
-{
-    from = glm::normalize(from);
-    to = glm::normalize(to);
-    float const cosine = glm::dot(from, to);
-    if (cosine < -0.9999f)
-    {
-        glm::vec3 axis = glm::cross(from, glm::vec3(1.0f, 0.0f, 0.0f));
-        if (glm::length(axis) < 1e-3f)
-            axis = glm::cross(from, glm::vec3(0.0f, 1.0f, 0.0f));
-        return glm::angleAxis(glm::pi<float>(), glm::normalize(axis));
-    }
-    glm::vec3 const axis = glm::cross(from, to);
-    return glm::normalize(glm::quat(1.0f + cosine, axis.x, axis.y, axis.z));
-}
-
-// Turns `node` by `turn` (a rotation in model space), blended by `weight`.
-void turnNode(
-    Pose &pose, std::vector<glm::mat4> const &nodes, int node, glm::quat turn, float weight)
-{
-    glm::quat const world = rotationOf(nodes[static_cast<size_t>(node)]);
-    NodePose &local = pose[static_cast<size_t>(node)];
-    local.rotation =
-        glm::slerp(local.rotation, local.rotation * glm::inverse(world) * turn * world, weight);
-}
-
-// Bends the limb `chain` (upper, lower, end) so its end reaches `goal` (metres), keeping the
-// plane it bends in. Out of reach, the limb points straight at the goal.
-void reach(
-    Pose &pose, SkinnedModel const &model, std::array<int, 3> chain, glm::vec3 goal, float weight)
-{
-    std::vector<glm::mat4> nodes;
-    computeNodeTransforms(model, pose, nodes);
-    glm::vec3 const target(glm::inverse(model.rootFix) * glm::vec4(goal, 1.0f));
-    glm::vec3 const root(nodes[static_cast<size_t>(chain[0])][3]);
-    glm::vec3 const middle(nodes[static_cast<size_t>(chain[1])][3]);
-    glm::vec3 const end(nodes[static_cast<size_t>(chain[2])][3]);
-    float const upperLength = glm::length(middle - root);
-    float const lowerLength = glm::length(end - middle);
-    if (upperLength < 1e-5f or lowerLength < 1e-5f)
-        return;
-    glm::vec3 const toTarget = target - root;
-    float const distance = std::clamp(
-        glm::length(toTarget),
-        std::abs(upperLength - lowerLength) + 1e-4f,
-        (upperLength + lowerLength) * 0.999f);
-    glm::vec3 const aim = glm::normalize(toTarget);
-    glm::vec3 bend = (middle - root) - aim * glm::dot(middle - root, aim);
-    if (glm::length(bend) < 1e-5f)
-        return;
-    bend = glm::normalize(bend);
-    float const cosine = std::clamp(
-        (upperLength * upperLength + distance * distance - lowerLength * lowerLength) /
-            (2.0f * upperLength * distance),
-        -1.0f,
-        1.0f);
-    float const angle = std::acos(cosine);
-    glm::vec3 const newMiddle =
-        root + upperLength * (std::cos(angle) * aim + std::sin(angle) * bend);
-    glm::vec3 const newEnd = root + aim * distance;
-
-    glm::quat const upperSwing = arc(middle - root, newMiddle - root);
-    glm::quat const lowerSwing = arc(upperSwing * (end - middle), newEnd - newMiddle);
-    glm::quat const lowerWorld = upperSwing * rotationOf(nodes[static_cast<size_t>(chain[1])]);
-    turnNode(pose, nodes, chain[0], upperSwing, weight);
-    NodePose &lower = pose[static_cast<size_t>(chain[1])];
-    lower.rotation = glm::slerp(
-        lower.rotation,
-        lower.rotation * glm::inverse(lowerWorld) * lowerSwing * lowerWorld,
-        weight);
-}
-
-// The nodes of an arm or leg, or -1s.
-std::array<int, 3> limbChain(SkinnedModel const &model, std::string_view limb)
-{
-    std::string const side(limb.starts_with("left") ? "left" : "right");
-    bool const arm = not limb.ends_with("Foot");
-    return {
-        boneNode(model, side + (arm ? "UpperArm" : "UpperLeg")),
-        boneNode(model, side + (arm ? "LowerArm" : "LowerLeg")),
-        boneNode(model, side + (arm ? "Hand" : "Foot")),
-    };
-}
-
-// Lowers the elbow and wrist independently, keeping their horizontal directions and bone lengths.
-void plantForearm(
-    Pose &pose,
-    SkinnedModel const &model,
-    std::array<int, 3> const &chain,
-    int finger,
-    float elbowHeight,
-    float wristHeight,
-    float weight)
-{
-    std::vector<glm::mat4> nodes;
-    computeNodeTransforms(model, pose, nodes);
-    auto const at = [&](int node)
-    { return glm::vec3((model.rootFix * nodes[static_cast<size_t>(node)])[3]); };
-    auto const toHeight = [](glm::vec3 direction, float rise)
-    {
-        float const length = glm::length(direction);
-        glm::vec2 const horizontal(direction.x, direction.z);
-        if (length < 1e-5f or glm::length(horizontal) < 1e-5f)
-            return direction;
-        float const y = std::clamp(rise, -0.999f * length, 0.999f * length);
-        glm::vec2 const flat = glm::normalize(horizontal) * std::sqrt(length * length - y * y);
-        return glm::vec3(flat.x, y, flat.y);
-    };
-    glm::vec3 const shoulder = at(chain[0]);
-    glm::vec3 const elbow = at(chain[1]);
-    glm::vec3 const wrist = at(chain[2]);
-    glm::vec3 const upper = elbow - shoulder;
-    glm::vec3 const lower = wrist - elbow;
-    if (glm::length(upper) < 1e-5f or glm::length(lower) < 1e-5f)
-        return;
-    glm::vec3 const plantedUpper = toHeight(upper, elbowHeight - shoulder.y);
-    glm::vec3 const plantedLower = toHeight(lower, wristHeight - shoulder.y - plantedUpper.y);
-    turnNode(pose, nodes, chain[0], arc(upper, plantedUpper), weight);
-    computeNodeTransforms(model, pose, nodes);
-    turnNode(pose, nodes, chain[1], arc(at(chain[2]) - at(chain[1]), plantedLower), weight);
-    if (finger < 0)
-        return;
-    computeNodeTransforms(model, pose, nodes);
-    glm::vec3 const hand = at(finger) - at(chain[2]);
-    glm::vec3 const flat(hand.x, 0.0f, hand.z);
-    if (glm::length(flat) > 1e-5f)
-        turnNode(pose, nodes, chain[2], arc(hand, flat), weight);
-}
-
 int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
 {
     glm::length_t strongest = 0;
@@ -198,6 +63,13 @@ float percentile(std::vector<float> values, float fallback)
         static_cast<std::ptrdiff_t>(kSurfacePercentile * static_cast<float>(values.size() - 1));
     std::ranges::nth_element(values, nth);
     return std::max(*nth, 0.01f);
+}
+
+// A point in metres (after the root fix) in the skeleton's own space.
+glm::vec3 toSkeleton(SkinnedModel const &model, glm::vec3 point)
+{
+    glm::vec4 const skeleton(glm::inverse(model.rootFix) * glm::vec4(point, 1.0f));
+    return {skeleton.x, skeleton.y, skeleton.z};
 }
 
 // Turns the upper arms or legs apart by the tweak's degrees (towards each other below 0).
@@ -366,6 +238,12 @@ float BodyShape::radius(std::string_view name) const
     return found ? 0.5f * (found->side + found->front) : 0.025f * d_height;
 }
 
+std::pair<int, int> BodyShape::bones(std::string_view name) const
+{
+    Part const *found = part(name);
+    return found ? std::pair(found->node, found->end) : std::pair(-1, -1);
+}
+
 std::optional<PartFrame> BodyShape::frame(
     SkinnedModel const &model, std::vector<glm::vec3> const &joints, std::string_view name) const
 {
@@ -430,7 +308,8 @@ float BodyShape::clearance(PartFrame const &frame, std::string_view name, glm::v
 
 EmoteFit::EmoteFit(SkinnedModel const &source, SkinnedModel const &target) :
     d_source(source),
-    d_target(target)
+    d_target(target),
+    d_surface(target)
 {
 }
 
@@ -450,11 +329,51 @@ void EmoteFit::apply(
         if (not tweak->second.contacts)
             return;
     }
-    // Feet first: hands may touch the legs.
-    for (bool const feet : {true, false})
+    kneel(pose, target, contacts);
+    // Legs first: hands may touch them.
+    auto const isLeg = [](ActiveContact const &active)
+    { return active.contact->limb.ends_with("Foot") or active.contact->limb.ends_with("Shin"); };
+    for (bool const legs : {true, false})
         for (ActiveContact const &active : contacts)
-            if (active.contact->limb.ends_with("Foot") == feet)
+            if (isLeg(active) == legs)
                 touch(pose, target, source, sourcePose, active);
+}
+
+void EmoteFit::kneel(
+    Pose &pose, SkinnedModel const &target, std::span<ActiveContact const> contacts) const
+{
+    // A shin on the ground needs its knee there. The thighs of another build may be too short or
+    // too long for the hips' height, so the hips go down or up by the knees' gap, as foot IK
+    // lowers the pelvis to the lower foot.
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(target, pose, nodes);
+    std::optional<float> drop;
+    float weight = 0.0f;
+    for (ActiveContact const &active : contacts)
+    {
+        if (not active.contact->limb.ends_with("Shin"))
+            continue;
+        std::optional<float> const gap =
+            jointGap(target, d_surface, nodes, limbChain(target, active.contact->limb), kGround);
+        if (not gap)
+            continue;
+        drop = std::min(drop.value_or(*gap), *gap);
+        weight = std::max(weight, active.weight);
+    }
+    if (not drop)
+        return;
+    // The spine bends so the shoulders stay where the emote puts them, as a pelvis offset does.
+    int const spine = boneNode(target, "spine");
+    int const neck = boneNode(target, "neck");
+    glm::vec3 const shoulders =
+        neck >= 0 ? glm::vec3(nodes[static_cast<size_t>(neck)][3]) : glm::vec3(0.0f);
+    lowerHips(pose, target, *drop * weight);
+    if (spine < 0 or neck < 0)
+        return;
+    computeNodeTransforms(target, pose, nodes);
+    glm::vec3 const base(nodes[static_cast<size_t>(spine)][3]);
+    glm::vec3 const now(nodes[static_cast<size_t>(neck)][3]);
+    turnNode(pose, nodes, spine, arc(now - base, shoulders - base), 1.0f);
 }
 
 glm::vec3 EmoteFit::handsTogether(
@@ -499,11 +418,12 @@ void EmoteFit::touch(
     if (std::ranges::min(chain) < 0)
         return;
     bool const left = contact.limb.starts_with("left");
-    if (contact.limb.ends_with("Forearm"))
+    if (contact.limb.ends_with("Forearm") or contact.limb.ends_with("Shin"))
     {
-        float const radius = d_target.radius(left ? "leftLowerArm" : "rightLowerArm");
-        int const finger = boneNode(target, left ? "leftMiddleProximal" : "rightMiddleProximal");
-        plantForearm(pose, target, chain, finger, radius, 0.9f * radius, active.weight);
+        bool const arm = contact.limb.ends_with("Forearm");
+        std::string const side = left ? "left" : "right";
+        int const tip = boneNode(target, side + (arm ? "MiddleProximal" : "Toes"));
+        restOnGround(pose, target, d_surface, chain, tip, kGround, active.weight);
         return;
     }
     int const sourceEnd = boneNode(source, contact.limb);
@@ -528,11 +448,13 @@ void EmoteFit::touch(
         // The other hand meets it halfway.
         std::array<int, 3> const other = limbChain(target, left ? "rightHand" : "leftHand");
         if (std::ranges::min(other) >= 0)
-            reach(
+            reachLimb(
                 pose,
                 target,
                 other,
-                handsTogether(target, targetJoints, source, sourceJoints, not left),
+                toSkeleton(
+                    target, handsTogether(target, targetJoints, source, sourceJoints, not left)),
+                std::nullopt,
                 active.weight);
     }
     else // the same place on the body part, relative to its length and thickness
@@ -544,7 +466,7 @@ void EmoteFit::touch(
         goal =
             d_target.fromPart(*place, contact.on, d_source.toPart(*touched, contact.on, effector));
     }
-    reach(pose, target, chain, goal, active.weight);
+    reachLimb(pose, target, chain, toSkeleton(target, goal), std::nullopt, active.weight);
 }
 
 } // namespace grphx

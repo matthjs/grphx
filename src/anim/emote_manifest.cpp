@@ -137,12 +137,20 @@ std::string readContact(Element value, EmoteContact &contact)
         if (not error.empty())
             return std::format(R"(contact key "{}": {})", key, error);
     }
-    constexpr std::array<std::string_view, 6> kLimbs{
-        "leftHand", "rightHand", "leftFoot", "rightFoot", "leftForearm", "rightForearm"};
+    constexpr std::array<std::string_view, 8> kLimbs{
+        "leftHand",
+        "rightHand",
+        "leftFoot",
+        "rightFoot",
+        "leftForearm",
+        "rightForearm",
+        "leftShin",
+        "rightShin"};
     if (std::ranges::find(kLimbs, contact.limb) == kLimbs.end())
         return std::format(R"(unknown contact "limb": "{}")", contact.limb);
-    if (contact.limb.ends_with("Forearm") and contact.on != "ground")
-        return "forearms can only touch the ground";
+    if ((contact.limb.ends_with("Forearm") or contact.limb.ends_with("Shin")) and
+        contact.on != "ground")
+        return "forearms and shins can only touch the ground";
     bool const hand = contact.limb.ends_with("Hand");
     bool const known = contact.on == "ground" or (hand and contact.on == "otherHand") or
         std::ranges::find(kContactTargets, contact.on) != kContactTargets.end();

@@ -1,6 +1,7 @@
 #include "anim/model_check.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
 #include "anim/model_overrides.hpp"
@@ -361,18 +362,11 @@ Pose ClipRun::pose(AnimationClip const &clip, float time, float dt)
 {
     Pose source = d_mannequin.restPose;
     sampleClip(clip, time, source);
-    Pose pose = d_retarget.apply(d_mannequin, d_model, source, 0.0f, 0.0f);
-    if (d_emote and clip.duration > 0.0f) // fitted to the model, as the game does
-        d_fit.apply(
-            pose,
-            d_model,
-            d_mannequin,
-            source,
-            *d_emote,
-            activeContacts(*d_emote, time / clip.duration, 1.0f),
-            1.0f);
+    EmotePlay play; // fitted to the model, as the game does
+    if (d_emote and clip.duration > 0.0f)
+        play = {.emote = d_emote, .fraction = time / clip.duration, .weight = 1.0f};
+    Pose pose = poseCharacter(d_mannequin, d_model, d_retarget, &d_fit, source, play, 0.0f, 1.0f);
     d_springs.update(pose, d_model, d_model.rootFix, dt);
-    d_retarget.clearOutfit(pose, d_model, 1.0f);
     return pose;
 }
 

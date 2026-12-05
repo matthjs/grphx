@@ -108,14 +108,10 @@ SkinSurface::SkinSurface(
     }
     else
         findSkin(model, primitives);
-    if (found())
-    {
-        indexSkin(model);
-        if (std::ranges::any_of(
-                primitives,
-                [](PrimitiveRange const &range) { return range.skinRegion.has_value(); }))
-            indexRegions(model, primitives);
-    }
+    if (not found())
+        return;
+    indexSkin(model);
+    indexRegions(model, primitives);
 }
 
 bool SkinSurface::onSkin(uint32_t vertex) const
@@ -192,6 +188,24 @@ SkinSurface SkinSurface::moved(std::span<glm::vec3 const> offsets) const
     SkinSurface surface = *this;
     for (size_t vertex = 0; vertex < surface.d_positions.size(); ++vertex)
         surface.d_positions[vertex] += offsets[vertex];
+    // The skin's normals turn with it: area-weighted from the triangles around each vertex.
+    for (uint32_t vertex = d_range.first; vertex < d_range.first + d_range.count; ++vertex)
+    {
+        glm::vec3 sum(0.0f);
+        glm::vec3 restSum(0.0f); // which way the winding faces: the rest normal's side
+        for (std::array<uint32_t, 3> const &triangle : d_around[vertex - d_range.first])
+        {
+            glm::vec3 const a = surface.d_positions[triangle[0]];
+            sum += glm::cross(
+                surface.d_positions[triangle[1]] - a, surface.d_positions[triangle[2]] - a);
+            glm::vec3 const restA = d_positions[triangle[0]];
+            restSum +=
+                glm::cross(d_positions[triangle[1]] - restA, d_positions[triangle[2]] - restA);
+        }
+        if (glm::length(sum) > 0.0f)
+            surface.d_normals[vertex] =
+                glm::normalize(sum) * (glm::dot(restSum, d_normals[vertex]) < 0.0f ? -1.0f : 1.0f);
+    }
     surface.d_grid.clear();
     surface.gridSkin();
     return surface;
@@ -199,6 +213,19 @@ SkinSurface SkinSurface::moved(std::span<glm::vec3 const> offsets) const
 
 void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange const> primitives)
 {
+    // The body reaches the most humanoid regions (it alone has the head, hands and feet); a
+    // garment reaches fewer. Among primitives reaching as many, the one carrying the most soft
+    // tissue (chest and hips) and nearest to its bones is the skin, not a boned garment. Distance
+    // alone would pick a close-fitting garment: it never reaches the arms, legs and head.
+    std::vector<int> regions(model.parents.size(), -1);
+    for (auto const &bone : model.humanBones)
+        regions[static_cast<size_t>(bone.second)] = bone.second;
+    for (int const node : model.order)
+    {
+        auto const idx = static_cast<size_t>(node);
+        if (regions[idx] < 0 and model.parents[idx] >= 0)
+            regions[idx] = regions[static_cast<size_t>(model.parents[idx])];
+    }
     // Each tissue chain's own palette entries: the skin carries all the body's tissue (chest and
     // hips), a garment only what it covers.
     std::vector<int> chainOf(model.palette.size(), -1);
@@ -217,20 +244,30 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
     computeNodeTransforms(model, model.restPose, nodes);
     struct Candidate
     {
-        size_t primitive = 0;
-        size_t chains = 0;      // how many tissue chains move it
-        float  distance = 0.0f; // its mean distance from the tissue bones moving it
+            size_t primitive = 0;
+            size_t regions = 0;    // how many humanoid regions it reaches
+            size_t chains = 0;     // how many tissue chains move it
+            float distance = 0.0f; // its mean distance from the tissue bones moving it
     };
     std::optional<Candidate> best;
     for (size_t primitive = 0; primitive < primitives.size(); ++primitive)
     {
         PrimitiveRange const &range = primitives[primitive];
+        std::vector<bool> reached(model.parents.size(), false);
         std::vector<bool> moved(static_cast<size_t>(chains), false);
         float total = 0.0f;
         float distance = 0.0f;
         for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
         {
             gfx::SkinnedVertex const &skinned = model.mesh.skinnedVertices[vertex];
+            glm::length_t main = 0;
+            for (glm::length_t component = 1; component < 4; ++component)
+                if (skinned.weights[component] > skinned.weights[main])
+                    main = component;
+            int const region =
+                regions[static_cast<size_t>(model.palette[skinned.joints[main]].node)];
+            if (region >= 0)
+                reached[static_cast<size_t>(region)] = true;
             for (glm::length_t component = 0; component < 4; ++component)
             {
                 uint32_t const joint = skinned.joints[component];
@@ -243,14 +280,20 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
                 distance += skinned.weights[component] * glm::distance(d_positions[vertex], bone);
             }
         }
-        if (total <= 0.0f)
-            continue;
         Candidate const candidate{
             .primitive = primitive,
+            .regions = static_cast<size_t>(std::ranges::count(reached, true)),
             .chains = static_cast<size_t>(std::ranges::count(moved, true)),
-            .distance = distance / total};
-        if (not best or candidate.chains > best->chains or
-            (candidate.chains == best->chains and candidate.distance < best->distance))
+            .distance = total > 0.0f ? distance / total : std::numeric_limits<float>::max()};
+        auto const better = [](Candidate const &a, Candidate const &b)
+        {
+            if (a.regions != b.regions)
+                return a.regions > b.regions;
+            if (a.chains != b.chains)
+                return a.chains > b.chains;
+            return a.distance < b.distance;
+        };
+        if (not best or better(candidate, *best))
             best = candidate;
     }
     if (not best)

@@ -2,6 +2,7 @@
 
 #include "anim/animation.hpp"
 #include "anim/emote_manifest.hpp"
+#include "anim/limb_ik.hpp"
 
 #include <glm/glm.hpp>
 
@@ -11,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace grphx
@@ -19,8 +21,8 @@ namespace grphx
 // A contact of the emote playing now, with how strongly it holds (it fades in and out).
 struct ActiveContact
 {
-    EmoteContact const *contact = nullptr;
-    float               weight = 0.0f;
+        EmoteContact const *contact = nullptr;
+        float weight = 0.0f;
 };
 
 // The contacts of `emote` at `fraction` (0 to 1) of its length, each scaled by `weight`.
@@ -33,29 +35,31 @@ std::vector<glm::vec3> jointPositions(SkinnedModel const &model, Pose const &pos
 // every body, so coordinates in it carry over from one body to another.
 struct PartFrame
 {
-    glm::vec3 origin{0.0f};
-    glm::vec3 along{0.0f, 1.0f, 0.0f};
-    glm::vec3 side{1.0f, 0.0f, 0.0f};
-    glm::vec3 front{0.0f, 0.0f, 1.0f};
-    float     length = 1.0f;
+        glm::vec3 origin{0.0f};
+        glm::vec3 along{0.0f, 1.0f, 0.0f};
+        glm::vec3 side{1.0f, 0.0f, 0.0f};
+        glm::vec3 front{0.0f, 0.0f, 1.0f};
+        float length = 1.0f;
 };
 
 // The shape of a model's body at each contact target (kContactTargets): where the part runs and
 // how thick the body is there to the side and to the front, measured in the rest pose.
+// Its map and vectors allocate while a model loads; nothing here is on the frame path.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 class BodyShape
 {
-    struct Part
-    {
-        int   node = -1;
-        int   end = -1;      // the next bone; -1 for the head, which runs up to the crown
-        float length = 0.0f; // the head's
-        float side = 0.1f;   // half the thickness, metres
-        float front = 0.1f;
-    };
+        struct Part
+        {
+                int node = -1;
+                int end = -1;        // the next bone; -1 for the head, which runs up to the crown
+                float length = 0.0f; // the head's
+                float side = 0.1f;   // half the thickness, metres
+                float front = 0.1f;
+        };
 
-    std::map<std::string, Part, std::less<>> d_parts;
-    std::array<float, 2>                     d_ankles{}; // rest heights, left and right
-    float                                    d_height = 1.0f;
+        std::map<std::string, Part, std::less<>> d_parts;
+        std::array<float, 2> d_ankles{}; // rest heights, left and right
+        float d_height = 1.0f;
 
     public:
         BodyShape() = default;
@@ -64,6 +68,8 @@ class BodyShape
         float height() const { return d_height; }
         float ankle(size_t side) const { return d_ankles[side]; }
         float radius(std::string_view name) const;
+        // The humanoid bones part `name` runs from and to (-1: up to the crown), or -1s.
+        std::pair<int, int> bones(std::string_view name) const;
 
         // Part `name` in a pose with these joint positions; nothing if the model lacks it.
         std::optional<PartFrame> frame(
@@ -90,11 +96,15 @@ class BodyShape
 // Fits an emote made on the mannequin to a character of another build. It applies the
 // character's tweaks for the emote, then bends hands and feet so that each contact lands where it
 // does on the mannequin: at the same place on the touched body part, measured along the part and
-// around it, scaled to the character's part.
+// around it, scaled to the character's part. Forearms and shins on the ground rest on their skin
+// (see limb_ik.hpp), the hips lowered or raised so the knees reach.
+// Built once from the models while a character loads; its containers may allocate there.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 class EmoteFit
 {
-    BodyShape d_source;
-    BodyShape d_target;
+        BodyShape d_source;
+        BodyShape d_target;
+        LimbSurface d_surface; // the target's, for limbs resting on the ground
 
     public:
         EmoteFit() = default;
@@ -112,6 +122,8 @@ class EmoteFit
             float weight) const;
 
     private:
+        void kneel(
+            Pose &pose, SkinnedModel const &target, std::span<ActiveContact const> contacts) const;
         void touch(
             Pose &pose,
             SkinnedModel const &target,

@@ -110,8 +110,11 @@ add_executable(grphx
     src/dev/dev_ui.cpp
     src/dev/hardware_monitor.cpp
     src/physics/physics.cpp
+    src/anim/character_pose.cpp
     src/anim/emote_fit.cpp
     src/anim/emote_manifest.cpp
+    src/anim/limb_ik.cpp
+    src/anim/pose_check.cpp
     src/anim/mannequin.cpp
     src/anim/model_check.cpp
     src/anim/model_overrides.cpp

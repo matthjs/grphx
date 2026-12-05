@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anim/emote_manifest.hpp"
+#include "anim/garment_layers.hpp"
 #include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
@@ -11,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -79,6 +81,9 @@ struct SkinnedModel
     // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
     std::unordered_map<std::string, int> humanBones;
     VrmRig                               vrm;
+    // Where each glTF primitive's vertices went, and which of them is the skin (SkinSurface).
+    std::vector<PrimitiveRange> primitives;
+    std::optional<size_t>       skinPrimitive;
     // Whether the vertices carry an upper- and a lower-body soft tissue size shape
     // (SoftTissue).
     std::array<bool, 2> tissueShapes{};
@@ -90,12 +95,14 @@ struct SkinnedModel
 
 // Loads a glTF / GLB / VRM character with its textures and humanoid bones, changed by the
 // overrides next to it (see model_overrides.hpp), with those of `variant` on top. With
-// `compressTextures` the textures come as BC7 mip chains (see gfx/texture_compression.hpp).
+// `compressTextures` the textures come as BC7 mip chains (see gfx/texture_compression.hpp). With
+// `paintBindings` it shows the body regions its garments bind to instead of its textures.
 std::expected<SkinnedModel, std::string> loadSkinnedModel(
     std::filesystem::path const &path,
     float targetHeight,
     bool compressTextures = false,
-    std::string_view variant = {});
+    std::string_view variant = {},
+    bool paintBindings = false);
 // A glTF motion library can contain just an animated skeleton.
 std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path const &path);
 // Sets rootFix so the model stands on y = 0 with the given height (measured in its idle pose).

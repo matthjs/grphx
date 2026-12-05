@@ -1,6 +1,8 @@
 #include "game/player.hpp"
 
 #include "anim/body_colliders.hpp"
+#include "anim/character_pose.hpp"
+#include "anim/limb_ik.hpp"
 #include "core/smoothing.hpp"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -63,23 +65,6 @@ float wrapAngle(float a)
     return a;
 }
 
-// The shortest rotation turning direction `from` into direction `to`.
-glm::quat arc(glm::vec3 from, glm::vec3 to)
-{
-    from = glm::normalize(from);
-    to = glm::normalize(to);
-    float const cosine = glm::dot(from, to);
-    if (cosine < -0.9999f) // opposite: half a turn about any perpendicular axis
-    {
-        glm::vec3 axis = glm::cross(from, glm::vec3(1.0f, 0.0f, 0.0f));
-        if (glm::length(axis) < 1e-3f)
-            axis = glm::cross(from, glm::vec3(0.0f, 1.0f, 0.0f));
-        return glm::angleAxis(glm::pi<float>(), glm::normalize(axis));
-    }
-    glm::vec3 const axis = glm::cross(from, to);
-    return glm::normalize(glm::quat(1.0f + cosine, axis.x, axis.y, axis.z));
-}
-
 // How high a character's hands reach straight up, from its rest pose: shoulder height plus arm
 // length. Zero without humanoid arm bones.
 float overheadReach(SkinnedModel const &model)
@@ -96,15 +81,6 @@ float overheadReach(SkinnedModel const &model)
         joints[idx] = glm::vec3(model.rootFix * nodes[static_cast<size_t>(found->second)][3]);
     }
     return joints[0].y + glm::length(joints[1] - joints[0]) + glm::length(joints[2] - joints[1]);
-}
-
-// The rotation of a node transform, without its scale.
-glm::quat rotationOf(glm::mat4 const &transform)
-{
-    glm::mat3 basis(transform);
-    for (glm::length_t column = 0; column < 3; ++column)
-        basis[column] = glm::normalize(basis[column]);
-    return glm::normalize(glm::quat_cast(basis));
 }
 
 } // namespace
@@ -803,18 +779,18 @@ void Player::animate(float dt)
     }
     // Locomotion uses outfit clearance. Jump and slide keep their authored arm gestures.
     float const clearance = (1.0f - d_air) * (1.0f - d_slide) * (1.0f - d_reach);
-    Pose pose = d_retarget->apply(d_model, *d_shown, d_blended, 0.0f, d_gazeYaw);
+    EmotePlay play;
     if (float const length = emoteDuration(); d_emoteWeight > 0.0f and length > 0.0f)
     {
         float const time = d_emote.loop ? std::fmod(d_emoteTime, length) : d_emoteTime;
-        std::vector<ActiveContact> const contacts =
-            activeContacts(d_emote, std::min(time / length, 1.0f), d_emoteWeight);
-        d_emoteFit.apply(pose, *d_shown, d_model, d_blended, d_emote, contacts, d_emoteWeight);
+        play = {
+            .emote = &d_emote, .fraction = std::min(time / length, 1.0f), .weight = d_emoteWeight};
     }
+    Pose pose = poseCharacter(
+        d_model, *d_shown, *d_retarget, d_emoteFit, d_blended, play, d_gazeYaw, clearance);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
     d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
-    d_retarget->clearOutfit(pose, *d_shown, clearance);
     computePalette(*d_shown, pose, d_palette);
 }
 
@@ -858,8 +834,6 @@ void Player::reachForLedge(Pose &pose, SkinnedModel const &model)
     auto const direction = [&](glm::vec3 world)
     { return glm::normalize(glm::vec3(toSkeleton * glm::vec4(world, 0))); };
 
-    computeNodeTransforms(model, pose, d_nodes);
-
     // The elbows hang down and a little out, close to the body. As the shoulders come over the
     // hands to press, they tuck in further.
     glm::vec3 const up(0.0f, 1.0f, 0.0f);
@@ -868,21 +842,17 @@ void Player::reachForLedge(Pose &pose, SkinnedModel const &model)
     float const spread = glm::mix(0.35f, 0.2f, press);
     glm::vec3 const elbow = -up + d_ledge.normal * 0.15f;
     glm::vec3 const left = ledgeLeft(d_ledge);
-    reachArm(
+    reachLimb(
         pose,
         model,
-        "leftUpperArm",
-        "leftLowerArm",
-        "leftHand",
+        limbChain(model, "leftHand"),
         point(handPosition(0)),
         direction(elbow + left * spread),
         d_reach);
-    reachArm(
+    reachLimb(
         pose,
         model,
-        "rightUpperArm",
-        "rightLowerArm",
-        "rightHand",
+        limbChain(model, "rightHand"),
         point(handPosition(1)),
         direction(elbow - left * spread),
         d_reach);
@@ -956,77 +926,6 @@ glm::vec3 Player::handPosition(size_t hand) const
     float const lift = std::sin(glm::pi<float>() * d_grips[hand].step); // 0 when planted
     return d_grips[hand].at + glm::vec3(0.0f, kGripLift * lift, 0.0f) +
         d_ledge.normal * (0.05f * lift);
-}
-
-void Player::reachArm(
-    Pose &pose,
-    SkinnedModel const &model,
-    std::string const &upper,
-    std::string const &lower,
-    std::string const &hand,
-    glm::vec3 target,
-    glm::vec3 pole,
-    float weight) const
-{
-    auto const node = [&](std::string const &name)
-    {
-        auto const found = model.humanBones.find(name);
-        return found == model.humanBones.end() ? -1 : found->second;
-    };
-    int const upperNode = node(upper);
-    int const lowerNode = node(lower);
-    int const handNode = node(hand);
-    if (upperNode < 0 or lowerNode < 0 or handNode < 0)
-        return;
-    glm::mat4 const &upperTransform = d_nodes[static_cast<size_t>(upperNode)];
-    glm::mat4 const &lowerTransform = d_nodes[static_cast<size_t>(lowerNode)];
-    glm::vec3 const shoulder(upperTransform[3]);
-    glm::vec3 const elbow(lowerTransform[3]);
-    glm::vec3 const wrist(d_nodes[static_cast<size_t>(handNode)][3]);
-    float const upperLength = glm::length(elbow - shoulder);
-    float const lowerLength = glm::length(wrist - elbow);
-    if (upperLength < 1e-4f or lowerLength < 1e-4f)
-        return;
-
-    // Where the elbow goes: the triangle's angle at the shoulder (law of cosines), bent
-    // towards the pole. Out of reach, the arm points straight at the target.
-    glm::vec3 const toTarget = target - shoulder;
-    float const reach = glm::length(toTarget);
-    if (reach < 1e-5f)
-        return;
-    float const distance = std::clamp(
-        reach, std::abs(upperLength - lowerLength) + 1e-5f, upperLength + lowerLength - 1e-5f);
-    glm::vec3 const aim = toTarget / reach;
-    glm::vec3 bendDirection = pole - aim * glm::dot(pole, aim);
-    if (glm::length(bendDirection) < 1e-3f)
-        bendDirection = (elbow - shoulder) - aim * glm::dot(elbow - shoulder, aim);
-    if (glm::length(bendDirection) < 1e-3f)
-        return;
-    bendDirection = glm::normalize(bendDirection);
-    float const cosine = std::clamp(
-        (upperLength * upperLength + distance * distance - lowerLength * lowerLength) /
-            (2.0f * upperLength * distance),
-        -1.0f,
-        1.0f);
-    float const angle = std::acos(cosine);
-    glm::vec3 const newElbow =
-        shoulder + upperLength * (std::cos(angle) * aim + std::sin(angle) * bendDirection);
-    glm::vec3 const newWrist = shoulder + aim * distance;
-
-    // Swing the upper arm onto the new elbow, then the forearm onto the target. A node's local
-    // rotation changes by its world rotation's change, seen from the node itself.
-    glm::quat const upperSwing = arc(elbow - shoulder, newElbow - shoulder);
-    glm::quat const upperWorld = rotationOf(upperTransform);
-    glm::quat const lowerWorld = upperSwing * rotationOf(lowerTransform);
-    glm::quat const lowerSwing = arc(upperSwing * (wrist - elbow), newWrist - newElbow);
-    NodePose &upperPose = pose[static_cast<size_t>(upperNode)];
-    NodePose &lowerPose = pose[static_cast<size_t>(lowerNode)];
-    glm::quat const upperRotation =
-        upperPose.rotation * glm::inverse(upperWorld) * upperSwing * upperWorld;
-    glm::quat const lowerRotation =
-        lowerPose.rotation * glm::inverse(lowerWorld) * lowerSwing * lowerWorld;
-    upperPose.rotation = glm::slerp(upperPose.rotation, upperRotation, weight);
-    lowerPose.rotation = glm::slerp(lowerPose.rotation, lowerRotation, weight);
 }
 
 void Player::playEmote(Emote const &emote)
@@ -1218,11 +1117,11 @@ glm::vec2 Player::tissueSize() const
         hasSoftTissue(SoftTissue::Lower) ? tissueGrowth(d_tuning.softTissue.lower) : 0.0f};
 }
 
-void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget)
+void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget, EmoteFit const *fit)
 {
     d_shown = model;
     d_retarget = retarget;
-    d_emoteFit = model and retarget ? EmoteFit(d_model, *model) : EmoteFit();
+    d_emoteFit = fit;
     d_springBones.reset();
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);

@@ -11,7 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
+#include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -26,6 +30,7 @@ constexpr float kFollowFully = 0.08f;    // metres behind the outer layer: moves
 constexpr float kFollowReach = 0.15f;    // metres: further behind, a vertex keeps its own weights
 constexpr float kSimulatedShare = 0.05f; // vertices hardly moved by garment bones stay as they are
 constexpr float kSameBind = 1e-4f;       // skinning matrices this close are the same bind
+constexpr float kTight = 0.03f;          // metres from the skin: garment this close fits it exactly
 
 struct Candidate
 {
@@ -162,6 +167,19 @@ void applyInfluences(std::vector<gfx::SkinnedVertex> &vertices, std::span<Influe
 bool isGarment(SpringChain const &chain)
 {
     return not chain.hair and not chain.upperBody and not chain.tissue;
+}
+
+// The weights of the skin triangle under a vertex, blended where it lies in the triangle.
+Influences takeSkin(std::span<gfx::SkinnedVertex const> vertices, SkinSample const &skin)
+{
+    WeightMix mix;
+    for (glm::length_t corner = 0; corner < 3; ++corner)
+    {
+        gfx::SkinnedVertex const &at = vertices[skin.corners[static_cast<size_t>(corner)]];
+        for (glm::length_t component = 0; component < 4; ++component)
+            addWeight(mix, at.joints[component], at.weights[component] * skin.weights[corner]);
+    }
+    return strongestFour(mix);
 }
 
 // `own` with its share of the tissue joints moved `follow` of the way to the skin's there, and
@@ -322,6 +340,7 @@ void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
     if (not skin.found() or std::ranges::none_of(tissue, [](bool marked) { return marked; }))
         return;
     std::vector<bool> const hair = springJoints(model, isHair);
+    std::vector<bool> const garment = springJoints(model, isGarment);
     std::vector<Influences> changes;
     for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
     {
@@ -330,6 +349,18 @@ void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
         std::optional<SkinSample> const under = skin.under(vertex);
         if (not under)
             continue;
+        // Tight clothing (a fitted top, gloves, boots) takes the skin's weights whole, so it
+        // bends with the thigh or hip under it. Loose garments with their own swing keep theirs
+        // and only share the tissue bones.
+        float const offset = glm::distance(skin.position(vertex), skin.onSurface(*under));
+        if (offset <= kTight * skin.metre() and
+            jointShare(vertices[vertex], garment) < kSimulatedShare)
+        {
+            Influences change = takeSkin(vertices, *under);
+            change.vertex = vertex;
+            changes.push_back(change);
+            continue;
+        }
         bool const skinHasTissue = std::ranges::any_of(
             under->corners,
             [&](uint32_t corner) { return jointShare(vertices[corner], tissue) > 0.0f; });
@@ -368,6 +399,88 @@ void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
     }
     if (not changes.empty())
         log::info("  Soft tissue: {} garment vertices follow the skin under them", changes.size());
+}
+
+namespace
+{
+
+constexpr glm::vec3 kUnbound{0.35f}; // no skin binds the vertex
+constexpr float kOutOfReach = 0.35f; // brightness of clothing too far from the skin to follow it
+
+// A colour for the `rank`th region: hues a golden angle apart, so consecutive ones differ.
+glm::vec3 regionColor(int rank)
+{
+    float const hue = std::fmod(static_cast<float>(rank) * 0.618034f, 1.0f) * 6.0f;
+    glm::vec3 const ramp = glm::clamp(
+        glm::abs(glm::mod(hue + glm::vec3(0.0f, 4.0f, 2.0f), 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    return glm::mix(glm::vec3(1.0f), ramp, 0.8f);
+}
+
+uint32_t strongestCorner(SkinSample const &sample)
+{
+    glm::length_t strongest = 0;
+    for (glm::length_t corner = 1; corner < 3; ++corner)
+        if (sample.weights[corner] > sample.weights[strongest])
+            strongest = corner;
+    return sample.corners[static_cast<size_t>(strongest)];
+}
+
+} // namespace
+
+void paintGarmentBindings(SkinnedModel &model, SkinSurface const &skin)
+{
+    std::vector<gfx::SkinnedVertex> &vertices = model.mesh.skinnedVertices;
+    std::vector<bool> const hair = springJoints(model, isHair);
+    std::vector<std::optional<int>> regions(vertices.size());
+    std::vector<float> brightness(vertices.size(), 1.0f);
+    std::map<int, size_t> used; // vertices per region, in humanoid order
+    for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
+    {
+        if (skin.onSkin(vertex))
+            regions[vertex] = skin.region(vertex);
+        else if (jointShare(vertices[vertex], hair) >= kSimulatedShare)
+            continue; // swings on its own
+        else if (std::optional<SkinSample> const nearest = skin.nearest(vertex))
+        {
+            regions[vertex] = skin.region(strongestCorner(*nearest));
+            if (not skin.under(vertex))
+                brightness[vertex] = kOutOfReach;
+        }
+        if (std::optional<int> const region = regions[vertex])
+            ++used[*region];
+    }
+
+    std::unordered_map<int, int> ranks; // colours by rank, so neighbouring regions differ
+    for (auto const &[region, count] : used)
+        ranks.emplace(region, static_cast<int>(ranks.size()));
+    for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
+    {
+        gfx::SkinnedVertex &out = vertices[vertex];
+        std::optional<int> const region = regions[vertex];
+        glm::vec3 const color =
+            region ? regionColor(ranks.at(*region)) * brightness[vertex] : kUnbound;
+        out.color = glm::vec4(color, out.color.a);
+        if (out.texcoord.w <= 0.0f)
+            out.texcoord.z = 0.0f; // untextured, unless its texture cuts out its outline
+    }
+
+    std::unordered_map<int, std::string_view> names;
+    for (auto const &[name, node] : model.humanBones)
+        names.emplace(node, name);
+    size_t const unbound = static_cast<size_t>(std::ranges::count(regions, std::optional<int>()));
+    log::info("  Binding colours ({} vertices unbound or swinging freely, grey):", unbound);
+    for (auto const &[region, count] : used)
+    {
+        glm::ivec3 const rgb(regionColor(ranks.at(region)) * 255.0f + 0.5f);
+        auto const name = names.find(region);
+        log::info(
+            "    #{:02x}{:02x}{:02x} {}: {} vertices",
+            rgb.r,
+            rgb.g,
+            rgb.b,
+            name == names.end() ? std::format("node {}", region) : std::string(name->second),
+            count);
+    }
 }
 
 } // namespace grphx

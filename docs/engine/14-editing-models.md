@@ -70,6 +70,12 @@ into material sections. Use `"skinRegion": "none"` to keep authored weights and 
 These sections also skip automatic outer-layer weight transfer. Unspecified sections keep
 automatic fitting. Use the mesh and material list from `--inspect-model` for names.
 
+To see what each garment binds to, add `--show-bindings` to a model sheet (`--character Foo
+--show-bindings --model-sheet foo.png`). Skin takes the colour of its humanoid region, clothing
+the colour of the region it samples, darker where it is too far from the skin to follow it. Grey
+marks vertices nothing binds: hair, `"skinRegion": "none"`, or a model without skin. The log lists
+each colour with its region, so a sleeve that picked up torso weights stands out.
+
 Put the file next to the model, named after it plus `.json`: `Foo.vrm` reads `Foo.vrm.json`.
 
 ```json

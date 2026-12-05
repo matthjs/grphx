@@ -40,7 +40,7 @@ struct EmoteLayer
 // the limb so the touch lands on that character's body (see emote_fit.hpp).
 struct EmoteContact
 {
-    std::string limb;        // leftHand, rightHand, leftFoot, rightFoot
+    std::string limb;        // left/right Hand, Foot, Forearm or Shin
     std::string on;          // ground, otherHand, or a body part (see kContactTargets)
     float       from = 0.0f; // fraction of the emote where the touch starts
     float       to = 1.0f;   // ... and ends
