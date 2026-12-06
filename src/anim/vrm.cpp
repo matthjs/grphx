@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace grphx
@@ -186,27 +187,35 @@ SpringJoint jointSettings(simdjson::dom::element value, int node, bool legacy)
         .radius = std::max(0.0f, number(value["hitRadius"], 0.0f))};
 }
 
-void collectLegacyJoints(
-    SpringChain &chain,
-    SkinnedModel const &model,
-    simdjson::dom::element group,
-    std::span<int const> firstChildren)
+// A VRM 0.x bone group lists the roots of its chains, and often several: the left and the right
+// bust, separate hair strands. Each root grows its own chain; one chain would jump from one side
+// to the other, and its tissue would face sideways instead of out.
+std::vector<SpringChain> collectLegacyJoints(
+    SkinnedModel const &model, simdjson::dom::element group, std::span<int const> firstChildren)
 {
-    std::vector<bool> carriesSpring(model.parents.size(), false);
-    for (simdjson::dom::element root : items(group["bones"]))
+    std::vector<bool> root(model.parents.size(), false);
+    for (simdjson::dom::element value : items(group["bones"]))
     {
-        int const node = index(root, model.parents.size());
+        int const node = index(value, model.parents.size());
         if (node >= 0)
-            carriesSpring[static_cast<size_t>(node)] = true;
+            root[static_cast<size_t>(node)] = true;
     }
+    std::vector<int> owner(model.parents.size(), -1); // the chain's first bone, if any
+    std::unordered_map<int, size_t> chainOf;
+    std::vector<SpringChain> chains;
     for (int const node : model.order)
     {
         auto const idx = static_cast<size_t>(node);
         int const parent = model.parents[idx];
-        if (not carriesSpring[idx] and
-            (parent < 0 or not carriesSpring[static_cast<size_t>(parent)]))
+        if (root[idx] and (parent < 0 or owner[static_cast<size_t>(parent)] < 0))
+            owner[idx] = node;
+        else if (parent >= 0)
+            owner[idx] = owner[static_cast<size_t>(parent)];
+        if (owner[idx] < 0)
             continue;
-        carriesSpring[idx] = true;
+        auto const [entry, added] = chainOf.try_emplace(owner[idx], chains.size());
+        if (added)
+            chains.emplace_back();
         SpringJoint joint = jointSettings(group, node, true);
         int const child = firstChildren[idx];
         if (child >= 0)
@@ -220,16 +229,17 @@ void collectLegacyJoints(
                 continue;
             joint.tail = glm::inverse(rest.rotation) * (rest.translation * (0.07f / length));
         }
-        chain.joints.push_back(joint);
+        chains[entry->second].joints.push_back(joint);
     }
+    return chains;
 }
 
-void collectJoints(
-    SpringChain &chain,
-    SkinnedModel const &model,
-    simdjson::dom::element spring,
-    std::vector<glm::mat4> const &rest)
+// A VRM 1.0 spring lists parent-then-child joints. A joint that is not the child of the one
+// before it starts a chain of its own: some exporters put several roots in one spring.
+std::vector<SpringChain> collectJoints(
+    SkinnedModel const &model, simdjson::dom::element spring, std::vector<glm::mat4> const &rest)
 {
+    std::vector<SpringChain> chains;
     int parent = -1;
     SpringJoint settings;
     for (simdjson::dom::element value : items(spring["joints"]))
@@ -237,15 +247,18 @@ void collectJoints(
         int const node = index(value["node"], model.parents.size());
         if (node < 0)
             break;
-        if (parent >= 0)
+        if (parent >= 0 and model.parents[static_cast<size_t>(node)] == parent)
         {
             auto const idx = static_cast<size_t>(parent);
             settings.tail = glm::vec3(glm::inverse(rest[idx]) * rest[static_cast<size_t>(node)][3]);
-            chain.joints.push_back(settings);
+            chains.back().joints.push_back(settings);
         }
+        else
+            chains.emplace_back();
         settings = jointSettings(value, node, false);
         parent = node;
     }
+    return chains;
 }
 
 bool matchesBone(SkinnedModel const &model, int node, std::string_view name)
@@ -409,37 +422,39 @@ void readSprings(
     std::vector<bool> assigned(model.parents.size(), false);
     for (simdjson::dom::element value : items(spring[legacy ? "boneGroups" : "springs"]))
     {
-        SpringChain chain;
-        chain.center = index(value["center"], model.parents.size());
-        if (legacy)
-            collectLegacyJoints(chain, model, value, firstChildren);
-        else
-            collectJoints(chain, model, value, rest);
-        std::erase_if(
-            chain.joints,
-            [&](SpringJoint const &joint)
-            {
-                auto const idx = static_cast<size_t>(joint.node);
-                if (assigned[idx] or glm::dot(joint.tail, joint.tail) <= 1e-10f)
-                    return true;
-                assigned[idx] = true;
-                return false;
-            });
-        if (chain.joints.empty())
-            continue;
-        for (simdjson::dom::element item : items(value["colliderGroups"]))
+        std::vector<SpringChain> chains = legacy ? collectLegacyJoints(model, value, firstChildren)
+                                                 : collectJoints(model, value, rest);
+        int const center = index(value["center"], model.parents.size());
+        std::string_view const name = text(value[legacy ? "comment" : "name"]);
+        for (SpringChain &chain : chains)
         {
-            int const id = index(item, groups.size());
-            if (id >= 0)
+            chain.center = center;
+            std::erase_if(
+                chain.joints,
+                [&](SpringJoint const &joint)
+                {
+                    auto const idx = static_cast<size_t>(joint.node);
+                    if (assigned[idx] or glm::dot(joint.tail, joint.tail) <= 1e-10f)
+                        return true;
+                    assigned[idx] = true;
+                    return false;
+                });
+            if (chain.joints.empty())
+                continue;
+            for (simdjson::dom::element item : items(value["colliderGroups"]))
             {
-                std::vector<size_t> const &indices = groups[static_cast<size_t>(id)];
-                chain.colliders.insert(chain.colliders.end(), indices.begin(), indices.end());
+                int const id = index(item, groups.size());
+                if (id >= 0)
+                {
+                    std::vector<size_t> const &indices = groups[static_cast<size_t>(id)];
+                    chain.colliders.insert(chain.colliders.end(), indices.begin(), indices.end());
+                }
             }
+            configureCollisions(chain, model, names, name);
+            if (chain.upperBody)
+                measureDepth(chain, rest);
+            model.vrm.springs.push_back(std::move(chain));
         }
-        configureCollisions(chain, model, names, text(value[legacy ? "comment" : "name"]));
-        if (chain.upperBody)
-            measureDepth(chain, rest);
-        model.vrm.springs.push_back(std::move(chain));
     }
     inferSoftTissue(model, names, firstChildren, rest, assigned);
 }

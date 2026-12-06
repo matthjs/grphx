@@ -23,12 +23,14 @@ namespace grphx
 namespace
 {
 
-// A skirt has multiple strands with their nearest humanoid anchor at the pelvis.
-bool isSkirt(
+// How many strands of a skirt the chain holds, or nothing when it is not one: a skirt hangs
+// from the pelvis. A single group can hold every strand, or (once a VRM 0.x group is split) one
+// chain can hold a single strand; the caller adds them up.
+std::optional<size_t> skirtStrands(
     SkinnedModel const &model, SpringChain const &chain, std::vector<int> const &anchors, int hips)
 {
     if (isHair(chain) or isTissue(chain))
-        return false;
+        return std::nullopt;
     size_t strands = 0;
     for (SpringJoint const &joint : chain.joints)
     {
@@ -37,10 +39,10 @@ bool isSkirt(
                 chain.joints, [parent](SpringJoint const &other) { return parent == other.node; }))
             continue;
         if (parent < 0 or anchors[static_cast<size_t>(parent)] != hips)
-            return false;
+            return std::nullopt;
         ++strands;
     }
-    return strands >= 4;
+    return strands > 0 ? std::optional<size_t>(strands) : std::nullopt;
 }
 
 // Welds vertices that share a position (UV seams, hard edges) into one particle each.
@@ -681,16 +683,20 @@ void buildMeshCloth(SkinnedModel &model)
     std::vector<bool> garment(model.parents.size(), false);
     std::vector<size_t> chains;
     ClothMesh cloth;
+    size_t strands = 0;
     for (size_t idx = 0; idx < model.vrm.springs.size(); ++idx)
     {
         SpringChain const &chain = model.vrm.springs[idx];
-        if (not isSkirt(model, chain, anchors, *hips))
+        std::optional<size_t> const hanging = skirtStrands(model, chain, anchors, *hips);
+        if (not hanging)
             continue;
+        strands += *hanging;
         chains.push_back(idx);
         for (SpringJoint const &joint : chain.joints)
             garment[static_cast<size_t>(joint.node)] = true;
     }
-    if (chains.empty())
+    // A hem needs several strands to be a skirt, not a strap or a waist tie.
+    if (strands < 4)
         return;
 
     // Garment vertices, welded into particles. A vertex partly skinned to the body (the
@@ -961,6 +967,7 @@ void ClothSimulation::solve(
         1e-4f;                      // soft bending: stiff links fold the coat into flat plates
     constexpr float kFollow = 3.0f; // 1/s: how quickly motion relative to the body decays
     constexpr float kDriveFrequency = 6.0f; // rad/s: the cloth's sway about the animation
+    constexpr float kBodyFriction = 0.25f;  // of the push into the body: how strongly it rubs
     float const ground = (toWorld * glm::inverse(model.rootFix))[3].y + kGround * worldScale;
     auto const substeps = static_cast<size_t>(std::clamp(std::ceil(dt * kSubstepRate), 2.0f, 8.0f));
     float const h = dt / static_cast<float>(substeps);
@@ -1064,10 +1071,23 @@ void ClothSimulation::solve(
                     cloth.restGaps[idx * colliders.size() + collider] * scale);
                 glm::vec3 const correction =
                     capsuleCorrection(capsule, position, surface, separation);
-                position += correction *
+                glm::vec3 const applied = correction *
                     std::min(1.0f,
                              3.0f * kThickness * worldScale /
                                  std::max(glm::length(correction), 1e-6f));
+                position += applied;
+                // The fabric rubs the skin instead of sliding over it for free, as it does on a
+                // body that turns; its own motion with the body is not friction.
+                float const depth = glm::length(applied);
+                if (depth <= 1e-9f)
+                    continue;
+                glm::vec3 const normal = applied / depth;
+                glm::vec3 const carried = (d_targets[idx] - d_lastTargets[idx]) * (h / dt);
+                glm::vec3 const moved = position - start[idx] - carried;
+                glm::vec3 const across = moved - normal * glm::dot(moved, normal);
+                float const length = glm::length(across);
+                if (length > 1e-7f)
+                    position -= across * std::min(kBodyFriction * depth / length, 1.0f);
             }
         }
         collideTriangles(
@@ -1082,7 +1102,7 @@ void ClothSimulation::solve(
             kThickness * worldScale);
         collideSelf(
             d_positions, cloth, inverseMass, 0.5f * kThickness * worldScale, 0.06f * worldScale);
-        constexpr float kMaxRelativeSpeed = 3.0f; // metres/s for fast-moving attachment points
+        constexpr float kMaxRelativeSpeed = 3.0f; // metres/s: faster than a hem can swing
         float const limit = kMaxRelativeSpeed * worldScale;
         for (size_t idx = 0; idx < count; ++idx)
         {
@@ -1092,9 +1112,9 @@ void ClothSimulation::solve(
             glm::vec3 &velocity = d_velocities[idx];
             velocity = (d_positions[idx] - start[idx]) / h;
             glm::vec3 const carried = (d_targets[idx] - d_lastTargets[idx]) / dt;
-            // Keep a fast-moving capsule's depenetration from throwing the hem ahead of it.
-            if (glm::dot(carried, carried) <= limit * limit)
-                continue;
+            // The constraints' corrections are not momentum. A deep depenetration would otherwise
+            // become the particle's whole speed and throw the hem back and forth, whether the body
+            // moved or not.
             glm::vec3 const relative = velocity - carried;
             float const speed = glm::length(relative);
             if (speed > limit)
