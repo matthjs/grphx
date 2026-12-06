@@ -179,7 +179,7 @@ PlayedPose playEmote(
         computePalette(model, result.pose, result.palette);
         result.nodes = posedNodes(model, result.pose);
         cloth.update(model.cloth, model, result.palette, result.nodes, glm::mat4(1.0f), kStep);
-        cloth.writeJoints(model.cloth, model, result.palette, result.palette);
+        cloth.writeJoints(model.cloth, model, result.palette);
     }
     result.cloth.assign(cloth.positions().begin(), cloth.positions().end());
     return result;
@@ -288,9 +288,14 @@ void measureSkin(
                  model.humanBones.at(std::string(name)),
                  *frame,
                  joinedRegions(model, shape.bones(name), regions)});
+    std::vector<bool> drawn(metres.size(), false); // a vertex no triangle uses isn't seen
+    for (uint32_t const vertex : model.mesh.indices)
+        drawn[vertex] = true;
     std::map<std::pair<int, int>, float> inside; // (region, part node) -> deepest, metres
     for (uint32_t vertex = skin.first; vertex < skin.first + skin.count; ++vertex)
     {
+        if (not drawn[vertex])
+            continue;
         glm::vec3 const point = metres[vertex];
         int const region =
             regions[static_cast<size_t>(mainBone(model, model.mesh.skinnedVertices[vertex]))];
@@ -325,7 +330,7 @@ void measureSkin(
             float const reach = 2.0f * shape.radius(part);
             float under = 0.0f;
             for (uint32_t vertex = skin.first; vertex < skin.first + skin.count; ++vertex)
-                if (glm::distance(metres[vertex], joint) < reach)
+                if (drawn[vertex] and glm::distance(metres[vertex], joint) < reach)
                     under = std::max(under, joint.y - metres[vertex].y);
             out[side + label + " skin under the joint"] = {100.0f * under, "cm"};
             out[side + label + " thickness at rest"] = {100.0f * shape.radius(part), "cm"};

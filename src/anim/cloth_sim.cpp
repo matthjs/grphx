@@ -70,7 +70,8 @@ constexpr float kAirDrag = 0.15f;      // N s^2 / m^4: half the air density time
 constexpr float kBodyFriction = 0.25f;
 constexpr float kGroundFriction = 0.6f;
 constexpr float kGravity = 9.81f;
-constexpr int kTurnIterations = 4;
+constexpr int kTurnIterations = 4;        // per frame, from the last frame's turn
+constexpr int kTurnSettleIterations = 30; // from the bone's, after a reset
 constexpr float kTeleport = 0.6f; // metres a point may jump in a frame before the cloth resets
 constexpr float kGround = 0.003f;
 constexpr float kColliderMargin = 0.006f;
@@ -751,34 +752,28 @@ void ClothRig::writeRestJoints(SkinnedModel const &, std::vector<glm::mat4> &pal
 
 void ClothRig::writeJoints(
     SkinnedModel const &model,
-    std::span<glm::mat4 const> posePalette,
     std::span<glm::vec3 const> positions,
     std::span<glm::quat const> turns,
     std::vector<glm::mat4> &palette) const
 {
     if (empty())
         return;
-    // `palette` and `posePalette` may be the same vector; compute before it grows.
-    std::vector<glm::mat4> matrices;
-    matrices.reserve(d_proxies.size());
+    palette.resize(std::max(palette.size(), static_cast<size_t>(d_base) + d_proxies.size()));
     glm::mat4 const inverseRoot = glm::inverse(model.rootFix);
-    bool const moved = positions.size() == d_proxies.size();
-    bool const turned = turns.size() == d_proxies.size();
+    bool const moved = positions.size() == d_proxies.size() and turns.size() == d_proxies.size();
     for (size_t idx = 0; idx != d_proxies.size(); ++idx)
     {
         Proxy const &proxy = d_proxies[idx];
-        glm::mat4 const skin =
-            blendedMatrix(posePalette, proxy.follow.joints, proxy.follow.weights);
-        glm::vec3 const target = glm::vec3(model.rootFix * skin * proxy.follow.bindPosition);
-        // Around the skinned place: turn as the garment there turned, then move to the point.
-        glm::mat4 const turn = turned ? glm::mat4_cast(turns[idx]) : glm::mat4(1.0f);
-        glm::mat4 const change = glm::translate(glm::mat4(1.0f), moved ? positions[idx] : target) *
-            turn * glm::translate(glm::mat4(1.0f), -target);
-        matrices.push_back(inverseRoot * change * model.rootFix * skin);
+        if (not moved)
+        {
+            palette[d_base + idx] = proxy.base;
+            continue;
+        }
+        // From the rest shape: turn about the point's rest place, then move it to its place.
+        glm::mat4 const change = glm::translate(glm::mat4(1.0f), positions[idx]) *
+            glm::mat4_cast(turns[idx]) * glm::translate(glm::mat4(1.0f), -proxy.rest);
+        palette[d_base + idx] = inverseRoot * change * model.rootFix * proxy.base;
     }
-    palette.resize(std::max(palette.size(), static_cast<size_t>(d_base) + d_proxies.size()));
-    for (size_t idx = 0; idx != d_proxies.size(); ++idx)
-        palette[d_base + idx] = matrices[idx];
 }
 
 ClothSim::ClothSim(ClothRig const &rig)
@@ -822,7 +817,26 @@ void ClothSim::update(
         goal[idx] = glm::vec3(model.rootFix * skin * proxy.follow.bindPosition);
     }
     std::vector<Capsule> capsules = bodyCapsules(rig, nodes);
-    std::vector<glm::vec3> const shape = goal; // in the model, for the turns
+    // Each point's bone rotation from rest, in the model: where its turn starts after a reset.
+    std::vector<glm::quat> bones;
+    if (d_turns.size() != proxies.size())
+    {
+        glm::mat4 const inverseRoot = glm::inverse(model.rootFix);
+        bones.reserve(proxies.size());
+        for (ClothRig::Proxy const &proxy : proxies)
+        {
+            glm::mat3 const turn(
+                model.rootFix * blendedMatrix(palette, proxy.follow.joints, proxy.follow.weights) *
+                glm::inverse(proxy.base) * inverseRoot);
+            bones.push_back(
+                glm::normalize(
+                    glm::quat_cast(
+                        glm::mat3(
+                            glm::normalize(turn[0]),
+                            glm::normalize(turn[1]),
+                            glm::normalize(turn[2])))));
+        }
+    }
 
     // A jump no motion makes (a cut, a respawn, a turned view) starts over from the static fit.
     bool live =
@@ -834,7 +848,7 @@ void ClothSim::update(
     {
         d_positions = goal;
         fit(rig, capsules);
-        show(rig, shape);
+        show(rig, bones);
         if (dt <= 0.0f)
             return;
         d_world.resize(proxies.size());
@@ -866,7 +880,7 @@ void ClothSim::update(
     glm::mat4 const toModel = glm::inverse(placement);
     for (size_t idx = 0; idx != proxies.size(); ++idx)
         d_positions[idx] = glm::vec3(toModel * glm::vec4(d_world[idx], 1.0f));
-    show(rig, shape);
+    show(rig, bones);
 }
 
 void ClothSim::fit(ClothRig const &rig, std::span<Capsule const> capsules)
@@ -1103,30 +1117,39 @@ void ClothSim::simulate(
     }
 }
 
-// What the skin follows: each point moved by its neighbourhood's average displacement from the
-// animated shape, and turned as that neighbourhood turned (shape matching; the rotation is
-// extracted with Müller et al.'s robust iteration, warm-started from the last frame's).
-void ClothSim::show(ClothRig const &rig, std::span<glm::vec3 const> goal)
+// What the skin follows: each point's neighbourhood (on any layer) as a shape matched to its
+// rest shape. The point sits at the neighbourhood's centre plus its own rest offset from the
+// centre, turned by the rotation that best takes the neighbourhood from rest to now (Müller et
+// al.'s robust extraction, warm-started from the last frame, or from the point's bone at a
+// reset). Only the simulated points and the rest shape count, so the skin cannot tear where
+// the animated goals of neighbouring points disagree (spring chains splaying apart), and layers
+// lying together move as one.
+void ClothSim::show(ClothRig const &rig, std::span<glm::quat const> bones)
 {
     size_t const count = rig.size();
+    std::vector<ClothRig::Proxy> const &proxies = rig.proxies();
+    int iterations = kTurnIterations;
+    if (d_turns.size() != count)
+    {
+        d_turns.assign(bones.begin(), bones.end());
+        iterations = kTurnSettleIterations;
+    }
     d_shown.resize(count);
     for (size_t idx = 0; idx != count; ++idx)
     {
-        glm::vec3 moved(0.0f);
+        glm::vec3 centre(0.0f);
+        glm::vec3 restCentre(0.0f);
         for (auto const &[other, weight] : rig.d_blend[idx])
-            moved += weight * (d_positions[other] - goal[other]);
-        d_shown[idx] = goal[idx] + moved;
-    }
-    if (d_turns.size() != count)
-        d_turns.assign(count, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-    for (size_t idx = 0; idx != count; ++idx)
-    {
+        {
+            centre += weight * d_positions[other];
+            restCentre += weight * proxies[other].rest;
+        }
         glm::mat3 spread(0.0f);
         for (auto const &[other, weight] : rig.d_blend[idx])
             spread += weight *
-                glm::outerProduct(d_positions[other] - d_shown[idx], goal[other] - goal[idx]);
+                glm::outerProduct(d_positions[other] - centre, proxies[other].rest - restCentre);
         glm::quat &rotation = d_turns[idx];
-        for (int iteration = 0; iteration != kTurnIterations; ++iteration)
+        for (int iteration = 0; iteration != iterations; ++iteration)
         {
             glm::mat3 const current = glm::mat3_cast(rotation);
             glm::vec3 axis(0.0f);
@@ -1142,18 +1165,16 @@ void ClothSim::show(ClothRig const &rig, std::span<glm::vec3 const> goal)
                 break;
             rotation = glm::normalize(glm::angleAxis(angle, omega / angle) * rotation);
         }
+        d_shown[idx] = centre + rotation * (proxies[idx].rest - restCentre);
     }
 }
 
 void ClothSim::writeJoints(
-    ClothRig const &rig,
-    SkinnedModel const &model,
-    std::span<glm::mat4 const> posePalette,
-    std::vector<glm::mat4> &palette) const
+    ClothRig const &rig, SkinnedModel const &model, std::vector<glm::mat4> &palette) const
 {
     if (rig.empty())
         return;
-    rig.writeJoints(model, posePalette, d_shown, d_turns, palette);
+    rig.writeJoints(model, d_shown, d_turns, palette);
 }
 
 ClothPenetration clothPenetration(

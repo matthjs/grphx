@@ -80,13 +80,10 @@ class ClothRig
         // Appends the proxy's matrices at rest to `palette` (for rest lengths and diagnostics).
         void writeRestJoints(SkinnedModel const &model, std::vector<glm::mat4> &palette) const;
         // Appends the proxy's matrices for `positions` and `turns` (as ClothSim gives them) to
-        // a palette that already holds the model's joints. Each proxy starts from its
-        // representative's pose matrix, turns about the representative's skinned position as the
-        // garment around it turned, and moves to its point: so it follows the body, and the
-        // simulation's swing and folds are extra.
+        // a palette that already holds the model's joints: each takes its point from rest,
+        // turned about its rest place, to where it is shown. Without them, the rest matrices.
         void writeJoints(
             SkinnedModel const &model,
-            std::span<glm::mat4 const> posePalette,
             std::span<glm::vec3 const> positions,
             std::span<glm::quat const> turns,
             std::vector<glm::mat4> &palette) const;
@@ -164,14 +161,11 @@ class ClothSim
             glm::mat4 const &placement = glm::mat4(1.0f),
             float dt = 0.0f);
         void writeJoints(
-            ClothRig const &rig,
-            SkinnedModel const &model,
-            std::span<glm::mat4 const> posePalette,
-            std::vector<glm::mat4> &palette) const;
+            ClothRig const &rig, SkinnedModel const &model, std::vector<glm::mat4> &palette) const;
         std::span<glm::vec3 const> positions() const { return d_positions; }
 
     private:
-        void show(ClothRig const &rig, std::span<glm::vec3 const> goal);
+        void show(ClothRig const &rig, std::span<glm::quat const> bones);
         // Pushes d_positions out of the body and the ground, keeping the links' lengths.
         void fit(ClothRig const &rig, std::span<Capsule const> capsules);
         void simulate(

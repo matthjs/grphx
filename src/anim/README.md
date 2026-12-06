@@ -279,18 +279,21 @@ stopping and jumping swing it:
 - body capsules (interpolated across the substeps) and the ground push points out last, with
   friction relative to the body's motion.
 
-What the skin follows (`ClothSim::show`) is not each point alone: each proxy moves by the weighted
-average displacement of the points within 12 cm at rest, on any layer, and turns as that
-neighbourhood turned (shape matching; the rotation comes from Müller et al.'s robust extraction,
-warm-started from the last frame). A coat and its lining lie millimetres apart but are separate
-sheets; without this they part by more than that gap and one shows through the other.
+What the skin follows (`ClothSim::show`) comes from the simulated points and the rest shape
+only, never the animated goal: each point's neighbourhood (the points within 12 cm at rest, on
+any layer, with a falloff) is matched to its rest shape. The point sits at the neighbourhood's
+centre plus its own rest offset from it, turned by the best-fit rotation from rest to now (Müller
+et al.'s robust extraction, warm-started from the last frame, or from the point's bone after a
+reset). Each proxy's matrix takes its point from rest, turned about its rest place, to there. So:
 
-Each proxy's matrix is its representative's **current pose matrix**, turned about the
-representative's skinned position and moved to the shown point. It therefore turns with the body
-like the authored garment, and the simulation's swing is extra. `--check-pose` prints the proxy
-and binding counts, binding error and any proxies left in the body. The solve costs about 0.9 ms
-a frame for Fern's coat (867 points) on the CPU, which is the right place for one character: on
-the GPU the dispatch and readback cost more than the work.
+- a coat and its lining, millimetres apart but separate sheets, move as one;
+- the skin cannot tear where neighbouring points' animated goals disagree: in floor poses the
+  coat's spring chains splay up to 20 cm apart, and a skin built from "goal plus displacement"
+  inherited that as stretched seams.
+
+`--check-pose` prints the proxy and binding counts, binding error and any proxies left in the
+body. The solve costs about 0.9 ms a frame for Fern's coat (867 points) on the CPU, which is the
+right place for one character: on the GPU the dispatch and readback cost more than the work.
 
 The skinned goal is what keeps the silhouette: a free sheet with a pinned waist loses the outfit's
 authored shape. Do not remove the drive. Keep link rest lengths fixed: taking them from the

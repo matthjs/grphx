@@ -140,8 +140,9 @@ regression is visible in numbers.
 - **XPBD cloth** (`anim/cloth_sim.*`, replacing the first goal-spring swing the same day):
   substeps of about 1/600 s, inextensible edges, bending, long-range tethers to the held top,
   links between overlapping layers, a damped drive to the skinned shape, air drag and body/ground
-  friction. The skin follows each point's 12 cm neighbourhood, moved and turned by shape matching,
-  so the coat and its lining stay together. About 0.9 ms a frame on the CPU for the test coat.
+  friction. The skin follows each point's 12 cm neighbourhood matched to its rest shape (shape
+  matching), so the coat and its lining stay together and seams don't tear where the spring
+  chains splay. About 0.9 ms a frame on the CPU for the test coat.
   `dt = 0` is the static fit; a frozen emote moment (contact sheets) resets cloth and springs.
 - **Foot locking** (`Player::lockFoot`): planted feet stay where they landed while standing,
   walking, stopping and turning.
@@ -156,20 +157,19 @@ regression is visible in numbers.
 
 Verified: no warnings, clang-tidy clean on the changed files, `--validation --autopilot --frames
 900` exit 0; Sit/Sitting on the clothed test model unchanged (`--pose-compare`); `--check-emote all` unchanged
-(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 23
-problems with the XPBD cloth, the same kinds as before (more clips report skirt seam stretch,
-see below), plus skirt in the ground and hair-in-collider findings.
+(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 13
+problems (17 before): the texture budget, crotch stretch in run and jump, two small coat seams in
+the puppy pose, and hair-in-collider findings. The checks' ground test now ignores vertices no
+triangle uses: the earlier "skirt 8 cm in the ground" findings were such vertices.
 
 ## Still to do, in priority order
 
 1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
    the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
-2. **Floor poses and the coat**: in the puppy pose hold the coat slides off the raised hips onto
-   the floor, following its spring-bone goal, and crumples without self-collision. Options: cloth
-   self-collision, or let the drive weaken in floor poses so gravity drapes it over the hips.
-3. **Skirt seam stretch** in the check (`--check-model`): back to the old values in locomotion,
-   higher in floor poses (Sit 15 cm, Puppy pose hold 20 cm against 7 to 10 before). Look at the
-   seams between coat panels, which bind to their own sheet's points.
+2. **Cloth self-collision**: in long floor holds the coat can fold into itself; the proxy has no
+   self-collision.
+3. **Coat seams in the puppy pose** (`--check-model`: 3 to 9 cm at the back slit, 2 to 7 cm at
+   the side panels).
 4. **Extend cloth above the waist** only with a weight fade at the boundary.
 5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
    drives all locomotion; today it only handles sideways and backwards in first person.

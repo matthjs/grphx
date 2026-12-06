@@ -329,6 +329,7 @@ class ClipRun
     EmoteFit const           &d_fit;
     Emote const              *d_emote = nullptr; // the emote played, for its contacts
     std::vector<float> const &d_restEdges;
+    std::vector<bool> const  &d_drawn;           // per vertex: some triangle uses it
     SpringBones               d_springs;
     ClothSim                  d_cloth;
     std::vector<float>        d_settledInside;   // per spring joint, at the first measurement
@@ -346,12 +347,14 @@ class ClipRun
             SkinnedModel const &model,
             Retarget const &retarget,
             EmoteFit const &fit,
-            std::vector<float> const &restEdges) :
+            std::vector<float> const &restEdges,
+            std::vector<bool> const &drawn) :
             d_mannequin(mannequin),
             d_model(model),
             d_retarget(retarget),
             d_fit(fit),
-            d_restEdges(restEdges)
+            d_restEdges(restEdges),
+            d_drawn(drawn)
         {
         }
 
@@ -399,7 +402,7 @@ void ClipRun::measureMesh(std::vector<glm::mat4> const &palette, float time)
     float lowest = 0.0f;
     int lowestBone = -1;
     for (size_t idx = 0; idx != positions.size(); ++idx)
-        if (positions[idx].y < lowest)
+        if (d_drawn[idx] and positions[idx].y < lowest) // a vertex no triangle uses isn't seen
         {
             lowest = positions[idx].y;
             lowestBone = mainBone(d_model, d_model.mesh.skinnedVertices[idx]);
@@ -475,7 +478,7 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
         measureSprings(current, previous, time, idle and time > 1.0f);
         if (step % kSkinEvery != 0)
             continue;
-        d_cloth.writeJoints(d_model.cloth, d_model, palette, palette);
+        d_cloth.writeJoints(d_model.cloth, d_model, palette);
         measureMesh(palette, time);
     }
 }
@@ -652,6 +655,9 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
     computePalette(model, retarget->apply(mannequin.model, model, source, 0.0f, 0.0f), palette);
     model.cloth.writeRestJoints(model, palette);
     std::vector<float> const restEdges = edgeLengths(model, skin(model, palette));
+    std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
+    for (uint32_t const vertex : model.mesh.indices)
+        drawn[vertex] = true;
 
     EmoteFit const fit(mannequin.model, model);
     std::vector<std::string> clips{"Idle", "Walking", "Running", "Jump", "Slide"};
@@ -665,7 +671,7 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
         AnimationClip const &played = mannequin.model.clips[static_cast<size_t>(clip)];
         auto const emote = std::ranges::find(
             mannequin.emotes, name, [](Emote const &entry) { return entry.name; });
-        ClipRun run(mannequin.model, model, *retarget, fit, restEdges);
+        ClipRun run(mannequin.model, model, *retarget, fit, restEdges, drawn);
         run.play(played, name == "Idle", emote == mannequin.emotes.end() ? nullptr : &*emote);
         size_t const before = report.problems.size();
         reportRun(model, name, run, clipGroundDepth(mannequin.model, played), report);
