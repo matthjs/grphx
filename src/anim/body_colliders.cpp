@@ -24,6 +24,11 @@ glm::vec3 closestPoint(Capsule const &capsule, glm::vec3 point)
         axis * std::clamp(glm::dot(point - capsule.start, axis) / squared, 0.0f, 1.0f);
 }
 
+float distanceToSegment(glm::vec3 point, glm::vec3 from, glm::vec3 to)
+{
+    return glm::distance(point, closestPoint(Capsule{from, to, 0.0f}, point));
+}
+
 float maxScale(glm::mat4 const &matrix)
 {
     return std::max(

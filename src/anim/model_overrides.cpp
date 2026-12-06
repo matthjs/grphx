@@ -1,10 +1,11 @@
 #include "anim/model_overrides.hpp"
 
+#include "anim/json.hpp"
+
 #include <simdjson.h>
 
 #include <cmath>
 #include <format>
-#include <utility>
 
 namespace grphx
 {
@@ -13,24 +14,7 @@ namespace
 {
 
 using Element = simdjson::dom::element;
-
-std::string read(Element value, float &out)
-{
-    double number = 0.0;
-    if (value.get_double().get(number))
-        return "expected a number";
-    out = static_cast<float>(number);
-    return {};
-}
-
-std::string read(Element value, std::string &out)
-{
-    std::string_view text;
-    if (value.get_string().get(text))
-        return "expected a string";
-    out = text;
-    return {};
-}
+using json::read;
 
 // A colour: [r, g, b] or [r, g, b, a], linear, 0 to 1.
 std::string read(Element value, glm::vec4 &out)

@@ -6,8 +6,7 @@ result. It owns model loading, retargeting, emote fitting, skin and garment bind
 spring bones, motion matching and the reports.
 
 Before changing emote data or motion, read `docs/engine/13-making-emotes.md`; before changing a
-model or its overrides, read `docs/engine/14-editing-models.md`. `HANDOFF.md` at the repository
-root records the work in progress and what to do next. `AGENTS.md` has the code style.
+model or its overrides, read `docs/engine/14-editing-models.md`. `AGENTS.md` has the code style.
 
 ## The one rule
 
@@ -82,11 +81,14 @@ target `Pose` comes out.
    from the last shown pose (see Inertialization below).
 8. `plantFeet`: terrain foot placement during locomotion. The emote fitter owns held contacts.
 9. `reachForLedge` and `updateLegTissue`.
-10. `SpringBones::update` (hair and soft tissue; it leaves the garment chains to the cloth).
-11. `BoneCloth::update` (with the character's model matrix and the frame time): simulates the
-    bone-cloth garment chains and turns their bones in the pose.
-12. `computePalette` into the GPU joint buffer.
-13. `ClothSimulation::update` writes the cloth-bound vertices’ palette entries after that.
+10. `SecondaryAnimation::advance` simulates the spring bones (hair and soft tissue) and, in
+    bone-cloth mode, the garment chains, turning their bones in the pose.
+11. `SecondaryAnimation::skin` computes the palette and, in mesh-cloth mode, overwrites the
+    cloth-bound entries with the simulated garment.
+
+`SecondaryAnimation` owns the spring, bone-cloth and mesh-cloth state, so `Player::animate`, the
+pose check and the model check all simulate the same secondary motion. A diagnostic can advance
+the pose without skinning when it samples the rendered mesh less often.
 
 All of it runs on the CPU: a few dozen bones per character cost microseconds, and the GPU only
 skins with the palette.
@@ -224,7 +226,7 @@ the hips along the travel direction, and the hips drop where a leg would not rea
 inertializer smooths them (`Player::switchMotion`). The jump pose waits 0.12 s off the ground
 (or a real take-off), so a moment of lost footing running downhill is no jump.
 
-`AnimationMethods` turns each of these back to the simpler method (see `HANDOFF.md`).
+`AnimationMethods` (`src/game/player.hpp`) turns each of these back to the simpler method.
 
 Adding a contact target means adding its name to `kContactTargets` (`emote_manifest.hpp`) and its
 next bone to `nextBone` (`emote_fit.cpp`); `BodyShape` measures it from the bone names
@@ -388,8 +390,8 @@ grphx --validation --autopilot --frames 600 --display 2
 - Names in overrides are exactly what `--inspect-model` prints; mistakes are warnings.
 - Follow `AGENTS.md`: East const, `not`/`and`/`or`, 100 columns, Allman braces, the class layout,
   and run `tools/format.sh`/`.bat` and `tools/tidy.sh`/`.bat` before finishing.
-- Open problems and the current state of the work are in `HANDOFF.md`: hip and knee correctives,
-  and inner layers showing where the mesh cloth crosses itself in fast motion.
+- Open problems: hip and knee correctives, and inner layers showing where the mesh cloth crosses
+  itself in fast motion.
 
 ## Where to look first
 

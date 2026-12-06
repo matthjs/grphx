@@ -23,6 +23,11 @@ namespace gfx
 struct SkinnedVertex;
 }
 
+// The spatial grid shared by the skin and the garment layers: the cell a point falls in, and the
+// key of a cell in a hash map.
+glm::ivec3 cellOf(glm::vec3 position, float size);
+uint64_t cellKey(glm::ivec3 cell);
+
 // Which palette entries the spring chains of one kind (isTissue, isHair) move.
 std::vector<bool> springJoints(SkinnedModel const &model, bool (*kind)(SpringChain const &));
 bool isTissue(SpringChain const &chain);
@@ -100,15 +105,13 @@ class SkinSurface
         void indexRegions(SkinnedModel const &model, std::span<PrimitiveRange const> primitives);
         void gridSkin();
         std::optional<uint32_t> nearestSkinVertex(glm::vec3 point, std::optional<int> region) const;
-        glm::ivec3 cellOf(glm::vec3 point) const;
-        static uint64_t cellKey(glm::ivec3 cell);
 };
 
 template <typename Visit>
 void SkinSurface::near(glm::vec3 point, float radius, Visit const &visit) const
 {
     int const span = static_cast<int>(std::ceil(radius / d_cell));
-    glm::ivec3 const cell = cellOf(point);
+    glm::ivec3 const cell = cellOf(point, d_cell);
     for (int dz = -span; dz <= span; ++dz)
         for (int dy = -span; dy <= span; ++dy)
             for (int dx = -span; dx <= span; ++dx)

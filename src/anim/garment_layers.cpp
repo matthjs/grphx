@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <format>
 #include <map>
 #include <optional>
@@ -47,19 +46,6 @@ struct Influences
 };
 
 using Grid = std::unordered_map<uint64_t, std::vector<Candidate>>;
-
-uint64_t cellKey(glm::ivec3 cell)
-{
-    auto const part = [](int value)
-    { return static_cast<uint64_t>(static_cast<uint32_t>(value) & 0x1fffffu); };
-    return part(cell.x) | part(cell.y) << 21u | part(cell.z) << 42u;
-}
-
-glm::ivec3 cellOf(glm::vec3 position, float size)
-{
-    glm::ivec3 const cell(glm::floor(position / size));
-    return cell;
-}
 
 // Weights of a few joints, added up per joint (at most three vertices' four influences).
 struct WeightMix

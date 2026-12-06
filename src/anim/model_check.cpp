@@ -1,6 +1,7 @@
 #include "anim/model_check.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/body_colliders.hpp"
 #include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
@@ -9,8 +10,6 @@
 #include "anim/retarget.hpp"
 #include "anim/secondary_animation.hpp"
 #include "core/log.hpp"
-
-#include <glm/gtx/norm.hpp>
 
 #include <algorithm>
 #include <array>
@@ -121,11 +120,7 @@ void checkHierarchy(SkinnedModel const &model, ModelReport &report)
         {"LowerArm", "Hand"},
         {"head", "Eye"},
     }};
-    auto const find = [&](std::string const &name)
-    {
-        auto const found = model.humanBones.find(name);
-        return found == model.humanBones.end() ? -1 : found->second;
-    };
+    auto const find = [&](std::string const &name) { return model.humanBone(name).value_or(-1); };
     for (auto const &[upper, lower] : kChains)
         for (std::string_view const side : {"left", "right"})
         {
@@ -244,15 +239,6 @@ size_t treeDistance(SkinnedModel const &model, int from, int to)
     return std::numeric_limits<size_t>::max();
 }
 
-float segmentDistance(glm::vec3 const &point, glm::vec3 const &from, glm::vec3 const &to)
-{
-    glm::vec3 const along = to - from;
-    float const length = glm::length2(along);
-    float const t =
-        length > 0.0f ? std::clamp(glm::dot(point - from, along) / length, 0.0f, 1.0f) : 0.0f;
-    return glm::distance(point, from + t * along);
-}
-
 // How deep a spring joint is inside the colliders its chain avoids, as a share of the collider's
 // radius (above 0.5: through the body's core, not only grazing it).
 float worstInsideCollider(
@@ -268,7 +254,7 @@ float worstInsideCollider(
         SpringCollider const &collider = model.vrm.colliders[index];
         glm::mat4 const frame = model.rootFix * nodes[static_cast<size_t>(collider.node)];
         float const radius = collider.radius * scale;
-        float const distance = segmentDistance(
+        float const distance = distanceToSegment(
             position,
             glm::vec3(frame * glm::vec4(collider.offset, 1.0f)),
             glm::vec3(frame * glm::vec4(collider.tail, 1.0f)));
@@ -570,10 +556,10 @@ void noteProportions(
     computeNodeTransforms(model, pose, nodes);
     auto const at = [&](char const *bone) -> std::optional<glm::vec3>
     {
-        auto const found = model.humanBones.find(bone);
-        if (found == model.humanBones.end())
+        std::optional<int> const node = model.humanBone(bone);
+        if (not node)
             return std::nullopt;
-        return glm::vec3(model.rootFix * nodes[static_cast<size_t>(found->second)][3]);
+        return glm::vec3(model.rootFix * nodes[static_cast<size_t>(*node)][3]);
     };
     std::optional<glm::vec3> const hips = at("hips");
     std::optional<glm::vec3> const head = at("head");

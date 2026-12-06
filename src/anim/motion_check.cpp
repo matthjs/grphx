@@ -1,11 +1,12 @@
 #include "anim/motion_check.hpp"
 
+#include "anim/animation.hpp"
+#include "anim/body_colliders.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
 #include "core/log.hpp"
 
 #include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +14,6 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -129,14 +129,6 @@ std::string boneName(std::string const &name)
         result += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
     return result;
-}
-
-float distanceToSegment(glm::vec3 const &point, glm::vec3 const &from, glm::vec3 const &to)
-{
-    glm::vec3 const along = to - from;
-    float const t = std::clamp(
-        glm::dot(point - from, along) / std::max(glm::length2(along), 1e-8f), 0.0f, 1.0f);
-    return glm::distance(point, from + along * t);
 }
 
 // Closest distance between two segments, by sampling one of them finely (accurate enough here).
@@ -273,9 +265,7 @@ sampleJoints(SkinnedModel const &model, AnimationClip const &clip, bool glides, 
 // The standing pose's ankle and hips heights: what the checks measure against.
 std::pair<float, float> standingHeights(SkinnedModel const &model)
 {
-    Pose pose = model.restPose;
-    if (int const idle = model.findClip("Idle"); idle >= 0)
-        sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, pose);
+    Pose const pose = standingPose(model);
     std::vector<glm::mat4> transforms;
     computeNodeTransforms(model, pose, transforms);
     auto const height = [&](char const *name)

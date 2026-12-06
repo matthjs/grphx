@@ -1,5 +1,7 @@
 #include "anim/model_report.hpp"
 
+#include "anim/glb.hpp"
+#include "anim/json.hpp"
 #include "anim/model_overrides.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
@@ -11,7 +13,6 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -30,61 +31,8 @@ namespace
 
 using Element = simdjson::dom::element;
 using Result = simdjson::simdjson_result<Element>; // a lookup that may have failed
-
-// The JSON and the binary chunk of a .glb / .vrm, or the JSON of a .gltf.
-struct ModelFile
-{
-    std::string          json;
-    std::vector<uint8_t> binary;
-};
-
-std::optional<ModelFile> readModelFile(std::filesystem::path const &path)
-{
-    std::ifstream stream(path, std::ios::binary);
-    std::vector<uint8_t> const bytes{std::istreambuf_iterator<char>(stream), {}};
-    if (bytes.size() < 20)
-        return std::nullopt;
-    if (std::memcmp(bytes.data(), "glTF", 4) != 0)
-        return ModelFile{.json = std::string(bytes.begin(), bytes.end()), .binary = {}};
-    auto const word = [&](size_t offset)
-    {
-        uint32_t value = 0;
-        std::memcpy(&value, bytes.data() + offset, 4);
-        return value;
-    };
-    ModelFile file;
-    size_t offset = 12;
-    while (offset + 8 <= bytes.size())
-    {
-        uint32_t const length = word(offset);
-        uint32_t const type = word(offset + 4);
-        if (offset + 8 + length > bytes.size())
-            break;
-        auto const begin = bytes.begin() + static_cast<std::ptrdiff_t>(offset + 8);
-        if (type == 0x4E4F534A) // "JSON"
-            file.json.assign(begin, begin + length);
-        else if (type == 0x004E4942) // "BIN"
-            file.binary.assign(begin, begin + length);
-        offset += 8 + length;
-    }
-    return file;
-}
-
-std::string_view text(Result value, std::string_view fallback = "")
-{
-    std::string_view result;
-    if (value.get_string().get(result))
-        return fallback;
-    return result;
-}
-
-std::vector<Element> items(Result value)
-{
-    simdjson::dom::array array;
-    if (value.get_array().get(array))
-        return {};
-    return {array.begin(), array.end()};
-}
+using json::items;
+using json::text;
 
 int64_t integer(Result value, int64_t fallback = -1)
 {
@@ -227,7 +175,7 @@ std::vector<std::filesystem::path> findModels(std::string const &name)
 
 bool printModelReport(std::filesystem::path const &path)
 {
-    std::optional<ModelFile> const file = readModelFile(path);
+    std::optional<GlbFile> const file = readGlb(path);
     simdjson::dom::parser parser;
     Element document;
     if (not file or parser.parse(file->json).get(document))

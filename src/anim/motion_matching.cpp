@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace grphx
@@ -55,11 +56,11 @@ MotionMatching::Features MotionMatching::features(
 
 MotionMatching::MotionMatching(SkinnedModel const &model)
 {
-    auto const left = model.humanBones.find("leftFoot");
-    auto const right = model.humanBones.find("rightFoot");
-    if (left == model.humanBones.end() or right == model.humanBones.end())
+    std::optional<int> const left = model.humanBone("leftFoot");
+    std::optional<int> const right = model.humanBone("rightFoot");
+    if (not left or not right)
         return;
-    d_ankles = {static_cast<size_t>(left->second), static_cast<size_t>(right->second)};
+    d_ankles = {static_cast<size_t>(*left), static_cast<size_t>(*right)};
     float const scale = maxScale(model.rootFix);
     // Each gait travels one way: x to the character's left, y forward. Standing travels not at
     // all, so the matcher can also come to a stop.

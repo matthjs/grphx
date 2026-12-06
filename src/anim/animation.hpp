@@ -131,6 +131,8 @@ void fitToHeight(SkinnedModel &model, float targetHeight);
 
 // Writes the clip's values at `time` into `pose` (nodes without channels keep their value).
 void sampleClip(AnimationClip const &clip, float time, Pose &pose);
+// The rest pose with the start of the "Idle" clip applied: the rest pose may be a T-pose.
+Pose standingPose(SkinnedModel const &model);
 // out = mix(a, b, t)
 void blendPoses(Pose const &a, Pose const &b, float t, Pose &out);
 glm::mat4 nodeMatrix(NodePose const &pose);

@@ -1,6 +1,8 @@
 #include "anim/vrm.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/glb.hpp"
+#include "anim/json.hpp"
 
 #include <glm/gtc/constants.hpp>
 
@@ -11,10 +13,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <limits>
-#include <ranges>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -26,36 +26,8 @@ namespace
 {
 
 using Json = simdjson::simdjson_result<simdjson::dom::element>;
-
-std::string readVrmJson(std::filesystem::path const &path)
-{
-    std::ifstream stream(path, std::ios::binary);
-    std::array<unsigned char, 20> header{};
-    if (not stream.read(reinterpret_cast<char *>(header.data()), header.size()))
-        return {};
-    if (header[0] != 'g' or header[1] != 'l' or header[2] != 'T' or header[3] != 'F')
-    {
-        stream.seekg(0);
-        return {std::istreambuf_iterator<char>(stream), {}};
-    }
-    uint32_t length = 0;
-    for (size_t idx = 0; idx < 4; ++idx)
-        length |= static_cast<uint32_t>(header[12 + idx]) << (8u * idx);
-    if (length > std::filesystem::file_size(path) - header.size())
-        return {};
-    std::string json(length, '\0');
-    if (not stream.read(json.data(), length))
-        return {};
-    return json;
-}
-
-std::vector<simdjson::dom::element> elements(Json value)
-{
-    simdjson::dom::array array;
-    if (value.get_array().get(array))
-        return {};
-    return {array.begin(), array.end()};
-}
+using json::items;
+using json::text;
 
 template <typename Value> int index(Value value, size_t count)
 {
@@ -72,14 +44,6 @@ float number(Json value, float fallback)
     if (value.get_double().get(result) or std::abs(result) > std::numeric_limits<float>::max())
         return fallback;
     return static_cast<float>(result);
-}
-
-std::string_view string(Json value)
-{
-    std::string_view result;
-    if (value.get_string().get(result))
-        return {};
-    return result;
 }
 
 glm::vec3 vector(Json value, glm::vec3 fallback = glm::vec3(0))
@@ -121,10 +85,10 @@ void readHumanoid(SkinnedModel &model, Json vrm, bool legacy)
     Json const bones = vrm["humanoid"]["humanBones"];
     if (legacy)
     {
-        for (simdjson::dom::element bone : elements(bones))
+        for (simdjson::dom::element bone : items(bones))
         {
             int const node = index(bone["node"], model.parents.size());
-            std::string_view const name = string(bone["bone"]);
+            std::string_view const name = text(bone["bone"]);
             if (node >= 0 and not name.empty())
                 model.humanBones.emplace(name, node);
         }
@@ -146,7 +110,7 @@ using ColliderGroups = std::vector<std::vector<size_t>>;
 ColliderGroups readColliders(VrmRig &rig, Json spring, size_t nodes, bool legacy)
 {
     ColliderGroups groups;
-    std::vector<simdjson::dom::element> const colliders = elements(spring["colliders"]);
+    std::vector<simdjson::dom::element> const colliders = items(spring["colliders"]);
     std::vector<int> byIndex(colliders.size(), -1);
     for (size_t idx = 0; idx < colliders.size(); ++idx)
     {
@@ -166,12 +130,12 @@ ColliderGroups readColliders(VrmRig &rig, Json spring, size_t nodes, bool legacy
         rig.colliders.push_back(
             {node, offset, isCapsule ? vector(collider["tail"]) : offset, radius});
     }
-    for (simdjson::dom::element group : elements(spring["colliderGroups"]))
+    for (simdjson::dom::element group : items(spring["colliderGroups"]))
     {
         std::vector<size_t> &indices = groups.emplace_back();
         if (not legacy)
         {
-            for (simdjson::dom::element item : elements(group["colliders"]))
+            for (simdjson::dom::element item : items(group["colliders"]))
             {
                 int const id = index(item, byIndex.size());
                 if (id >= 0 and byIndex[static_cast<size_t>(id)] >= 0)
@@ -183,7 +147,7 @@ ColliderGroups readColliders(VrmRig &rig, Json spring, size_t nodes, bool legacy
         if (node < 0)
             continue;
         size_t const first = rig.colliders.size();
-        for (simdjson::dom::element value : elements(group["colliders"]))
+        for (simdjson::dom::element value : items(group["colliders"]))
         {
             float const radius = number(value["radius"], 0.0f);
             if (radius <= 0.0f)
@@ -229,7 +193,7 @@ void collectLegacyJoints(
     std::span<int const> firstChildren)
 {
     std::vector<bool> carriesSpring(model.parents.size(), false);
-    for (simdjson::dom::element root : elements(group["bones"]))
+    for (simdjson::dom::element root : items(group["bones"]))
     {
         int const node = index(root, model.parents.size());
         if (node >= 0)
@@ -268,7 +232,7 @@ void collectJoints(
 {
     int parent = -1;
     SpringJoint settings;
-    for (simdjson::dom::element value : elements(spring["joints"]))
+    for (simdjson::dom::element value : items(spring["joints"]))
     {
         int const node = index(value["node"], model.parents.size());
         if (node < 0)
@@ -443,7 +407,7 @@ void readSprings(
     std::vector<glm::mat4> rest;
     computeNodeTransforms(model, model.restPose, rest);
     std::vector<bool> assigned(model.parents.size(), false);
-    for (simdjson::dom::element value : elements(spring[legacy ? "boneGroups" : "springs"]))
+    for (simdjson::dom::element value : items(spring[legacy ? "boneGroups" : "springs"]))
     {
         SpringChain chain;
         chain.center = index(value["center"], model.parents.size());
@@ -463,7 +427,7 @@ void readSprings(
             });
         if (chain.joints.empty())
             continue;
-        for (simdjson::dom::element item : elements(value["colliderGroups"]))
+        for (simdjson::dom::element item : items(value["colliderGroups"]))
         {
             int const id = index(item, groups.size());
             if (id >= 0)
@@ -472,7 +436,7 @@ void readSprings(
                 chain.colliders.insert(chain.colliders.end(), indices.begin(), indices.end());
             }
         }
-        configureCollisions(chain, model, names, string(value[legacy ? "comment" : "name"]));
+        configureCollisions(chain, model, names, text(value[legacy ? "comment" : "name"]));
         if (chain.upperBody)
             measureDepth(chain, rest);
         model.vrm.springs.push_back(std::move(chain));
@@ -492,16 +456,16 @@ std::vector<ExpressionBind> readExpression(Json vrm, bool legacy, Expression exp
     std::vector<simdjson::dom::element> binds;
     if (legacy)
     {
-        for (simdjson::dom::element group : elements(vrm["blendShapeMaster"]["blendShapeGroups"]))
+        for (simdjson::dom::element group : items(vrm["blendShapeMaster"]["blendShapeGroups"]))
         {
-            if (string(group["presetName"]) != legacyName)
+            if (text(group["presetName"]) != legacyName)
                 continue;
-            binds = elements(group["binds"]);
+            binds = items(group["binds"]);
             break;
         }
     }
     else
-        binds = elements(vrm["expressions"]["preset"][name]["morphTargetBinds"]);
+        binds = items(vrm["expressions"]["preset"][name]["morphTargetBinds"]);
 
     constexpr auto kIndexLimit = static_cast<size_t>(std::numeric_limits<int>::max());
     std::vector<ExpressionBind> result;
@@ -530,10 +494,10 @@ std::vector<ExpressionBind> loadVrmRig(
     std::span<int const> firstChildren)
 {
     simdjson::dom::parser parser;
-    std::string const json = readVrmJson(path);
-    if (json.empty())
+    std::optional<GlbFile> const file = readGlb(path);
+    if (not file or file->json.empty())
         return {};
-    Json const extensions = parser.parse(json)["extensions"];
+    Json const extensions = parser.parse(file->json)["extensions"];
     Json const legacy = extensions["VRM"];
     bool const isLegacy = not legacy.error();
     Json const vrm = isLegacy ? legacy : extensions["VRMC_vrm"];

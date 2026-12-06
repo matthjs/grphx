@@ -135,7 +135,7 @@ class EmoteFit
             Pose &pose,
             SkinnedModel const &target,
             SkinnedModel const &source,
-            Pose const &sourcePose,
+            std::vector<glm::vec3> const &sourceJoints,
             ActiveContact const &active) const;
         // Moves the hips and bends the spine towards the contacts the limbs fell short of,
         // then places the limbs again: the body helps a limb reach (full-body IK).
@@ -143,7 +143,7 @@ class EmoteFit
             Pose &pose,
             SkinnedModel const &target,
             SkinnedModel const &source,
-            Pose const &sourcePose,
+            std::vector<glm::vec3> const &sourceJoints,
             std::span<ActiveContact const> contacts) const;
         glm::vec3 handsTogether(
             SkinnedModel const &target,

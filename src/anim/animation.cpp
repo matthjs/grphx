@@ -25,6 +25,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <type_traits>
@@ -303,19 +304,19 @@ void addHairArmColliders(SkinnedModel &model)
     std::vector<size_t> indices;
     auto const add = [&](std::string const &bone, std::string const &child, float radius)
     {
-        auto const found = model.humanBones.find(bone);
-        if (found == model.humanBones.end())
+        std::optional<int> const found = model.humanBone(bone);
+        if (not found)
             return;
         glm::vec3 tail(0.0f);
         if (not child.empty())
         {
-            auto const childFound = model.humanBones.find(child);
-            if (childFound == model.humanBones.end())
+            std::optional<int> const childFound = model.humanBone(child);
+            if (not childFound)
                 return;
-            tail = model.restPose[static_cast<size_t>(childFound->second)].translation;
+            tail = model.restPose[static_cast<size_t>(*childFound)].translation;
         }
         indices.push_back(model.vrm.colliders.size());
-        model.vrm.colliders.push_back({found->second, glm::vec3(0.0f), tail, radius});
+        model.vrm.colliders.push_back({*found, glm::vec3(0.0f), tail, radius});
     };
     for (char const *side : {"left", "right"})
     {
@@ -392,11 +393,10 @@ void applyBoneScales(
 {
     for (auto const &[bone, scale] : overrides.boneScales)
     {
-        int node = -1;
-        if (auto const human = model.humanBones.find(bone); human != model.humanBones.end())
-            node = human->second;
-        else if (auto const named = std::ranges::find(nodeNames, bone); named != nodeNames.end())
-            node = static_cast<int>(named - nodeNames.begin());
+        int node = model.humanBone(bone).value_or(-1);
+        if (node < 0)
+            if (auto const named = std::ranges::find(nodeNames, bone); named != nodeNames.end())
+                node = static_cast<int>(named - nodeNames.begin());
         if (node < 0)
         {
             log::warn(
@@ -658,14 +658,13 @@ std::expected<SkinnedModel, std::string> loadRig(
                     skinRegion = -1;
                     if (*material.skinRegion != "none")
                     {
-                        auto const bone = model.humanBones.find(*material.skinRegion);
-                        if (bone == model.humanBones.end())
+                        skinRegion = model.humanBone(*material.skinRegion);
+                        if (not skinRegion)
                             return std::unexpected(
                                 std::format(
                                     "Material '{}' names unknown skin region '{}'",
                                     materialName,
                                     *material.skinRegion));
-                        skinRegion = bone->second;
                     }
                     log::info("  Garment binding: {} -> {}", materialName, *material.skinRegion);
                 }
@@ -895,12 +894,18 @@ std::expected<SkinnedModel, std::string> loadMotionRig(std::filesystem::path con
     return loadRig(path, std::nullopt, false, {}, false);
 }
 
-void fitToHeight(SkinnedModel &model, float targetHeight)
+Pose standingPose(SkinnedModel const &model)
 {
-    // Measure the model in its first idle frame (the rest pose may be a T-pose).
     Pose pose = model.restPose;
     if (int const idle = model.findClip("Idle"); idle >= 0)
         sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, pose);
+    return pose;
+}
+
+void fitToHeight(SkinnedModel &model, float targetHeight)
+{
+    // Measure the model in its first idle frame (the rest pose may be a T-pose).
+    Pose const pose = standingPose(model);
     std::vector<glm::mat4> palette;
     computePalette(model, pose, palette);
 

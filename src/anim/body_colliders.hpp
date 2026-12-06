@@ -26,6 +26,9 @@ enum class Surface
 
 glm::vec3 closestPoint(Capsule const &capsule, glm::vec3 point);
 
+// How far `point` is from the segment `from`-`to`.
+float distanceToSegment(glm::vec3 point, glm::vec3 from, glm::vec3 to);
+
 // The largest scale factor of a transform's axes.
 float maxScale(glm::mat4 const &matrix);
 

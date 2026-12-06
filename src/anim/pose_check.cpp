@@ -150,10 +150,10 @@ void measureLimbs(SkinnedModel const &model, std::vector<glm::vec3> const &joint
 {
     auto const joint = [&](std::string const &name) -> std::optional<glm::vec3>
     {
-        auto const found = model.humanBones.find(name);
-        if (found == model.humanBones.end())
+        std::optional<int> const found = model.humanBone(name);
+        if (not found)
             return std::nullopt;
-        return joints[static_cast<size_t>(found->second)];
+        return joints[static_cast<size_t>(*found)];
     };
     glm::vec3 const up(0.0f, 1.0f, 0.0f);
     for (std::string const side : {"left", "right"})
@@ -281,10 +281,10 @@ void measureSkin(
              {std::tuple(side + "LowerLeg", " knee", side + "LowerLeg"),
               std::tuple(side + "Foot", " ankle", side + "LowerLeg")})
         {
-            auto const found = model.humanBones.find(bone);
-            if (found == model.humanBones.end())
+            std::optional<int> const found = model.humanBone(bone);
+            if (not found)
                 continue;
-            glm::vec3 const joint = joints[static_cast<size_t>(found->second)];
+            glm::vec3 const joint = joints[static_cast<size_t>(*found)];
             float const reach = 2.0f * shape.radius(part);
             float under = 0.0f;
             for (uint32_t vertex = skin.first; vertex < skin.first + skin.count; ++vertex)
@@ -338,9 +338,8 @@ void measureClothing(
     std::vector<int> const regions = regionsOf(model);
     std::vector<int> bodyParts;
     for (std::string_view const name : {"head", "jaw", "leftEye", "rightEye"})
-        if (auto const found = model.humanBones.find(std::string(name));
-            found != model.humanBones.end())
-            bodyParts.push_back(found->second);
+        if (std::optional<int> const found = model.humanBone(name))
+            bodyParts.push_back(*found);
     size_t through = 0;
     size_t throughCloth = 0;
     float deepest = 0.0f;

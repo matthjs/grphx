@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -51,6 +52,20 @@ uint64_t weldKey(glm::vec3 position)
     return cell(position.x) | (cell(position.y) << 21) | (cell(position.z) << 42);
 }
 
+// A triangle's face normal in `positions` (not normalized).
+glm::vec3 faceNormal(std::vector<glm::vec3> const &positions, glm::uvec3 const &triangle)
+{
+    return glm::cross(
+        positions[triangle.y] - positions[triangle.x],
+        positions[triangle.z] - positions[triangle.x]);
+}
+
+// `normal`, turned to face the same way as `reference`.
+glm::vec3 facing(glm::vec3 normal, glm::vec3 const &reference)
+{
+    return glm::dot(normal, reference) < 0.0f ? -normal : normal;
+}
+
 // Area-weighted vertex normals. A garment may mix windings (a double-sided shell, a lining), so
 // each face counts with the sign that agrees with the particle's reference direction.
 void addFaceNormals(
@@ -62,13 +77,11 @@ void addFaceNormals(
     normals.assign(positions.size(), glm::vec3(0.0f));
     for (glm::uvec3 const &triangle : triangles)
     {
-        glm::vec3 const face = glm::cross(
-            positions[triangle.y] - positions[triangle.x],
-            positions[triangle.z] - positions[triangle.x]);
+        glm::vec3 const face = faceNormal(positions, triangle);
         for (glm::length_t corner = 0; corner < 3; ++corner)
         {
             uint32_t const particle = triangle[corner];
-            normals[particle] += glm::dot(face, reference[particle]) < 0.0f ? -face : face;
+            normals[particle] += facing(face, reference[particle]);
         }
     }
     for (size_t idx = 0; idx < normals.size(); ++idx)
@@ -236,11 +249,8 @@ std::vector<bool> findLayers(
                 glm::vec3 const point = positions[triangle.x] * nearest.barycentric.x +
                     positions[triangle.y] * nearest.barycentric.y +
                     positions[triangle.z] * nearest.barycentric.z;
-                glm::vec3 const face = glm::cross(
-                    positions[triangle.y] - positions[triangle.x],
-                    positions[triangle.z] - positions[triangle.x]);
                 glm::vec3 const normal =
-                    glm::dot(face, outward[nearest.triangle]) < 0.0f ? -face : face;
+                    facing(faceNormal(positions, triangle), outward[nearest.triangle]);
                 float const distance = std::sqrt(nearest.squared);
                 bool const inside = glm::dot(positions[particle] - point, normal) <= 0.0f;
                 covered +=
@@ -319,10 +329,10 @@ void fitBodyColliders(
     std::array<int, kBones.size()> nodes{};
     for (size_t bone = 0; bone < kBones.size(); ++bone)
     {
-        auto const found = model.humanBones.find(kBones[bone]);
-        if (found == model.humanBones.end())
+        std::optional<int> const found = model.humanBone(kBones[bone]);
+        if (not found)
             return;
-        nodes[bone] = found->second;
+        nodes[bone] = *found;
     }
     constexpr int kOutsideLegs = -2;
     for (size_t idx = 0; idx < segment.size(); ++idx)
@@ -660,13 +670,13 @@ void buildMeshCloth(SkinnedModel &model)
     // The cloth collides with capsules fitted to the body (below), not the VRM's own colliders:
     // those are placed for its spring bones and stand well off the body (a hip sphere wider than
     // the hips), which would shove the garment out of its authored shape.
-    auto const hips = model.humanBones.find("hips");
-    if (hips == model.humanBones.end())
+    std::optional<int> const hips = model.humanBone("hips");
+    if (not hips)
         return;
     std::vector<int> anchors(model.parents.size(), -1);
     for (auto const &[name, node] : model.humanBones)
         anchors[static_cast<size_t>(node)] =
-            name == "leftUpperLeg" or name == "rightUpperLeg" ? hips->second : node;
+            name == "leftUpperLeg" or name == "rightUpperLeg" ? *hips : node;
     inheritNodeLabels(anchors, model);
     std::vector<bool> garment(model.parents.size(), false);
     std::vector<size_t> chains;
@@ -674,7 +684,7 @@ void buildMeshCloth(SkinnedModel &model)
     for (size_t idx = 0; idx < model.vrm.springs.size(); ++idx)
     {
         SpringChain const &chain = model.vrm.springs[idx];
-        if (not isSkirt(model, chain, anchors, hips->second))
+        if (not isSkirt(model, chain, anchors, *hips))
             continue;
         chains.push_back(idx);
         for (SpringJoint const &joint : chain.joints)

@@ -77,6 +77,7 @@ add_library(grphx_simulation OBJECT
     src/anim/secondary_animation.cpp
     src/anim/skin_surface.cpp
     src/anim/spring_bones.cpp
+    src/anim/glb.cpp
     src/anim/vrm.cpp
     src/core/cache.cpp
     src/core/hash.cpp

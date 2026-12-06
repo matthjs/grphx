@@ -325,31 +325,33 @@ void EmoteFit::apply(
             return;
     }
     kneel(pose, target, contacts);
+    // The source pose does not change while it is fitted, so its joints are measured once.
+    std::vector<glm::vec3> const sourceJoints = jointPositions(source, sourcePose);
     // Legs first: hands may touch them.
     auto const isLeg = [](ActiveContact const &active)
     { return active.contact->limb.ends_with("Foot") or active.contact->limb.ends_with("Shin"); };
     for (ActiveContact const &active : contacts)
         if (isLeg(active))
-            touch(pose, target, source, sourcePose, active);
+            touch(pose, target, source, sourceJoints, active);
     // Before the hands: turning an arm away from the head moves its hand, which would lift a
     // placed hand off the body or push it into the floor (the head lies between the hands in
     // a floor pose). The hand contacts then bend the elbow from the separated upper arm.
     separateHeadAndArms(pose, target, weight);
     if (bodyReach)
     {
-        reachWithBody(pose, target, source, sourcePose, contacts);
+        reachWithBody(pose, target, source, sourceJoints, contacts);
         return;
     }
     for (ActiveContact const &active : contacts)
         if (not isLeg(active))
-            touch(pose, target, source, sourcePose, active);
+            touch(pose, target, source, sourceJoints, active);
 }
 
 void EmoteFit::reachWithBody(
     Pose &pose,
     SkinnedModel const &target,
     SkinnedModel const &source,
-    Pose const &sourcePose,
+    std::vector<glm::vec3> const &sourceJoints,
     std::span<ActiveContact const> contacts) const
 {
     std::array<int, 3> const spine{
@@ -372,7 +374,7 @@ void EmoteFit::reachWithBody(
                 if (isLeg(active) != legPass or (legPass and pass == 0))
                     continue;
                 std::optional<glm::vec3> const goal =
-                    touch(pose, target, source, sourcePose, active);
+                    touch(pose, target, source, sourceJoints, active);
                 if (not goal)
                     continue;
                 std::array<int, 3> const chain = limbChain(target, active.contact->limb);
@@ -545,7 +547,7 @@ std::optional<glm::vec3> EmoteFit::touch(
     Pose &pose,
     SkinnedModel const &target,
     SkinnedModel const &source,
-    Pose const &sourcePose,
+    std::vector<glm::vec3> const &sourceJoints,
     ActiveContact const &active) const
 {
     EmoteContact const &contact = *active.contact;
@@ -564,7 +566,6 @@ std::optional<glm::vec3> EmoteFit::touch(
     int const sourceEnd = source.humanBone(contact.limb).value_or(-1);
     if (sourceEnd < 0)
         return std::nullopt;
-    std::vector<glm::vec3> const sourceJoints = jointPositions(source, sourcePose);
     std::vector<glm::vec3> const targetJoints = jointPositions(target, pose);
     glm::vec3 const effector = sourceJoints[static_cast<size_t>(sourceEnd)];
     glm::vec3 goal = targetJoints[static_cast<size_t>(chain[2])];

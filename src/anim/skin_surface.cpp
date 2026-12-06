@@ -72,6 +72,16 @@ float jointShare(gfx::SkinnedVertex const &vertex, std::vector<bool> const &join
     return share;
 }
 
+// Per node: the node itself if it is a humanoid bone, else its nearest humanoid ancestor.
+std::vector<int> humanoidRegions(SkinnedModel const &model)
+{
+    std::vector<int> regions(model.parents.size(), -1);
+    for (auto const &bone : model.humanBones)
+        regions[static_cast<size_t>(bone.second)] = bone.second;
+    inheritNodeLabels(regions, model);
+    return regions;
+}
+
 SkinSurface::SkinSurface(
     SkinnedModel const &model,
     std::span<PrimitiveRange const> primitives,
@@ -207,10 +217,7 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
     // garment reaches fewer. Among primitives reaching as many, the one carrying the most soft
     // tissue (chest and hips) and nearest to its bones is the skin, not a boned garment. Distance
     // alone would pick a close-fitting garment: it never reaches the arms, legs and head.
-    std::vector<int> regions(model.parents.size(), -1);
-    for (auto const &bone : model.humanBones)
-        regions[static_cast<size_t>(bone.second)] = bone.second;
-    inheritNodeLabels(regions, model);
+    std::vector<int> const regions = humanoidRegions(model);
     // Each tissue chain's own palette entries: the skin carries all the body's tissue (chest and
     // hips), a garment only what it covers.
     std::vector<int> chainOf(model.palette.size(), -1);
@@ -285,10 +292,7 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
 void SkinSurface::indexRegions(
     SkinnedModel const &model, std::span<PrimitiveRange const> primitives)
 {
-    std::vector<int> regions(model.parents.size(), -1);
-    for (auto const &bone : model.humanBones)
-        regions[static_cast<size_t>(bone.second)] = bone.second;
-    inheritNodeLabels(regions, model);
+    std::vector<int> const regions = humanoidRegions(model);
     d_skinRegions.reserve(d_range.count);
     for (uint32_t vertex = d_range.first; vertex < d_range.first + d_range.count; ++vertex)
     {
@@ -320,7 +324,7 @@ void SkinSurface::gridSkin()
 {
     for (uint32_t vertex = d_range.first; vertex < d_range.first + d_range.count; ++vertex)
         if (d_drawn[vertex])
-            d_grid[cellKey(cellOf(d_positions[vertex]))].push_back(vertex);
+            d_grid[cellKey(cellOf(d_positions[vertex], d_cell))].push_back(vertex);
 }
 
 std::optional<uint32_t>
@@ -343,13 +347,13 @@ SkinSurface::nearestSkinVertex(glm::vec3 point, std::optional<int> region) const
     return nearest;
 }
 
-glm::ivec3 SkinSurface::cellOf(glm::vec3 point) const
+glm::ivec3 cellOf(glm::vec3 position, float size)
 {
-    glm::ivec3 const cell(glm::floor(point / d_cell));
+    glm::ivec3 const cell(glm::floor(position / size));
     return cell;
 }
 
-uint64_t SkinSurface::cellKey(glm::ivec3 cell)
+uint64_t cellKey(glm::ivec3 cell)
 {
     auto const part = [](int value)
     { return static_cast<uint64_t>(static_cast<uint32_t>(value) & 0x1fffffu); };

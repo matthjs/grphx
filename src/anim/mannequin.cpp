@@ -1097,9 +1097,7 @@ Mannequin buildMannequin(float height)
     {
         model.clips.push_back(makeClip("Slide", 1.0f, model.restPose, slidePose));
         // An emote. Its speed is how fast the player glides backwards for the feet to stay put.
-        Pose standing = model.restPose;
-        if (int const idle = model.findClip("Idle"); idle >= 0)
-            sampleClip(model.clips[static_cast<size_t>(idle)], 0.0f, standing);
+        Pose const standing = standingPose(model);
         AnimationClip moonwalk = makeClip(
             "Moonwalk",
             kMoonwalkCycle,

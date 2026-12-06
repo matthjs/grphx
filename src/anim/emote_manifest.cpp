@@ -1,5 +1,7 @@
 #include "anim/emote_manifest.hpp"
 
+#include "anim/json.hpp"
+
 #include <simdjson.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@ namespace
 {
 
 using Element = simdjson::dom::element;
+using json::read;
 
 constexpr std::array<std::pair<std::string_view, BodyPart>, 7> kBodyParts{{
     {"fullBody", BodyPart::FullBody},
@@ -25,32 +28,6 @@ constexpr std::array<std::pair<std::string_view, BodyPart>, 7> kBodyParts{{
     {"rightArm", BodyPart::RightArm},
     {"head", BodyPart::Head},
 }};
-
-// Reads one value into `out`; returns an error message, empty on success.
-std::string read(Element value, std::string &out)
-{
-    std::string_view text;
-    if (value.get_string().get(text))
-        return "expected a string";
-    out = text;
-    return {};
-}
-
-std::string read(Element value, bool &out)
-{
-    if (value.get_bool().get(out))
-        return "expected true or false";
-    return {};
-}
-
-std::string read(Element value, float &out)
-{
-    double number = 0.0;
-    if (value.get_double().get(number))
-        return "expected a number";
-    out = static_cast<float>(number);
-    return {};
-}
 
 std::string read(Element value, BodyPart &out)
 {

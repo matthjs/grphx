@@ -1,12 +1,13 @@
 #include "anim/bone_cloth.hpp"
 
+#include "anim/limb_ik.hpp"
+
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/norm.hpp>
 #include <glm/gtx/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 namespace grphx
@@ -43,16 +44,6 @@ constexpr float kGround = 0.005f; // metres above the soles
 constexpr float kTeleport = 0.6f; // metres a point may jump in a frame before a reset
 constexpr int kFitIterations = 12;
 constexpr float kSettleStep = 1.0f / 60.0f;
-
-glm::quat rotationOf(glm::mat4 const &matrix)
-{
-    return glm::normalize(
-        glm::quat_cast(
-            glm::mat3(
-                glm::normalize(glm::vec3(matrix[0])),
-                glm::normalize(glm::vec3(matrix[1])),
-                glm::normalize(glm::vec3(matrix[2])))));
-}
 
 // An orthonormal frame along `along`, turned towards `side`; none when they are parallel.
 std::optional<glm::mat3> frameOf(glm::vec3 const &along, glm::vec3 const &side)

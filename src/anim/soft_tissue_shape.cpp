@@ -11,7 +11,6 @@
 #include <array>
 #include <cmath>
 #include <optional>
-#include <unordered_set>
 #include <vector>
 
 namespace grphx
@@ -50,9 +49,9 @@ struct SizeOffsets
 };
 
 // The node itself, or its nearest ancestor, that is a humanoid bone; -1 if none.
-int humanoidAncestor(SkinnedModel const &model, std::unordered_set<int> const &humanoid, int node)
+int humanoidAncestor(SkinnedModel const &model, std::vector<bool> const &humanoid, int node)
 {
-    while (node >= 0 and not humanoid.contains(node))
+    while (node >= 0 and not humanoid[static_cast<size_t>(node)])
         node = model.parents[static_cast<size_t>(node)];
     return node;
 }
@@ -67,10 +66,10 @@ bool carries(SkinnedModel const &model, int ancestor, int node)
 // Upper-body tissue chains, or the lower-body ones on the pelvis (not the thighs' or calves').
 TissuePart findPart(SkinnedModel const &model, SoftTissue part)
 {
-    std::unordered_set<int> humanoid;
+    std::vector<bool> humanoid(model.parents.size(), false);
     for (auto const &bone : model.humanBones)
-        humanoid.insert(bone.second);
-    auto const hips = model.humanBones.find("hips");
+        humanoid[static_cast<size_t>(bone.second)] = true;
+    std::optional<int> const hips = model.humanBone("hips");
     std::vector<glm::mat4> rest;
     computeNodeTransforms(model, model.restPose, rest);
     TissuePart found{.joints = std::vector<bool>(model.palette.size(), false)};
@@ -81,8 +80,7 @@ TissuePart findPart(SkinnedModel const &model, SoftTissue part)
         int const first = chain.joints.front().node;
         bool const wanted = part == SoftTissue::Upper
             ? chain.upperBody
-            : chain.tissue and hips != model.humanBones.end() and
-                humanoidAncestor(model, humanoid, first) == hips->second;
+            : chain.tissue and hips and humanoidAncestor(model, humanoid, first) == *hips;
         if (not wanted)
             continue;
         SpringJoint const &last = chain.joints.back();
@@ -263,10 +261,10 @@ SizeOffsets unriggedOffsets(SkinnedModel const &model, SkinSurface const &skin, 
     computeNodeTransforms(model, model.restPose, nodes);
     for (size_t idx = 0; idx < kLandmarks.size(); ++idx)
     {
-        auto const found = model.humanBones.find(kLandmarks[idx]);
-        if (found == model.humanBones.end())
+        std::optional<int> const found = model.humanBone(kLandmarks[idx]);
+        if (not found)
             return offsets;
-        landmarks[idx] = glm::vec3(nodes[static_cast<size_t>(found->second)][3]);
+        landmarks[idx] = glm::vec3(nodes[static_cast<size_t>(*found)][3]);
     }
     glm::vec3 const pelvis = 0.5f * (landmarks[1] + landmarks[2]);
     glm::vec3 const shoulders = 0.5f * (landmarks[3] + landmarks[4]);
@@ -287,11 +285,8 @@ SizeOffsets unriggedOffsets(SkinnedModel const &model, SkinSurface const &skin, 
     constexpr std::array<char const *, 3> kChest{"spine", "chest", "upperChest"};
     std::array<int, 3> regions{-1, -1, -1};
     for (size_t idx = 0; idx < regions.size(); ++idx)
-    {
-        auto const found = model.humanBones.find(upper ? kChest[idx] : kLandmarks[idx]);
-        if (found != model.humanBones.end())
-            regions[idx] = found->second;
-    }
+        if (std::optional<int> const found = model.humanBone(upper ? kChest[idx] : kLandmarks[idx]))
+            regions[idx] = *found;
     glm::vec3 const center = upper ? shoulders - 0.24f * torso : pelvis + 0.065f * torso;
     float const radiusX = (upper ? 0.6f : 1.3f) * width;
     float const radiusY = (upper ? 0.21f : 0.26f) * height;
@@ -325,17 +320,27 @@ SizeOffsets unriggedOffsets(SkinnedModel const &model, SkinSurface const &skin, 
     return offsets;
 }
 
+// A garment vertex the size change moves: not the skin itself, hair, or a garment the spring
+// bones swing on their own.
+bool followsSkin(
+    SkinnedModel const &model,
+    SkinSurface const &skin,
+    std::vector<bool> const &hair,
+    uint32_t vertex)
+{
+    return skin.drawn(vertex) and not skin.onSkin(vertex) and
+        jointShare(model.mesh.skinnedVertices[vertex], hair) < kSimulatedShare;
+}
+
 // Garment vertices take the offset of the skin under them, near or far: a size change moves the
 // whole garment shell, not only the tight parts (a coat's chest follows the bust even loose).
 void conformGarments(
     SkinnedModel const &model, SkinSurface const &skin, std::vector<glm::vec3> &offsets)
 {
     std::vector<bool> const hair = springJoints(model, isHair);
-    std::vector<gfx::SkinnedVertex> const &vertices = model.mesh.skinnedVertices;
-    for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
+    for (uint32_t vertex = 0; vertex < model.mesh.skinnedVertices.size(); ++vertex)
     {
-        if (not skin.drawn(vertex) or skin.onSkin(vertex) or
-            jointShare(vertices[vertex], hair) >= kSimulatedShare)
+        if (not followsSkin(model, skin, hair, vertex))
             continue;
         std::optional<SkinSample> const under = skin.nearest(vertex);
         if (not under or under->height < -kTightFit * skin.metre())
@@ -363,10 +368,9 @@ std::vector<glm::vec3> clothingClearance(
         moved[vertex] = offsets[vertex] * steps;
     SkinSurface const sized = skin.moved(moved);
     std::vector<bool> const hair = springJoints(model, isHair);
-    for (uint32_t vertex = 0; vertex < vertices.size(); ++vertex)
+    for (uint32_t vertex = 0; vertex < model.mesh.skinnedVertices.size(); ++vertex)
     {
-        if (not skin.drawn(vertex) or skin.onSkin(vertex) or
-            jointShare(vertices[vertex], hair) >= kSimulatedShare)
+        if (not followsSkin(model, skin, hair, vertex))
             continue;
         // Any clothing outside the body, however far: the fullest skin reaches far.
         std::optional<SkinSample> const before = skin.nearest(vertex);

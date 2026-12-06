@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace grphx
@@ -38,6 +39,23 @@ glm::vec3 transformPoint(glm::mat4 const &matrix, glm::vec3 point)
 {
     glm::vec3 const transformed(matrix * glm::vec4(point, 1.0f));
     return transformed;
+}
+
+// The VRM colliders with the node frames `frames`, then `toWorld`, applied.
+std::vector<Capsule> worldColliders(
+    SkinnedModel const &model, std::vector<glm::mat4> const &frames, glm::mat4 const &toWorld)
+{
+    std::vector<Capsule> colliders;
+    colliders.reserve(model.vrm.colliders.size());
+    for (SpringCollider const &collider : model.vrm.colliders)
+    {
+        glm::mat4 const matrix = toWorld * frames[static_cast<size_t>(collider.node)];
+        colliders.push_back(
+            {transformPoint(matrix, collider.offset),
+             transformPoint(matrix, collider.tail),
+             collider.radius * maxScale(matrix)});
+    }
+    return colliders;
 }
 
 glm::vec3 directionOr(glm::vec3 delta, glm::vec3 fallback)
@@ -263,24 +281,15 @@ void measureRestClearance(SkinnedModel &model)
           "rightLowerLeg",
           "leftFoot",
           "rightFoot"})
-        if (auto const found = model.humanBones.find(bone); found != model.humanBones.end())
-            onLeg[static_cast<size_t>(found->second)] = true;
+        if (std::optional<int> const node = model.humanBone(bone))
+            onLeg[static_cast<size_t>(*node)] = true;
     for (int const node : model.order) // parents come first
     {
         int const parent = model.parents[static_cast<size_t>(node)];
         if (parent >= 0 and onLeg[static_cast<size_t>(parent)])
             onLeg[static_cast<size_t>(node)] = true;
     }
-    std::vector<Capsule> colliders;
-    colliders.reserve(model.vrm.colliders.size());
-    for (SpringCollider const &collider : model.vrm.colliders)
-    {
-        glm::mat4 const &matrix = rest[static_cast<size_t>(collider.node)];
-        colliders.push_back(
-            {transformPoint(matrix, collider.offset),
-             transformPoint(matrix, collider.tail),
-             collider.radius * maxScale(matrix)});
-    }
+    std::vector<Capsule> const colliders = worldColliders(model, rest, glm::mat4(1.0f));
     for (SpringChain &chain : model.vrm.springs)
     {
         chain.restClearance.clear();
@@ -403,16 +412,7 @@ void SpringBones::simulate(
     d_tails.resize(base.size());
     std::vector<glm::mat4> animated;
     computeNodeTransforms(model, base, animated);
-    std::vector<Capsule> colliders;
-    colliders.reserve(model.vrm.colliders.size());
-    for (SpringCollider const &collider : model.vrm.colliders)
-    {
-        glm::mat4 const matrix = toWorld * animated[static_cast<size_t>(collider.node)];
-        colliders.push_back(
-            {transformPoint(matrix, collider.offset),
-             transformPoint(matrix, collider.tail),
-             collider.radius * maxScale(matrix)});
-    }
+    std::vector<Capsule> const colliders = worldColliders(model, animated, toWorld);
 
     struct DrivenJoint
     {
