@@ -178,7 +178,7 @@ PlayedPose playEmote(
         springs.update(result.pose, model, model.rootFix, kStep);
         computePalette(model, result.pose, result.palette);
         result.nodes = posedNodes(model, result.pose);
-        cloth.update(model.cloth, model, result.palette, result.nodes);
+        cloth.update(model.cloth, model, result.palette, result.nodes, glm::mat4(1.0f), kStep);
         cloth.writeJoints(model.cloth, model, result.palette, result.palette);
     }
     result.cloth.assign(cloth.positions().begin(), cloth.positions().end());

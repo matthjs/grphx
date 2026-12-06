@@ -36,6 +36,9 @@ class ClothRig
             glm::vec3 rest{0.0f}; // metres after the root fix
             glm::mat4 base{1.0f}; // bind space to skeleton, in the rest pose
             SkinPoint follow;     // the representative's skinning: the goal in every pose
+            // How freely it swings away from that goal: 0 where the garment is held (its top),
+            // 1 at the hem.
+            float freedom = 0.0f;
         };
 
         // A capsule around `node`: a segment to `end`'s origin, or (with `end` -1) a capsule in
@@ -102,6 +105,10 @@ class ClothRig
 class ClothSim
 {
     std::vector<glm::vec3> d_positions; // metres after the root fix
+    // Where each point was in the world in the last two steps: its momentum. Empty until the
+    // first step with time passing, and after a reset.
+    std::vector<glm::vec3> d_world;
+    std::vector<glm::vec3> d_previous;
 
     public:
         ClothSim() = default;
@@ -110,21 +117,32 @@ class ClothSim
         void reset(ClothRig const &rig);
         bool empty() const { return d_positions.empty(); }
 
-        // Places every proxy at its representative's skinned position for this pose, then relaxes
-        // the links and pushes it out of the body and the ground. `palette` holds the model joints
-        // (the result of computePalette, before the proxy matrices are appended); `nodes` are the
-        // bone transforms in metres after the root fix (posedNodes).
+        // Moves every proxy towards its representative's skinned position for this pose, then
+        // relaxes the links and pushes it out of the body and the ground. With `dt` above zero
+        // the points also keep their momentum and fall, held to the skinned shape by a spring
+        // that is stiff at the garment's top and loose at its hem; with `dt` zero they take the
+        // skinned shape exactly. `palette` holds the model joints (the result of
+        // computePalette, before the proxy matrices are appended); `nodes` are the bone
+        // transforms in metres after the root fix (posedNodes); `placement` takes those metres
+        // into the world (the character's position, facing and lean), so momentum is kept in
+        // the world and a turn swings the hem.
         void update(
             ClothRig const &rig,
             SkinnedModel const &model,
             std::span<glm::mat4 const> palette,
-            std::span<glm::mat4 const> nodes);
+            std::span<glm::mat4 const> nodes,
+            glm::mat4 const &placement = glm::mat4(1.0f),
+            float dt = 0.0f);
         void writeJoints(
             ClothRig const &rig,
             SkinnedModel const &model,
             std::span<glm::mat4 const> posePalette,
             std::vector<glm::mat4> &palette) const;
         std::span<glm::vec3 const> positions() const { return d_positions; }
+
+    private:
+        // Moves the skinned goals in d_positions to where the swinging cloth is (see update).
+        void swing(ClothRig const &rig, glm::mat4 const &placement, float dt);
 };
 
 // Diagnostics: how many simulated proxy points are inside the body colliders and the deepest one,

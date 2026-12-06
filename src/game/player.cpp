@@ -804,7 +804,8 @@ void Player::animate(float dt)
     if (not d_shown->cloth.empty())
     {
         std::vector<glm::mat4> const nodes = posedNodes(*d_shown, pose);
-        d_cloth.update(d_shown->cloth, *d_shown, d_palette, nodes);
+        glm::mat4 const placement = modelMatrix() * glm::inverse(d_shown->rootFix);
+        d_cloth.update(d_shown->cloth, *d_shown, d_palette, nodes, placement, dt);
         d_cloth.writeJoints(d_shown->cloth, *d_shown, d_palette, d_palette);
     }
 }

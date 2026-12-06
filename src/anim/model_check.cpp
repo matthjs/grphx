@@ -457,7 +457,8 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
     {
         Pose const settled = pose(clip, 0.0f, dt);
         computePalette(d_model, settled, palette);
-        d_cloth.update(d_model.cloth, d_model, palette, posedNodes(d_model, settled));
+        d_cloth.update(
+            d_model.cloth, d_model, palette, posedNodes(d_model, settled), glm::mat4(1.0f), dt);
     }
     // Idle plays long enough to see whether the hair comes to rest.
     float const length = idle ? std::max(clip.duration, 4.0f) : std::max(clip.duration, 0.5f);
@@ -469,7 +470,8 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
         float const clipTime = clip.duration > 0.0f ? std::fmod(time, clip.duration) : 0.0f;
         Pose const current = pose(clip, clipTime, dt);
         computePalette(d_model, current, palette);
-        d_cloth.update(d_model.cloth, d_model, palette, posedNodes(d_model, current));
+        d_cloth.update(
+            d_model.cloth, d_model, palette, posedNodes(d_model, current), glm::mat4(1.0f), dt);
         measureSprings(current, previous, time, idle and time > 1.0f);
         if (step % kSkinEvery != 0)
             continue;

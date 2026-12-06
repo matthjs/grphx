@@ -34,7 +34,15 @@ constexpr float kHairShare = 0.05f;    // more than this is hair, not cloth
 constexpr float kMaxRestError = 0.02f; // metres: a binding that moves a vertex this much is dropped
 constexpr size_t kClothPoints = 4;
 
+constexpr float kHemDepth = 0.6f; // metres below the waist where a garment swings freely
 constexpr int kIterations = 12;
+// Dynamics: the hem's spring back to the skinned shape is soft (it swings), the top's stiff.
+constexpr float kHeldRate = 80.0f; // per second, at the garment's top
+constexpr float kSwingRate = 7.0f; // per second, at the hem
+constexpr float kTether = 0.10f;   // metres the hem may stray from its skinned place
+constexpr float kDrag = 1.5f;      // per second: air slows the swing
+constexpr float kGravity = 9.81f;
+constexpr float kMaxStep = 1.0f / 30.0f; // a long frame is simulated as this long
 constexpr float kGround = 0.003f;
 constexpr float kColliderMargin = 0.006f;
 
@@ -249,6 +257,7 @@ ClothRig ClothRig::build(SkinnedModel const &model, SkinSurface const &skin)
         proxy.rest = restPositions[representative.first];
         proxy.base = restMatrix(restPalette, vertex);
         proxy.follow = {vertex.joints, vertex.weights, vertex.position};
+        proxy.freedom = std::clamp((waist - proxy.rest.y) / kHemDepth, 0.0f, 1.0f);
         cellProxy[cell] = static_cast<uint32_t>(rig.d_proxies.size());
         rig.d_proxies.push_back(proxy);
     }
@@ -496,6 +505,8 @@ ClothSim::ClothSim(ClothRig const &rig)
 
 void ClothSim::reset(ClothRig const &rig)
 {
+    d_world.clear();
+    d_previous.clear();
     d_positions.clear();
     for (ClothRig::Proxy const &proxy : rig.proxies())
         d_positions.push_back(proxy.rest);
@@ -505,7 +516,9 @@ void ClothSim::update(
     ClothRig const &rig,
     SkinnedModel const &model,
     std::span<glm::mat4 const> palette,
-    std::span<glm::mat4 const> nodes)
+    std::span<glm::mat4 const> nodes,
+    glm::mat4 const &placement,
+    float dt)
 {
     if (rig.empty())
         return;
@@ -520,6 +533,8 @@ void ClothSim::update(
         glm::mat4 const skin = blendedMatrix(palette, proxy.follow.joints, proxy.follow.weights);
         d_positions[idx] = glm::vec3(model.rootFix * skin * proxy.follow.bindPosition);
     }
+    if (dt > 0.0f)
+        swing(rig, placement, std::min(dt, kMaxStep));
 
     // Collisions and links are solved as position projections from the skinned shape: the
     // garment already hangs the way it was authored, and only a leg or the ground moves it.
@@ -556,6 +571,43 @@ void ClothSim::update(
             }
             d_positions[idx].y = std::max(d_positions[idx].y, kGround);
         }
+    }
+    if (dt <= 0.0f)
+        return;
+    d_world.resize(d_positions.size());
+    for (size_t idx = 0; idx != d_positions.size(); ++idx)
+        d_world[idx] = glm::vec3(placement * glm::vec4(d_positions[idx], 1.0f));
+}
+
+void ClothSim::swing(ClothRig const &rig, glm::mat4 const &placement, float dt)
+{
+    std::vector<ClothRig::Proxy> const &proxies = rig.proxies();
+    if (d_world.size() != proxies.size()) // the first step: start at rest, on the goal
+    {
+        d_world.resize(proxies.size());
+        for (size_t idx = 0; idx != proxies.size(); ++idx)
+            d_world[idx] = glm::vec3(placement * glm::vec4(d_positions[idx], 1.0f));
+        d_previous = d_world;
+        return;
+    }
+    glm::mat4 const toModel = glm::inverse(placement);
+    float const keep = std::exp(-kDrag * dt);
+    glm::vec3 const fall(0.0f, -kGravity * dt * dt, 0.0f);
+    for (size_t idx = 0; idx != proxies.size(); ++idx)
+    {
+        float const freedom = proxies[idx].freedom;
+        glm::vec3 const goal(placement * glm::vec4(d_positions[idx], 1.0f));
+        glm::vec3 const current = d_world[idx];
+        // Verlet: the last step's motion carries on, and the point falls.
+        glm::vec3 next = current + (current - d_previous[idx]) * keep + fall * freedom;
+        float const rate = glm::mix(kHeldRate, kSwingRate, freedom);
+        next = glm::mix(next, goal, 1.0f - std::exp(-rate * dt));
+        glm::vec3 const away = next - goal;
+        float const reach = kTether * freedom;
+        if (float const distance = glm::length(away); distance > reach)
+            next = goal + (distance > 1e-6f ? away * (reach / distance) : glm::vec3(0.0f));
+        d_previous[idx] = current;
+        d_positions[idx] = glm::vec3(toModel * glm::vec4(next, 1.0f));
     }
 }
 
