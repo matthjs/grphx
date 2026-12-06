@@ -36,11 +36,11 @@ glm::mat4 blendedMatrix(std::span<glm::mat4 const> palette, glm::uvec4 joints, g
 // it, and how much a garment vertex there follows the skin (one close to it, none far away).
 struct SkinSample
 {
-        std::array<uint32_t, 3> corners{};
-        glm::vec3 weights{1.0f, 0.0f, 0.0f}; // barycentric, summing to one
-        float follow = 0.0f;
-        float height = 0.0f;    // how far out from the skin (negative: inside it)
-        glm::vec3 normal{0.0f}; // the skin's there, unit
+    std::array<uint32_t, 3> corners{};
+    glm::vec3               weights{1.0f, 0.0f, 0.0f}; // barycentric, summing to one
+    float                   follow = 0.0f;
+    float                   height = 0.0f; // how far out from the skin (negative: inside it)
+    glm::vec3               normal{0.0f}; // the skin's there, unit
 };
 
 // The skin of a character at rest, in model space (each mesh may have its own bind space): the
@@ -51,20 +51,20 @@ struct SkinSample
 // NOLINTNEXTLINE(bugprone-exception-escape)
 class SkinSurface
 {
-        using Grid = std::unordered_map<uint64_t, std::vector<uint32_t>>;
+    using Grid = std::unordered_map<uint64_t, std::vector<uint32_t>>;
 
-        std::optional<size_t> d_primitive;
-        PrimitiveRange d_range;
-        std::vector<glm::vec3> d_positions; // every vertex
-        std::vector<glm::vec3> d_normals;   // unit, or zero
-        std::vector<bool> d_drawn;
-        // nearest humanoid ancestor of each skin vertex's main bone
-        std::vector<int> d_skinRegions;
-        std::vector<std::optional<int>> d_targetRegions;
-        std::vector<std::vector<std::array<uint32_t, 3>>> d_around; // skin triangles at each vertex
-        Grid d_grid;                                                // skin vertices by cell
-        float d_metre = 1.0f;                                       // model units
-        float d_cell = 1.0f;
+    std::optional<size_t>  d_primitive;
+    PrimitiveRange         d_range;
+    std::vector<glm::vec3> d_positions; // every vertex
+    std::vector<glm::vec3> d_normals;   // unit, or zero
+    std::vector<bool>      d_drawn;
+    // nearest humanoid ancestor of each skin vertex's main bone
+    std::vector<int>                                  d_skinRegions;
+    std::vector<std::optional<int>>                   d_targetRegions;
+    std::vector<std::vector<std::array<uint32_t, 3>>> d_around; // skin triangles at each vertex
+    Grid                                              d_grid; // skin vertices by cell
+    float                                             d_metre = 1.0f; // model units
+    float                                             d_cell = 1.0f;
 
     public:
         SkinSurface(

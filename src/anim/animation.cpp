@@ -113,8 +113,8 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
 {
     struct Alias
     {
-            char const *bone;
-            std::initializer_list<char const *> names;
+        char const *bone;
+        std::initializer_list<char const *> names;
     };
     static Alias const aliases[] = {
         {"hips", {"hips", "pelvis", "chips"}},
@@ -282,9 +282,9 @@ std::optional<gfx::ImageData> loadImageFile(std::filesystem::path const &path, b
 // The names of a model's overrides that matched something, to report those that did not.
 struct OverrideUse
 {
-        std::set<std::string, std::less<>> hide;
-        std::set<std::string, std::less<>> materials;
-        std::set<std::string, std::less<>> images;
+    std::set<std::string, std::less<>> hide;
+    std::set<std::string, std::less<>> materials;
+    std::set<std::string, std::less<>> images;
 };
 
 void warnUnused(ModelOverrides const &overrides, OverrideUse const &use)

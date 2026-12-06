@@ -125,9 +125,9 @@ void buildSkeleton(SkinnedModel &model)
 {
     struct BoneSetup
     {
-            Bone bone;
-            Bone parent;
-            glm::vec3 offset; // from the parent's origin, in the rest pose
+        Bone      bone;
+        Bone      parent;
+        glm::vec3 offset; // from the parent's origin, in the rest pose
     };
     BoneSetup const bones[] = {
         {Bone::Pelvis, Bone::Count, {0.0f, 0.98f, 0.0f}},
@@ -237,14 +237,14 @@ void setRotation(Pose &pose, Bone bone, glm::quat rotation)
 // Gait parameters shared by walking and running.
 struct Gait
 {
-        float legSwing;
-        float kneeBase;
-        float kneeBend;
-        float armSwing;
-        float elbowBend;
-        float lean;
-        float twist;
-        float bob;
+    float legSwing;
+    float kneeBase;
+    float kneeBend;
+    float armSwing;
+    float elbowBend;
+    float lean;
+    float twist;
+    float bob;
 };
 
 void swingArm(Pose &pose, Gait const &gait, bool left, float swing, float lag)
@@ -536,15 +536,15 @@ AnimationClip makeClip(
 // One stretch of a source clip baked into a mannequin clip.
 struct Segment
 {
-        char const *source;
-        char const *name;
-        float start;       // where the baked clip starts, as a fraction of the source clip
-        float span = 1.0f; // how much of the source clip it covers
-        bool loop = true;
-        bool reverse = false;
-        bool narrowArms = false; // the source holds its elbows out around a broad torso
-        float stance = 1.0f;     // scales how far the feet stand apart and staggered
-        float speed = 0.0f;      // travel per second when the source has no root motion
+    char const *source;
+    char const *name;
+    float       start;              // where the baked clip starts, as a fraction of the source clip
+    float       span = 1.0f;        // how much of the source clip it covers
+    bool        loop = true;
+    bool        reverse = false;
+    bool        narrowArms = false; // the source holds its elbows out around a broad torso
+    float       stance = 1.0f;      // scales how far the feet stand apart and staggered
+    float       speed = 0.0f;       // travel per second when the source has no root motion
 };
 
 // Model-space position of a node in a pose.
@@ -811,16 +811,16 @@ Pose mirrored(Pose const &pose)
 // NOLINTNEXTLINE(bugprone-exception-escape)
 struct MotionSource
 {
-        SkinnedModel rig;
-        Retarget retarget;
+    SkinnedModel rig;
+    Retarget     retarget;
 };
 
 // Loads each motion file once.
 class MotionSources
 {
-        SkinnedModel const &d_model;
-        std::filesystem::path d_directory;
-        std::map<std::string, std::expected<MotionSource, std::string>> d_sources;
+    SkinnedModel const                                              &d_model;
+    std::filesystem::path                                            d_directory;
+    std::map<std::string, std::expected<MotionSource, std::string>>  d_sources;
 
     public:
         MotionSources(SkinnedModel const &model, std::filesystem::path directory) :
@@ -881,9 +881,9 @@ std::expected<AnimationClip, std::string> bakeSource(
 // One layer of an emote, baked onto the mannequin.
 struct BakedLayer
 {
-        EmoteLayer const *layer;
-        AnimationClip clip;
-        Pose reference; // its first frame, which additive layers move relative to
+    EmoteLayer const *layer;
+    AnimationClip     clip;
+    Pose              reference; // its first frame, which additive layers move relative to
 };
 
 // Resamples `base` with the emote's layers, mirroring and playback rate applied.

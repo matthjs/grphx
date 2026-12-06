@@ -16,10 +16,10 @@ namespace grphx
 // page; the scroll wheel turns the pages.
 class EmoteWheel
 {
-        bool d_open = false;
-        glm::vec2 d_aim{0.0f}; // mouse movement since opening, at most kAimReach long
-        size_t d_page = 0;
-        std::vector<Emote> d_emotes;
+    bool               d_open = false;
+    glm::vec2          d_aim{0.0f}; // mouse movement since opening, at most kAimReach long
+    size_t             d_page = 0;
+    std::vector<Emote> d_emotes;
 
     public:
         void setEmotes(std::vector<Emote> emotes);

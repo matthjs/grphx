@@ -1,4 +1,4 @@
-        #pragma once
+#pragma once
 
 #include "gfx/context.hpp"
 #include "gfx/render_graph.hpp"

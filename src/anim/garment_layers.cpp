@@ -34,15 +34,15 @@ constexpr float kTight = 0.03f;          // metres from the skin: garment this c
 
 struct Candidate
 {
-        uint32_t vertex = 0;
-        size_t primitive = 0;
+    uint32_t vertex = 0;
+    size_t   primitive = 0;
 };
 
 struct Influences
 {
-        uint32_t vertex = 0;
-        glm::uvec4 joints{0};
-        glm::vec4 weights{0.0f};
+    uint32_t   vertex = 0;
+    glm::uvec4 joints{0};
+    glm::vec4  weights{0.0f};
 };
 
 using Grid = std::unordered_map<uint64_t, std::vector<Candidate>>;
@@ -63,8 +63,8 @@ glm::ivec3 cellOf(glm::vec3 position, float size)
 // Weights of a few joints, added up per joint (at most three vertices' four influences).
 struct WeightMix
 {
-        std::array<std::pair<uint32_t, float>, 12> entries{};
-        size_t count = 0;
+    std::array<std::pair<uint32_t, float>, 12> entries{};
+    size_t                                     count = 0;
 };
 
 void addWeight(WeightMix &mix, uint32_t joint, float weight)

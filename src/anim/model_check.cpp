@@ -51,9 +51,9 @@ constexpr double kMaxTextureMegabytes = 256.0;
 // What a check of one model found.
 struct ModelReport
 {
-        std::vector<std::string> problems;
-        std::vector<std::string> notes;
-        std::vector<std::pair<std::string, size_t>> clips; // problems per clip played
+    std::vector<std::string>                    problems;
+    std::vector<std::string>                    notes;
+    std::vector<std::pair<std::string, size_t>> clips; // problems per clip played
 };
 
 // The humanoid bone name of a node if it has one, else the node's name.
@@ -223,8 +223,8 @@ std::vector<glm::vec3> skin(SkinnedModel const &model, std::vector<glm::mat4> co
             for (glm::length_t component = 0; component < 4; ++component)
                 matrix += palette[cloth->joints[component]] * cloth->weights[component];
         else
-        for (glm::length_t component = 0; component < 4; ++component)
-            matrix += palette[vertex.joints[component]] * vertex.weights[component];
+            for (glm::length_t component = 0; component < 4; ++component)
+                matrix += palette[vertex.joints[component]] * vertex.weights[component];
         positions.emplace_back(model.rootFix * matrix * vertex.position);
     }
     return positions;
@@ -244,12 +244,12 @@ std::vector<float> edgeLengths(SkinnedModel const &model, std::vector<glm::vec3>
 // The worst moment of one finding in one clip.
 struct Worst
 {
-        float value = 0.0f;
-        float time = 0.0f;
-        int bone = -1;
-        int other = -1;    // a second bone involved
-        float rest = 0.0f; // the value at rest
-        size_t count = 0;  // how many samples (or triangles) failed
+    float  value = 0.0f;
+    float  time = 0.0f;
+    int    bone = -1;
+    int    other = -1;  // a second bone involved
+    float  rest = 0.0f; // the value at rest
+    size_t count = 0;   // how many samples (or triangles) failed
 };
 
 void keepWorst(Worst &worst, float value, float time, int bone, int other = -1, float rest = 0.0f)
@@ -323,15 +323,15 @@ float worstInsideCollider(
 // wrong.
 class ClipRun
 {
-        SkinnedModel const &d_mannequin;
-        SkinnedModel const &d_model;
-        Retarget const &d_retarget;
-        EmoteFit const &d_fit;
-        Emote const *d_emote = nullptr; // the emote played, for its contacts
-        std::vector<float> const &d_restEdges;
-        SpringBones d_springs;
+    SkinnedModel const       &d_mannequin;
+    SkinnedModel const       &d_model;
+    Retarget const           &d_retarget;
+    EmoteFit const           &d_fit;
+    Emote const              *d_emote = nullptr; // the emote played, for its contacts
+    std::vector<float> const &d_restEdges;
+    SpringBones               d_springs;
     ClothSim                  d_cloth;
-        std::vector<float> d_settledInside; // per spring joint, at the first measurement
+    std::vector<float>        d_settledInside;   // per spring joint, at the first measurement
 
     public:
         Worst stretch;
@@ -339,7 +339,7 @@ class ClipRun
         Worst springGround;
         Worst springInside;
         Worst jitter;
-        bool exploded = false;
+        bool  exploded = false;
 
         ClipRun(
             SkinnedModel const &mannequin,

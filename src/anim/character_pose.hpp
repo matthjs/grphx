@@ -12,9 +12,9 @@ struct Emote;
 // An emote being played: which, how far through it (0 to 1), and how strongly it shows.
 struct EmotePlay
 {
-        Emote const *emote = nullptr;
-        float fraction = 0.0f;
-        float weight = 0.0f;
+    Emote const *emote = nullptr;
+    float        fraction = 0.0f;
+    float        weight = 0.0f;
 };
 
 // The pose a character shows for a pose of the mannequin: retargeted to its proportions, then

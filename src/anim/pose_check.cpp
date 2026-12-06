@@ -60,8 +60,8 @@ constexpr std::array<std::string_view, 25> kRegions{
 
 struct Measure
 {
-        float value = 0.0f;
-        std::string unit; // cm, deg, or empty for a count
+    float       value = 0.0f;
+    std::string unit; // cm, deg, or empty for a count
 };
 
 using Measures = std::map<std::string, Measure, std::less<>>;
@@ -275,10 +275,10 @@ void measureSkin(
     BodyShape const shape(model);
     struct Part
     {
-            std::string_view name;
-            int node = -1;
-            PartFrame frame;
-            std::vector<int> joined; // regions whose skin belongs in it
+        std::string_view name;
+        int              node = -1;
+        PartFrame        frame;
+        std::vector<int> joined; // regions whose skin belongs in it
     };
     std::vector<Part> parts;
     for (std::string_view const name : kContactTargets)

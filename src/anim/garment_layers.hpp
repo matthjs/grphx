@@ -14,10 +14,10 @@ class SkinSurface;
 // Where one glTF primitive's vertices went in a model's mesh.
 struct PrimitiveRange
 {
-        size_t node = 0; // the glTF node whose mesh it belongs to
-        uint32_t first = 0;
-        uint32_t count = 0;
-        std::optional<int> skinRegion; // source humanoid node, -1 disables fitting
+    size_t             node = 0;   // the glTF node whose mesh it belongs to
+    uint32_t           first = 0;
+    uint32_t           count = 0;
+    std::optional<int> skinRegion; // source humanoid node, -1 disables fitting
 };
 
 // Layers of one garment (a robe over a dress) are often weighted to different simulated bones.

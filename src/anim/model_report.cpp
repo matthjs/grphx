@@ -34,8 +34,8 @@ using Result = simdjson::simdjson_result<Element>; // a lookup that may have fai
 // The JSON and the binary chunk of a .glb / .vrm, or the JSON of a .gltf.
 struct ModelFile
 {
-        std::string json;
-        std::vector<uint8_t> binary;
+    std::string          json;
+    std::vector<uint8_t> binary;
 };
 
 std::optional<ModelFile> readModelFile(std::filesystem::path const &path)

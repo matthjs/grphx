@@ -198,8 +198,8 @@ void World::buildRocks(gfx::Renderer &renderer, uint32_t seed)
 
     struct Variant
     {
-            gfx::MeshId mesh;
-            std::vector<glm::vec3> points;
+        gfx::MeshId            mesh;
+        std::vector<glm::vec3> points;
     };
     std::vector<Variant> variants;
     for (size_t v = 0; v < 6; ++v)
@@ -370,8 +370,8 @@ void World::buildTestBed(gfx::Renderer &renderer)
     // of Shading"): their colour comes entirely from Fresnel.
     struct Sample
     {
-            glm::vec3 color;
-            Material material;
+        glm::vec3 color;
+        Material  material;
     };
     std::array<Sample, 7> const samples{{
         {{1.000f, 0.766f, 0.336f}, {.roughness = 0.3f, .metallic = 1.0f}}, // gold

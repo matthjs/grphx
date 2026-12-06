@@ -244,10 +244,10 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
     computeNodeTransforms(model, model.restPose, nodes);
     struct Candidate
     {
-            size_t primitive = 0;
-            size_t regions = 0;    // how many humanoid regions it reaches
-            size_t chains = 0;     // how many tissue chains move it
-            float distance = 0.0f; // its mean distance from the tissue bones moving it
+        size_t primitive = 0;
+        size_t regions = 0;     // how many humanoid regions it reaches
+        size_t chains = 0;      // how many tissue chains move it
+        float  distance = 0.0f; // its mean distance from the tissue bones moving it
     };
     std::optional<Candidate> best;
     for (size_t primitive = 0; primitive < primitives.size(); ++primitive)

@@ -43,17 +43,17 @@ void reachLimb(
 // thickness and wherever the rig puts the joint inside it (near the front of the knee, say).
 class LimbSurface
 {
-        // A surface point, skinned by the bones that move it: fingers and toes turn on their own,
-        // so their vertices don't ride rigidly on the hand or foot.
-        struct Point
-        {
-                glm::vec3 position{0.0f};         // at rest, in model space
-                std::array<glm::vec3, 4> local{}; // in each influencing bone's frame
-                std::array<uint32_t, 4> nodes{};  // the node each influence moves with
-                glm::vec4 weights{0.0f};
-        };
+    // A surface point, skinned by the bones that move it: fingers and toes turn on their own,
+    // so their vertices don't ride rigidly on the hand or foot.
+    struct Point
+    {
+        glm::vec3                position{0.0f}; // at rest, in model space
+        std::array<glm::vec3, 4> local{};        // in each influencing bone's frame
+        std::array<uint32_t, 4>  nodes{};        // the node each influence moves with
+        glm::vec4                weights{0.0f};
+    };
 
-        std::vector<std::vector<Point>> d_points; // per node
+    std::vector<std::vector<Point>> d_points; // per node
 
     public:
         LimbSurface() = default;

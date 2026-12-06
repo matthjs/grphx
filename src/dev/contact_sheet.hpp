@@ -17,12 +17,12 @@ namespace grphx
 // image.
 struct ContactShot
 {
-        float emoteTime = 0.0f;
-        CameraView view;
-        std::string label; // drawn into the top of the tile
-        glm::vec2 labelPosition{0.0f};
-        float labelSize = 0.0f;
-        bool capture = false; // the shot has settled: keep this frame
+    float       emoteTime = 0.0f;
+    CameraView  view;
+    std::string label;           // drawn into the top of the tile
+    glm::vec2   labelPosition{0.0f};
+    float       labelSize = 0.0f;
+    bool        capture = false; // the shot has settled: keep this frame
 };
 
 // What a contact sheet shows.
@@ -35,12 +35,12 @@ enum class SheetKind
 // The size and place of the character a contact sheet frames, in metres.
 struct SheetSubject
 {
-        glm::vec3 feet{0.0f};
-        glm::vec3 forward{0.0f, 0.0f, 1.0f};
-        float height = 1.8f;
-        glm::vec3 head{0.0f, 1.55f, 0.0f}; // the head bone
-        glm::vec3 boundsMin{0.0f};         // the posed skeleton's box; ignored when min == max
-        glm::vec3 boundsMax{0.0f};
+    glm::vec3 feet{0.0f};
+    glm::vec3 forward{0.0f, 0.0f, 1.0f};
+    float     height = 1.8f;
+    glm::vec3 head{0.0f, 1.55f, 0.0f}; // the head bone
+    glm::vec3 boundsMin{0.0f};         // the posed skeleton's box; ignored when min == max
+    glm::vec3 boundsMax{0.0f};
 };
 
 // A way to check an animation or a model without watching it: renders a series of shots and
@@ -48,15 +48,15 @@ struct SheetSubject
 // and the hair settle.
 class ContactSheet
 {
-        std::filesystem::path d_path;
-        SheetKind d_kind;
-        size_t d_columns;
-        float d_secondYaw = 90.0f; // an emote sheet's second row: degrees
-        float d_zoom = 1.0f;       // above 1: closer
-        float d_elevation = 0.0f;  // degrees the camera looks down from
-        size_t d_shot = 0;         // row * d_columns + column
-        size_t d_frame = 0;        // frames shown of this shot
-        std::vector<gfx::ImageData> d_tiles;
+    std::filesystem::path       d_path;
+    SheetKind                   d_kind;
+    size_t                      d_columns;
+    float                       d_secondYaw = 90.0f; // an emote sheet's second row: degrees
+    float                       d_zoom = 1.0f;       // above 1: closer
+    float                       d_elevation = 0.0f;  // degrees the camera looks down from
+    size_t                      d_shot = 0;          // row * d_columns + column
+    size_t                      d_frame = 0;         // frames shown of this shot
+    std::vector<gfx::ImageData> d_tiles;
 
     public:
         // `moments`: the columns of an emote sheet; a model sheet has four. `secondYaw`: the

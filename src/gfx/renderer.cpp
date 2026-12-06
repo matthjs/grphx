@@ -40,18 +40,18 @@ float lap(std::chrono::steady_clock::time_point &start)
 // Push constants per shader (max 128 bytes). Matrices are 16-byte aligned on the GPU.
 struct SkyPush
 {
-        VkDeviceAddress scene;
+    VkDeviceAddress scene;
 };
 
 // A draw's transform this frame and last frame (motion vectors); one per draw in Frame::transforms.
 struct DrawTransforms
 {
-        glm::mat4 model;
-        glm::mat4 previous;
-        glm::vec4 expression;
-        glm::vec4 tissueOffset;
-        glm::vec4 mouth;      // x: this frame, y: last frame; zw unused
-        glm::vec4 tissueSize; // xy: upper/lower this frame, zw: last frame
+    glm::mat4 model;
+    glm::mat4 previous;
+    glm::vec4 expression;
+    glm::vec4 tissueOffset;
+    glm::vec4 mouth;      // x: this frame, y: last frame; zw unused
+    glm::vec4 tissueSize; // xy: upper/lower this frame, zw: last frame
 };
 static_assert(sizeof(DrawTransforms) == 192);
 static_assert(sizeof(PackedSkinnedVertex) == 48);
@@ -59,115 +59,115 @@ static_assert(sizeof(PackedMorph) == 64);
 
 struct MeshPush
 {
-        VkDeviceAddress scene;
-        VkDeviceAddress vertices;
-        VkDeviceAddress transforms; // this draw's DrawTransforms
-        uint32_t cascade;           // shadow pass only
+    VkDeviceAddress scene;
+    VkDeviceAddress vertices;
+    VkDeviceAddress transforms; // this draw's DrawTransforms
+    uint32_t        cascade;    // shadow pass only
 };
 
 struct SkinnedPush
 {
-        VkDeviceAddress scene;
-        VkDeviceAddress vertices;
-        VkDeviceAddress morphs;
-        VkDeviceAddress joints;
-        VkDeviceAddress previousJoints;
-        VkDeviceAddress transforms; // this draw's DrawTransforms
-        uint32_t cascade;           // shadow pass only
-        uint32_t sampler;           // for the model's textures
+    VkDeviceAddress scene;
+    VkDeviceAddress vertices;
+    VkDeviceAddress morphs;
+    VkDeviceAddress joints;
+    VkDeviceAddress previousJoints;
+    VkDeviceAddress transforms; // this draw's DrawTransforms
+    uint32_t        cascade;    // shadow pass only
+    uint32_t        sampler;    // for the model's textures
 };
 
 struct TaaPush
 {
-        VkDeviceAddress scene;
-        uint32_t color; // bindless textures
-        uint32_t depth;
-        uint32_t motion;
-        uint32_t history;
-        uint32_t target; // bindless storage image
-        uint32_t sampler;
-        uint32_t width;
-        uint32_t height;
-        glm::vec2 jitter;   // pixels
-        float historyScale; // pre-exposure now / when the history was made
-        int flags;          // bit 0: history valid, bit 1: k-DOP clipping
+    VkDeviceAddress scene;
+    uint32_t        color;        // bindless textures
+    uint32_t        depth;
+    uint32_t        motion;
+    uint32_t        history;
+    uint32_t        target;       // bindless storage image
+    uint32_t        sampler;
+    uint32_t        width;
+    uint32_t        height;
+    glm::vec2       jitter;       // pixels
+    float           historyScale; // pre-exposure now / when the history was made
+    int             flags;        // bit 0: history valid, bit 1: k-DOP clipping
 };
 static_assert(offsetof(TaaPush, jitter) == 40);
 
 struct GrassPush
 {
-        VkDeviceAddress scene;
-        VkDeviceAddress heights;
-        VkDeviceAddress blades;  // this ring's part of the visible blade list
-        VkDeviceAddress command; // this ring's indirect draw command
-        glm::vec4 terrain;       // origin x, origin z, sample spacing, samples per side
-        glm::vec4 ring;          // inner radius, outer radius, cell size, cells per side
-        glm::vec4 blade;         // width, height, segments, wind strength
-        glm::vec4 bareArea;      // center x, center z, half size x, half size z
-        glm::vec4 flowers;       // x: share of blades that flower
+    VkDeviceAddress scene;
+    VkDeviceAddress heights;
+    VkDeviceAddress blades;   // this ring's part of the visible blade list
+    VkDeviceAddress command;  // this ring's indirect draw command
+    glm::vec4       terrain;  // origin x, origin z, sample spacing, samples per side
+    glm::vec4       ring;     // inner radius, outer radius, cell size, cells per side
+    glm::vec4       blade;    // width, height, segments, wind strength
+    glm::vec4       bareArea; // center x, center z, half size x, half size z
+    glm::vec4       flowers;  // x: share of blades that flower
 };
 
 struct AoPush
 {
-        VkDeviceAddress scene;
-        uint32_t depthTexture;
-        uint32_t aoImage;
-        float radius;
-        float strength;
-        uint32_t width;
-        uint32_t height;
-        uint32_t hdrTexture; // visibility bitmask only: the light to bounce
-        uint32_t diffuseTexture;
-        float thickness;
-        int bounce;
-        uint32_t normalTexture; // the motion target: its zw hold the surface normal
+    VkDeviceAddress scene;
+    uint32_t        depthTexture;
+    uint32_t        aoImage;
+    float           radius;
+    float           strength;
+    uint32_t        width;
+    uint32_t        height;
+    uint32_t        hdrTexture;    // visibility bitmask only: the light to bounce
+    uint32_t        diffuseTexture;
+    float           thickness;
+    int             bounce;
+    uint32_t        normalTexture; // the motion target: its zw hold the surface normal
 };
 
 struct PresentPush
 {
-        VkDeviceAddress exposure; // ExposureState
-        uint32_t hdrTexture;
-        uint32_t sampler;
-        float preExposure;
-        int tonemapper;
-        int encodeSrgb;
-        float saturation;
-        uint32_t aoTexture;
-        uint32_t depthTexture;
-        int aoMode; // 2: AO only, 3: bounce light only (indirect.slang applies both)
-        uint32_t bloomTexture;
-        float bloomStrength; // 0: off
-        float warmth;
-        float shadowLift;
-        float vignette;
-        int retro;              // bit 0: Retro shading, bit 1: dither to 16 bits
-        uint32_t motionTexture; // debug view
+    VkDeviceAddress exposure;      // ExposureState
+    uint32_t        hdrTexture;
+    uint32_t        sampler;
+    float           preExposure;
+    int             tonemapper;
+    int             encodeSrgb;
+    float           saturation;
+    uint32_t        aoTexture;
+    uint32_t        depthTexture;
+    int             aoMode;        // 2: AO only, 3: bounce light only (indirect.slang applies both)
+    uint32_t        bloomTexture;
+    float           bloomStrength; // 0: off
+    float           warmth;
+    float           shadowLift;
+    float           vignette;
+    int             retro;         // bit 0: Retro shading, bit 1: dither to 16 bits
+    uint32_t        motionTexture; // debug view
 };
 
 // Kept on the GPU between frames; see shaders/exposure.slang.
 struct ExposureState
 {
-        float ev100;
-        float exposure;
-        float valid;
-        float metered;
+    float ev100;
+    float exposure;
+    float valid;
+    float metered;
 };
 
 struct ExposurePush
 {
-        VkDeviceAddress state;
-        uint32_t hdrTexture;
-        uint32_t depthTexture;
-        uint32_t width;
-        uint32_t height;
-        float preExposure;
-        float deltaTime;
-        float compensation;
-        float minEv;
-        float maxEv;
-        float speed;
-        float manualEv;
-        int automatic;
+    VkDeviceAddress state;
+    uint32_t        hdrTexture;
+    uint32_t        depthTexture;
+    uint32_t        width;
+    uint32_t        height;
+    float           preExposure;
+    float           deltaTime;
+    float           compensation;
+    float           minEv;
+    float           maxEv;
+    float           speed;
+    float           manualEv;
+    int             automatic;
 };
 
 // What a camera set to `ev100` multiplies luminance (cd/m^2) by: 1 / (1.2 * 2^EV100), so that
@@ -233,69 +233,69 @@ ShadingStyle characterStyle(RenderSettings const &settings)
 
 struct LutPush
 {
-        VkDeviceAddress scene;
-        uint32_t target; // bindless storage image
-        uint32_t width;
-        uint32_t height;
+    VkDeviceAddress scene;
+    uint32_t        target; // bindless storage image
+    uint32_t        width;
+    uint32_t        height;
 };
 
 struct IndirectPush
 {
-        uint32_t target;
-        uint32_t diffuse;
-        uint32_t specular;
-        uint32_t reflectance;
-        uint32_t ao;
-        uint32_t depth;
-        uint32_t width;
-        uint32_t height;
-        int aoEnabled;
-        float bounce;
+    uint32_t target;
+    uint32_t diffuse;
+    uint32_t specular;
+    uint32_t reflectance;
+    uint32_t ao;
+    uint32_t depth;
+    uint32_t width;
+    uint32_t height;
+    int      aoEnabled;
+    float    bounce;
 };
 
 struct EnvironmentPush
 {
-        VkDeviceAddress scene;
-        uint32_t source; // bindless texture
-        uint32_t target; // bindless storage image
-        uint32_t sampler;
-        uint32_t size; // of the target, square
-        float roughness;
+    VkDeviceAddress scene;
+    uint32_t        source; // bindless texture
+    uint32_t        target; // bindless storage image
+    uint32_t        sampler;
+    uint32_t        size;   // of the target, square
+    float           roughness;
 };
 
 struct CloudPush
 {
-        VkDeviceAddress scene;
-        uint32_t target;  // bindless storage image
-        uint32_t noise;   // bindless texture array
-        uint32_t sampler; // repeating
-        uint32_t width;
-        uint32_t height;
-        uint32_t padding; // shape starts at 32 bytes, as in the shader
-        glm::vec4 shape;  // coverage, base altitude, thickness, density
-        glm::vec4 motion; // x: wind speed
+    VkDeviceAddress scene;
+    uint32_t        target;  // bindless storage image
+    uint32_t        noise;   // bindless texture array
+    uint32_t        sampler; // repeating
+    uint32_t        width;
+    uint32_t        height;
+    uint32_t        padding; // shape starts at 32 bytes, as in the shader
+    glm::vec4       shape;   // coverage, base altitude, thickness, density
+    glm::vec4       motion;  // x: wind speed
 };
 static_assert(offsetof(CloudPush, shape) == 32);
 
 struct BloomPush
 {
-        uint32_t source; // bindless texture
-        uint32_t target; // bindless storage image
-        uint32_t sampler;
-        uint32_t mode; // 0: first downsample (from the scene), 1: downsample, 2: upsample and add
-        uint32_t width;
-        uint32_t height;
+    uint32_t source; // bindless texture
+    uint32_t target; // bindless storage image
+    uint32_t sampler;
+    uint32_t mode;   // 0: first downsample (from the scene), 1: downsample, 2: upsample and add
+    uint32_t width;
+    uint32_t height;
 };
 
 struct WaterPush
 {
-        VkDeviceAddress scene;
-        VkDeviceAddress heights; // terrain heightmap
-        glm::vec4 terrain;       // origin x, origin z, sample spacing, samples per side
-        glm::vec4 grid;          // origin x, origin z, cell size, cells per side
-        glm::vec4 screen;        // xy: size in pixels, zw: 1 / size
-        uint32_t sceneColor;     // bindless textures
-        uint32_t sceneDepth;
+    VkDeviceAddress scene;
+    VkDeviceAddress heights;    // terrain heightmap
+    glm::vec4       terrain;    // origin x, origin z, sample spacing, samples per side
+    glm::vec4       grid;       // origin x, origin z, cell size, cells per side
+    glm::vec4       screen;     // xy: size in pixels, zw: 1 / size
+    uint32_t        sceneColor; // bindless textures
+    uint32_t        sceneDepth;
 };
 
 static_assert(sizeof(WaterPush) <= Bindless::kPushConstantSize);
@@ -320,10 +320,10 @@ void computeToCompute(VkCommandBuffer cmd)
 // One ring of grass around the camera. Further rings use larger cells and simpler blades.
 struct GrassRing
 {
-        float inner;
-        float outer;
-        float cellSize;
-        float segments;
+    float inner;
+    float outer;
+    float cellSize;
+    float segments;
 };
 
 constexpr std::array<GrassRing, 4> kGrassRings{{
@@ -355,10 +355,10 @@ constexpr VkDeviceSize kBladeSize = 16; // float3 root + packed seed/fade, see g
 // Grid layout of one grass ring at the current density.
 struct GrassRingLayout
 {
-        float cellSize;
-        uint32_t cells; // per side
-        uint32_t segments;
-        float width;
+    float    cellSize;
+    uint32_t cells; // per side
+    uint32_t segments;
+    float    width;
 };
 
 GrassRingLayout grassRingLayout(GrassRing const &ring, float density)
@@ -375,10 +375,10 @@ GrassRingLayout grassRingLayout(GrassRing const &ring, float density)
 
 struct Cascades
 {
-        std::array<glm::mat4, 4> viewProj;
-        std::array<glm::vec4, 4> spheres; // xyz: centre of the slice, w: radius
-        glm::vec4 splits;
-        glm::vec4 texels;
+    std::array<glm::mat4, 4> viewProj;
+    std::array<glm::vec4, 4> spheres; // xyz: centre of the slice, w: radius
+    glm::vec4                splits;
+    glm::vec4                texels;
 };
 
 // Can depth in this format be rendered, then sampled with filtering (comparison sampling)?
@@ -500,8 +500,8 @@ mirrorRenderSize(glm::mat4 const &viewProj, VkExtent2D screen, glm::vec3 center,
 // frustum, here for reverse-Z with an infinite far plane), so nothing below the water shows.
 struct ReflectionCamera
 {
-        glm::mat4 viewProj;
-        glm::vec3 position;
+    glm::mat4 viewProj;
+    glm::vec3 position;
 };
 
 ReflectionCamera
@@ -622,67 +622,67 @@ void setViewport(VkCommandBuffer cmd, VkExtent2D extent)
 
 struct alignas(16) SceneData
 {
-        glm::mat4 viewProj;
-        glm::mat4 invViewProj;
-        glm::vec4 cameraPos;
-        glm::vec4 sunDir;   // xyz: direction towards the sun
-        glm::vec4 sunColor; // rgb: color * intensity
-        glm::vec4 groundColor;
-        glm::vec4 player; // xyz: player position, w: grass interaction radius
-        glm::vec4
-            lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
-        float time;
-        float fogDensity;
-        int shadingStyle;
-        int debugView;
+    glm::mat4 viewProj;
+    glm::mat4 invViewProj;
+    glm::vec4 cameraPos;
+    glm::vec4 sunDir;   // xyz: direction towards the sun
+    glm::vec4 sunColor; // rgb: color * intensity
+    glm::vec4 groundColor;
+    glm::vec4 player;   // xyz: player position, w: grass interaction radius
+    glm::vec4
+        lighting; // x: sky light, y: fog height falloff, z: cloud coverage, w: cloud speed
+    float time;
+    float fogDensity;
+    int   shadingStyle;
+    int   debugView;
 
-        glm::mat4 shadowViewProj[5]; // the cascades, then the characters' own map
-        glm::vec4 cascadeSplits;     // view depth where each cascade ends
-        glm::vec4 cascadeTexels;     // world-space size of one shadow texel per cascade
-        glm::vec4 shadowParams;      // x: enabled, y: filter radius in texels, z: 1 / resolution
-        glm::vec4 characterShadow;   // x: 1 = in use, y: texel size, z: filter radius (metres)
-        uint32_t shadowMap;
-        uint32_t shadowSampler;
-        uint32_t transmittanceLut; // bindless textures, see shaders/atmosphere.slang
-        uint32_t skyViewLut;
-        uint32_t clouds;
-        uint32_t linearSampler;
-        uint32_t cloudShadowMap; // top-down sunlight let through by the clouds
-        uint32_t mirrorTexture;
-        glm::vec4 atmosphere;  // x: stylization, y: sky brightness, z: sky saturation
-        glm::vec4 cloudShadow; // xy: area center (x, z), z: area size, w: strength
-        int characterShadingStyle;
-        uint32_t environmentMap; // see shaders/environment.slang
-        uint32_t skyIrradiance;
-        uint32_t brdfLut;
-        int skyLighting;     // bits: see shaders/lighting.slang
-        float retroFogStart; // Retro shading: linear fog, in metres from the camera
-        float retroFogEnd;
-        float retroAmbient; // Retro shading: global ambient light (also fills to 16 bytes)
-        glm::vec4 mirrorUv; // xy: share of the mirror texture rendered, zw: half a texel
-        // Water (see shaders/water.slang and gfx/wave_simulation.hpp)
-        glm::mat4 reflectionViewProj; // the water reflection's camera
-        glm::mat4 reflectionInvViewProj;
-        glm::vec4 water;           // x: level, y: choppiness, z: foam, w: 1 = there is water
-        glm::vec4 waveScales;      // xyz: 1 / tile size of each wave cascade, w: refraction
-        glm::vec4 waterAbsorption; // rgb: per metre
-        glm::vec4 waterScattering; // rgb: per metre
-        glm::vec4 ripples;         // xy: corner of the ripple area (x, z), z: its size, w: layer
-        uint32_t waveDisplacement; // bindless texture arrays, one layer per cascade
-        uint32_t waveDerivatives;
-        uint32_t waveMoments;
-        uint32_t waterReflection;      // bindless texture (~0u: none, use the environment map)
-        uint32_t rippleTexture;        // bindless texture array
-        uint32_t waveSampler;          // repeating, anisotropic
-        uint32_t waterReflectionDepth; // bindless texture
-        uint32_t padding3;
-        glm::vec4 lake; // xy: centre (x, z), z: half the side of its square
-        // Motion vectors for TAA: viewProj includes the jitter, these don't.
-        glm::mat4 viewProjNoJitter;
-        glm::mat4 previousViewProj; // last frame's camera, without jitter
-        glm::vec4 previousCamera;   // xyz: last frame's camera position, w: last frame's time
-        glm::vec4 previousPlayer;   // last frame's `player`
-        glm::vec4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
+    glm::mat4 shadowViewProj[5]; // the cascades, then the characters' own map
+    glm::vec4 cascadeSplits;    // view depth where each cascade ends
+    glm::vec4 cascadeTexels;    // world-space size of one shadow texel per cascade
+    glm::vec4 shadowParams;     // x: enabled, y: filter radius in texels, z: 1 / resolution
+    glm::vec4 characterShadow;  // x: 1 = in use, y: texel size, z: filter radius (metres)
+    uint32_t  shadowMap;
+    uint32_t  shadowSampler;
+    uint32_t  transmittanceLut; // bindless textures, see shaders/atmosphere.slang
+    uint32_t  skyViewLut;
+    uint32_t  clouds;
+    uint32_t  linearSampler;
+    uint32_t  cloudShadowMap;   // top-down sunlight let through by the clouds
+    uint32_t  mirrorTexture;
+    glm::vec4 atmosphere;       // x: stylization, y: sky brightness, z: sky saturation
+    glm::vec4 cloudShadow;      // xy: area center (x, z), z: area size, w: strength
+    int       characterShadingStyle;
+    uint32_t  environmentMap;   // see shaders/environment.slang
+    uint32_t  skyIrradiance;
+    uint32_t  brdfLut;
+    int       skyLighting;      // bits: see shaders/lighting.slang
+    float     retroFogStart;    // Retro shading: linear fog, in metres from the camera
+    float     retroFogEnd;
+    float     retroAmbient;     // Retro shading: global ambient light (also fills to 16 bytes)
+    glm::vec4 mirrorUv;         // xy: share of the mirror texture rendered, zw: half a texel
+    // Water (see shaders/water.slang and gfx/wave_simulation.hpp)
+    glm::mat4 reflectionViewProj;   // the water reflection's camera
+    glm::mat4 reflectionInvViewProj;
+    glm::vec4 water;                // x: level, y: choppiness, z: foam, w: 1 = there is water
+    glm::vec4 waveScales;           // xyz: 1 / tile size of each wave cascade, w: refraction
+    glm::vec4 waterAbsorption;      // rgb: per metre
+    glm::vec4 waterScattering;      // rgb: per metre
+    glm::vec4 ripples;              // xy: corner of the ripple area (x, z), z: its size, w: layer
+    uint32_t  waveDisplacement;     // bindless texture arrays, one layer per cascade
+    uint32_t  waveDerivatives;
+    uint32_t  waveMoments;
+    uint32_t  waterReflection;      // bindless texture (~0u: none, use the environment map)
+    uint32_t  rippleTexture;        // bindless texture array
+    uint32_t  waveSampler;          // repeating, anisotropic
+    uint32_t  waterReflectionDepth; // bindless texture
+    uint32_t  padding3;
+    glm::vec4 lake;                 // xy: centre (x, z), z: half the side of its square
+    // Motion vectors for TAA: viewProj includes the jitter, these don't.
+    glm::mat4 viewProjNoJitter;
+    glm::mat4 previousViewProj; // last frame's camera, without jitter
+    glm::vec4 previousCamera; // xyz: last frame's camera position, w: last frame's time
+    glm::vec4 previousPlayer; // last frame's `player`
+    glm::vec4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
 };
 
 Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
@@ -1103,11 +1103,10 @@ void Renderer::applyRenderSize(RenderSettings const &settings)
         dlssMode ? 1.0f : std::clamp(settings.renderScale, kMinRenderScale, 1.0f);
     std::optional<MetalFxMode> metalFxMode;
     if (settings.antiAliasing == AntiAliasing::MetalFx and not retroFrame(settings) and
-        d_metalFx.available() and
-        d_metalFx.supportsRenderScale(settings.metalFxMode, renderScale))
+        d_metalFx.available() and d_metalFx.supportsRenderScale(settings.metalFxMode, renderScale))
         metalFxMode = settings.metalFxMode;
-    if (d_renderExtent.width == 0 or renderScale != d_renderScale or
-        dlssMode != d_dlssMode or metalFxMode != d_metalFxMode) // the targets change size
+    if (d_renderExtent.width == 0 or renderScale != d_renderScale or dlssMode != d_dlssMode or
+        metalFxMode != d_metalFxMode) // the targets change size
     {
         d_renderScale = renderScale;
         d_dlssMode = dlssMode;

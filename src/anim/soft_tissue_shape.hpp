@@ -15,8 +15,8 @@ class SkinSurface;
 // the pelvis).
 struct SoftTissueSettings
 {
-        float upper = 1.0f;
-        float lower = 1.0f;
+    float upper = 1.0f;
+    float lower = 1.0f;
 };
 
 // The sizes the shapes keep clothing over the skin between (the sliders' range).

@@ -144,8 +144,7 @@ RenderGraph::PassBuilder::record(std::function<void(VkCommandBuffer)> record)
     return *this;
 }
 
-RenderGraph::PassBuilder &
-RenderGraph::PassBuilder::external(ExternalSubmission submission)
+RenderGraph::PassBuilder &RenderGraph::PassBuilder::external(ExternalSubmission submission)
 {
     d_graph.d_passes[d_pass].external = std::move(submission);
     return *this;
