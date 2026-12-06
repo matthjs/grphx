@@ -243,7 +243,7 @@ static void processorText(char const *name, ProcessorStats const &stats)
 static void hardwareText(HardwareSample const &sample)
 {
     processorText("CPU", sample.cpu);
-    processorText("GPU", sample.gpu);
+    processorText("GPU (system)", sample.gpu);
     constexpr double kBytesPerGib = 1073741824.0;
     char const *ramLabel = sample.deviceMemory.unified ? "Shared RAM" : "RAM";
     if (sample.ramTotal != 0)
@@ -275,10 +275,11 @@ void DevUI::frameTimings(DevModeState const &state)
         static_cast<float>(d_frameTimes.size());
     ImGui::TextWrapped("%s", state.gpuName.c_str());
     ImGui::TextWrapped(
-        "Frame %.2f ms (%.0f FPS)   GPU %.2f ms",
+        "Frame %.2f ms (%.0f FPS)   GPU %.2f ms (%.0f%% busy)",
         average,
         average > 0 ? 1000.0f / average : 0.0f,
-        state.gpuFrameMs);
+        state.gpuFrameMs,
+        average > 0 ? 100.0f * state.gpuFrameMs / average : 0.0f);
     ImGui::PlotLines(
         "##frametimes",
         d_frameTimes.data(),

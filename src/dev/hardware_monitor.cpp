@@ -1,12 +1,16 @@
 #include "dev/hardware_monitor.hpp"
 
+#ifndef __APPLE__
 #include <SDL3/SDL_loadso.h>
+#endif
 
 #ifdef _WIN32
 #include <wbemidl.h>
 #include <windows.h>
 #include <wrl/client.h>
 #elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #elif defined(__linux__)
@@ -185,9 +189,37 @@ void sampleCpuSensors(ProcessorStats &)
 {
 }
 
-SDL_SharedObject *loadNvml()
+// Metal has no public GPU-load counter. Apple's driver publishes the accelerator's utilization
+// in the IORegistry; it is driver-wide, as the panel's readings are on other platforms too.
+ProcessorStats appleGpuStats()
 {
-    return nullptr;
+    ProcessorStats result;
+    io_iterator_t services = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(
+            kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &services) != KERN_SUCCESS)
+        return result;
+    for (io_object_t service = IOIteratorNext(services); service != IO_OBJECT_NULL;
+         service = IOIteratorNext(services))
+    {
+        CFTypeRef const property = IORegistryEntryCreateCFProperty(
+            service, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+        if (property)
+        {
+            if (CFGetTypeID(property) == CFDictionaryGetTypeID())
+            {
+                auto const value = static_cast<CFNumberRef>(CFDictionaryGetValue(
+                    static_cast<CFDictionaryRef>(property), CFSTR("Device Utilization %")));
+                int percent = 0;
+                if (value and CFGetTypeID(value) == CFNumberGetTypeID() and
+                    CFNumberGetValue(value, kCFNumberIntType, &percent))
+                    result.load = std::max(result.load.value_or(0.0), static_cast<double>(percent));
+            }
+            CFRelease(property);
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(services);
+    return result;
 }
 #elif defined(__linux__)
 CpuTicks cpuTicks()
@@ -265,6 +297,7 @@ SDL_SharedObject *loadNvml()
 }
 #endif
 
+#ifndef __APPLE__
 struct NvmlDevice;
 
 struct NvmlUtilization
@@ -293,6 +326,7 @@ std::string nvmlUuid(VkPhysicalDevice physicalDevice)
     }
     return uuid;
 }
+#endif
 
 } // namespace
 
@@ -304,6 +338,7 @@ HardwareMonitor::HardwareMonitor(gfx::Context const &context) :
 HardwareMonitor::~HardwareMonitor()
 {
     d_pending = {}; // Join an outstanding async sample before unloading its driver.
+#ifndef __APPLE__
     if (d_nvmlInitialized)
     {
         auto const shutdown = nvmlEntry<int (*)()>(d_nvml, "nvmlShutdown");
@@ -312,6 +347,7 @@ HardwareMonitor::~HardwareMonitor()
     }
     if (d_nvml)
         SDL_UnloadObject(d_nvml);
+#endif
 }
 
 HardwareSample const &HardwareMonitor::poll()
@@ -351,6 +387,9 @@ HardwareSample HardwareMonitor::sample()
 
 ProcessorStats HardwareMonitor::sampleGpu()
 {
+#ifdef __APPLE__
+    return appleGpuStats();
+#else
     if (not d_nvmlTried)
     {
         d_nvmlTried = true;
@@ -390,6 +429,7 @@ ProcessorStats HardwareMonitor::sampleGpu()
     if (power and power(device, &value) == 0)
         result.watts = value / 1000.0;
     return result;
+#endif
 }
 
 } // namespace grphx

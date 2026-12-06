@@ -188,7 +188,9 @@ if(APPLE)
     target_link_libraries(grphx PRIVATE
         "-framework Metal"
         "-framework MetalFX"
-        "-framework Foundation")
+        "-framework Foundation"
+        "-framework IOKit"
+        "-framework CoreFoundation")
 else()
     target_sources(grphx PRIVATE src/gfx/metal_fx_stub.cpp)
 endif()

@@ -36,10 +36,12 @@ class HardwareMonitor
     std::chrono::steady_clock::time_point  d_nextPoll;
     uint64_t                               d_previousBusy = 0;
     uint64_t                               d_previousIdle = 0;
-    SDL_SharedObject                      *d_nvml = nullptr;
-    bool                                   d_nvmlTried = false;
-    bool                                   d_nvmlInitialized = false;
-    std::future<HardwareSample>            d_pending;
+#ifndef __APPLE__
+    SDL_SharedObject *d_nvml = nullptr;
+    bool              d_nvmlTried = false;
+    bool              d_nvmlInitialized = false;
+#endif
+    std::future<HardwareSample> d_pending;
 
     public:
         explicit HardwareMonitor(gfx::Context const &context);
