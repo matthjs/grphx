@@ -436,8 +436,7 @@ class Renderer
         void render(FrameInput const &input);
 
         // Uploads a mesh to the GPU once; draw it by passing the returned id in a DrawItem.
-        // `cloth` moves loose garment vertices instead of their bones (see ClothInfluence).
-        MeshId uploadMesh(MeshData const &mesh, std::span<ClothInfluence const> cloth = {});
+        MeshId uploadMesh(MeshData const &mesh);
         // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
         uint32_t uploadTexture(ImageData const &image);
         // Textures may be given as BC7 mip chains (ImageData::bc7) on this GPU.

@@ -50,34 +50,11 @@ ended the previous session). `CharacterOption::fit` / `pendingFit` hold it; `Pla
   only share the tissue bones. This is standard weight transfer and fixes fitted garments
   sinking into the body during deep bends.
 
-### Cloth proxy: `src/anim/cloth_sim.{hpp,cpp}`
+### Cloth: `src/anim/bone_cloth_rig.{hpp,cpp}`, `src/anim/bone_cloth.{hpp,cpp}`
 
-Loose lower garments (skirts, robes, a coat's lower half) no longer rely only on spring bones.
-`ClothRig` is built while the model loads:
-
-- it selects the lower garment's primitives (cloth springs on a noticeable share of their
-  vertices), from the waist down;
-- it makes one proxy point per 3 cm cell and links points along the garment's own mesh edges;
-- every point starts each frame at its representative vertex's **skinned position**, so the
-  authored drape is exactly what the game showed before cloth existed;
-- links relax each point towards its neighbours, and body capsules fitted to the skin plus the
-  model's own VRM colliders on humanoid bones push points out of the body and the ground, each
-  with a per-point rest overlap so standing still does not inflate the garment;
-- it binds each garment vertex to its four nearest proxies with a sharp inverse-distance weight,
-  and gives every bound vertex its four proxy influences (absolute palette indices).
-
-Each proxy matrix is the representative's **current pose matrix**, moved by the point's collision
-displacement. It turns with the body (the old translation-only matrix did not), and it equals the
-authored skinning when nothing touches the garment, so standing and ordinary locomotion are
-unchanged. The matrices are appended after the model's joints each frame; the renderer packs the
-bound vertices with those influences, and `model_check`/`pose_check` run the same solve and use
-the same influences.
-
-This is a correction layer, not a free simulation: no gravity, inertia, substeps or speed limit.
-A free PBD sheet pinned only at the waist collapses into a puddle on the floor, because folding
-keeps every link length and nothing resists it; a skinned goal keeps the outfit's silhouette while
-still letting a thigh or the floor push it. The upper garment keeps its authored weights: a coarse
-proxy pinned at the shoulders moves worse than the bodice, which follows the arms.
+Replaced on 2026-12-06 (see below): garments are now **bone cloth**. The first version here was
+a proxy of points over the garment's vertices with its own binding; it is gone, together with the
+GPU cloth influences it needed.
 
 ### Contact surface and head/arm corrections: `src/anim/emote_fit.cpp`
 
@@ -103,9 +80,8 @@ The clothing measurements now:
   partly inside the body is not blamed on animation.
 
 `--show-bindings` (documented in `docs/engine/14-editing-models.md`) colours garment vertices by
-the body region they bind to. The report also lists the cloth proxy count, bound vertices,
-binding error, proxies left in the body and cloth vertices inside the skin, so a proxy or binding
-regression is visible in numbers.
+the body region they bind to. The report also lists the cloth points and strands, the points
+left in the body and the garment vertices inside the skin.
 
 ## Verified
 
@@ -137,13 +113,14 @@ regression is visible in numbers.
 - **Full-body reach** (`EmoteFit::reachWithBody`): hips and spine move for contacts a limb cannot
   reach. Head/arm separation now runs before the hands (it pushed a floor-pose hand into the
   ground), and hands on the ground are turned so the fingers stay out of it (`turnToGround`).
-- **XPBD cloth** (`anim/cloth_sim.*`, replacing the first goal-spring swing the same day):
-  substeps of about 1/600 s, inextensible edges, bending, long-range tethers to the held top,
-  links between overlapping layers, a damped drive to the skinned shape, air drag and body/ground
-  friction. The skin follows each point's 12 cm neighbourhood matched to its rest shape (shape
-  matching), so the coat and its lining stay together and seams don't tear where the spring
-  chains splay. About 0.9 ms a frame on the CPU for the test coat.
-  `dt = 0` is the static fit; a frozen emote moment (contact sheets) resets cloth and springs.
+- **Bone cloth** (`anim/bone_cloth_rig.*`, `anim/bone_cloth.*`), replacing the vertex proxy:
+  the garment's VRM chains become a cloth (strands sewn where the artist's weights, edges and
+  welded seams join them; shear, bending, tethers to the roots; body capsules), simulated with
+  XPBD in substeps with a damped drive whose target hangs from an upright body, air drag and
+  friction; the bones are then turned to the points, so the mesh keeps the artist's weights and
+  its layers (coat and dress) stay together. 88 points for the test coat. A frozen emote moment
+  (contact sheets) lets the garment settle for 1.5 s first. Spring bones skip these chains.
+  The vertex proxy, its binding and the GPU cloth influences are removed.
 - **Foot locking** (`Player::lockFoot`): planted feet stay where they landed while standing,
   walking, stopping and turning.
 - **Inertialization subtracts the new animation's velocity** (measured the frame after the
@@ -157,20 +134,26 @@ regression is visible in numbers.
 
 Verified: no warnings, clang-tidy clean on the changed files, `--validation --autopilot --frames
 900` exit 0; Sit/Sitting on the clothed test model unchanged (`--pose-compare`); `--check-emote all` unchanged
-(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 13
-problems (17 before): the texture budget, crotch stretch in run and jump, two small coat seams in
-the puppy pose, and hair-in-collider findings. The checks' ground test now ignores vertices no
-triangle uses: the earlier "skirt 8 cm in the ground" findings were such vertices.
+(6 known problems: moonwalk slides, sitting on air, punch cross leans). The checks' ground test
+now ignores vertices no triangle uses: the earlier "skirt 8 cm in the ground" findings were such
+vertices. With bone cloth, `--check-model` on the test model reports 25 problems (27 with plain
+spring bones): coat seams where the artist weighted each side to its own bone (up to 19 cm, and
+one 37 cm edge while running), coat vertices weighted to the leg jiggle bones, the hem 8–9 cm in
+the ground in Slide/Sitting, hair-in-collider and the texture budget.
 
 ## Still to do, in priority order
 
 1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
    the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
-2. **Cloth self-collision**: in long floor holds the coat can fold into itself; the proxy has no
-   self-collision.
-3. **Coat seams in the puppy pose** (`--check-model`: 3 to 9 cm at the back slit, 2 to 7 cm at
-   the side panels).
-4. **Extend cloth above the waist** only with a weight fade at the boundary.
+2. **Coat seams with bone cloth**: where a seam's two sides are each weighted 100% to their own
+   bone, a small difference in how the neighbouring bones turn opens it (`--check-model`). Fix in
+   the weights (blend the seam over both bones), or add finer strands (option 2 below).
+3. **A simulation mesh with mesh-to-mesh mapping** (the AAA approach: a clean single-layer sim
+   mesh per garment, max-distance and backstop masks, the render mesh following it by barycentric
+   coordinates and a normal offset, wrinkle maps) when finer cloth detail than the bone chains is
+   wanted.
+4. **Coat vertices weighted to the leg jiggle bones** stretch when the coat swings away from the
+   leg; remove those weights in the override or `tools/blender_vrm.py`.
 5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
    drives all locomotion; today it only handles sideways and backwards in first person.
 6. **Stride matching for the fast run**: the autopilot runs at 10 to 17 m/s while the run clip's
@@ -191,26 +174,14 @@ triangle uses: the earlier "skirt 8 cm in the ground" findings were such vertice
   be reported, which is intentional.
 - Private models and overrides stay outside the repository (`assets/private/` is git-ignored);
   do not commit them or their details.
-- `ClothRig` must be built while the CPU mesh is alive (it binds by vertex index and samples the
-  skin); it is built at the end of `loadSkinnedModel`, before `app.cpp` releases the mesh.
-- **Never read `model.mesh` from the cloth at runtime.** The game releases it after upload, so a
-  goal or pin built from mesh vertices silently turns off in the game while `model_check` and
-  `pose_check` (which keep the mesh) still pass. `ClothRig` copies each representative's joints,
-  weights and bind position while loading; use those. This was the bug behind the coat collapsing
-  into the floor in the game.
-- Cloth matrices are **not** in `SkinnedModel::palette`. `ClothRig` records `paletteBase =
-  model.palette.size()` and writes its matrices after the model joints each frame. Any new
-  skinning path must append them and use `model.cloth.influence(vertex)`; otherwise a bound
-  vertex reads past the palette or stays bone-skinned.
-- Cloth is lower-body only: primitives with cloth springs (at least 5% of their vertices), from
-  the waist down. Fitted clothing keeps the skin's weights. Extending it upward needs a fade at
-  the boundary.
-- Cloth has **no gravity or inertia**. Points start at the skinned shape and are only pushed out
-  of the body and the ground. Do not add free fall without bending stiffness or a goal: a
-  distance-only sheet pinned at the waist folds into a puddle, because folding keeps every link
-  length. If swing is wanted, add a weak goal constraint first.
-- The cloth proxy is coarse (3 cm points, four-point binding). Its seam stretch and ground hem
-  findings in `--check-model` are the resolution limit, not a binding bug.
+- `BoneClothRig` is built while the CPU mesh is alive (sewing reads the weights and edges, the
+  capsules the skin), at the end of `loadSkinnedModel`. `BoneCloth` never reads `model.mesh`.
+- Spring chains the cloth covers are skipped by `SpringBones` (`BoneClothRig::covers`).
+- Bone cloth drives the garment bones only. The "Clothing and accessories" secondary-motion
+  slider no longer scales the coat.
+- Do not offset gravity in the cloth's drive and keep the drive weak beyond the root: either
+  holds a coat in the body's shape when the body tips over. Across the strands keep the fabric
+  soft against compression and bending; a ring of stiff links stands like a tube.
 - Key commands:
   - Windows build: `cmd /c build\bind-build.private.bat`
   - macOS/Linux build: `cmake --build --preset macos-debug` (or `linux-debug`)

@@ -362,9 +362,11 @@ void SpringBones::update(
     d_lastPose = pose;
     d_lastWorld = toWorld;
     float const fraction = d_remainder / kSpringStep;
-    for (SpringChain const &chain : model.vrm.springs)
-        for (SpringJoint const &joint : chain.joints)
+    for (size_t chain = 0; chain != model.vrm.springs.size(); ++chain)
+        for (SpringJoint const &joint : model.vrm.springs[chain].joints)
         {
+            if (model.cloth.covers(chain)) // the garment's cloth turns these
+                continue;
             auto const idx = static_cast<size_t>(joint.node);
             pose[idx].rotation = glm::normalize(
                 glm::slerp(d_previousDelta[idx], d_currentDelta[idx], fraction) *
@@ -404,7 +406,9 @@ void SpringBones::simulate(
     std::vector<SpringChain> const &springs = model.vrm.springs;
     std::vector<DrivenJoint> driven(base.size());
     for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
-        for (size_t jointIndex = 0; jointIndex < springs[chainIndex].joints.size(); ++jointIndex)
+        for (size_t jointIndex = 0;
+             jointIndex < springs[chainIndex].joints.size() and not model.cloth.covers(chainIndex);
+             ++jointIndex)
         {
             SpringJoint const &joint = springs[chainIndex].joints[jointIndex];
             driven[static_cast<size_t>(joint.node)] = {

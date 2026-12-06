@@ -28,14 +28,6 @@ struct TissueShape
     glm::vec3 slimmer{0.0f};
 };
 
-// The joints that move a loose garment vertex instead of its bones: cloth simulation points,
-// appended to the model's joint palette. An all-zero weight means the vertex is skinned as usual.
-struct ClothInfluence
-{
-    std::array<uint32_t, 4> joints{};
-    glm::vec4               weights{0.0f};
-};
-
 // An animated character's vertex as loaded and edited on the CPU; the GPU gets it packed into 48
 // bytes (gfx/vertex_packing.hpp).
 struct SkinnedVertex

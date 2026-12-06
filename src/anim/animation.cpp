@@ -788,7 +788,7 @@ std::expected<SkinnedModel, std::string> loadRig(
     fitHairColliders(model);
     addHairArmColliders(model);
     measureRestClearance(model);
-    model.cloth = ClothRig::build(model, skin);
+    model.cloth = BoneClothRig::build(model, skin);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",

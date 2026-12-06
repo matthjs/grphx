@@ -113,28 +113,14 @@ PackedMorph packMorph(SkinnedVertex const &vertex)
 
 } // namespace
 
-PackedSkinnedMesh
-packSkinnedVertices(std::span<SkinnedVertex const> vertices, std::span<ClothInfluence const> cloth)
+PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices)
 {
-    bool const useCloth = cloth.size() == vertices.size();
     PackedSkinnedMesh mesh;
     mesh.vertices.reserve(vertices.size());
-    for (size_t vertexIndex = 0; vertexIndex != vertices.size(); ++vertexIndex)
+    for (SkinnedVertex const &vertex : vertices)
     {
-        SkinnedVertex const &vertex = vertices[vertexIndex];
-        ClothInfluence const *influence = useCloth and
-                cloth[vertexIndex].weights.x + cloth[vertexIndex].weights.y +
-                        cloth[vertexIndex].weights.z + cloth[vertexIndex].weights.w >
-                    0.0f
-            ? &cloth[vertexIndex]
-            : nullptr;
-        glm::uvec4 const joints = influence ? glm::uvec4(
-                                                  influence->joints[0],
-                                                  influence->joints[1],
-                                                  influence->joints[2],
-                                                  influence->joints[3])
-                                            : vertex.joints;
-        glm::vec4 const weights = influence ? influence->weights : vertex.weights;
+        glm::uvec4 const joints = vertex.joints;
+        glm::vec4 const weights = vertex.weights;
         glm::vec4 const color(
             toSrgb(vertex.color.r), toSrgb(vertex.color.g), toSrgb(vertex.color.b), vertex.color.a);
         auto const texture = static_cast<uint32_t>(vertex.texcoord.z);

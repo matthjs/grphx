@@ -1,6 +1,7 @@
 #include "anim/pose_check.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/bone_cloth.hpp"
 #include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
@@ -109,19 +110,9 @@ std::vector<glm::vec3> skinVertices(SkinnedModel const &model, std::span<glm::ma
 {
     std::vector<glm::vec3> positions;
     positions.reserve(model.mesh.skinnedVertices.size());
-    for (size_t idx = 0; idx != model.mesh.skinnedVertices.size(); ++idx)
-    {
-        gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
-        glm::mat4 matrix;
-        if (gfx::ClothInfluence const *cloth = model.cloth.influence(static_cast<uint32_t>(idx)))
-            matrix = blendedMatrix(
-                palette,
-                glm::uvec4(cloth->joints[0], cloth->joints[1], cloth->joints[2], cloth->joints[3]),
-                cloth->weights);
-        else
-            matrix = blendedMatrix(palette, vertex.joints, vertex.weights);
-        positions.emplace_back(matrix * vertex.position);
-    }
+    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
+        positions.emplace_back(
+            blendedMatrix(palette, vertex.joints, vertex.weights) * vertex.position);
     return positions;
 }
 
@@ -130,7 +121,7 @@ struct PlayedPose
     Pose                   pose;
     std::vector<glm::mat4> nodes; // metres after the root fix
     std::vector<glm::mat4> palette;
-    std::vector<glm::vec3> cloth; // simulated proxy positions, metres
+    ClothPenetration       cloth; // garment cloth points inside the body
 };
 
 float degrees(glm::vec3 from, glm::vec3 to)
@@ -157,7 +148,7 @@ PlayedPose playEmote(
     float time)
 {
     SpringBones springs;
-    ClothSim cloth(model.cloth);
+    BoneCloth cloth;
     PlayedPose result;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds / kStep);
     auto const steps = static_cast<size_t>(time / kStep);
@@ -176,12 +167,11 @@ PlayedPose playEmote(
         result.pose =
             poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
         springs.update(result.pose, model, model.rootFix, kStep);
+        cloth.update(result.pose, model, model.rootFix, kStep);
         computePalette(model, result.pose, result.palette);
         result.nodes = posedNodes(model, result.pose);
-        cloth.update(model.cloth, model, result.palette, result.nodes, glm::mat4(1.0f), kStep);
-        cloth.writeJoints(model.cloth, model, result.palette);
     }
-    result.cloth.assign(cloth.positions().begin(), cloth.positions().end());
+    result.cloth = cloth.penetration(model);
     return result;
 }
 
@@ -367,6 +357,9 @@ void measureClothing(
         offsets[vertex] = posed[vertex] - rest.position(vertex);
     SkinSurface const skin = rest.moved(offsets);
     std::vector<bool> const hair = springJoints(model, isHair);
+    // The garment the cloth moves: weighted to chains that are neither hair nor tissue.
+    std::vector<bool> const garment = springJoints(
+        model, [](SpringChain const &chain) { return not isHair(chain) and not isTissue(chain); });
     std::vector<glm::vec3> lowSkin; // skin near the ground, metres
     for (uint32_t vertex = 0; vertex < posed.size(); ++vertex)
         if (skin.onSkin(vertex) and metres[vertex].y < kNearGround)
@@ -416,7 +409,7 @@ void measureClothing(
                         deepest = -height;
                         deepestRegion = skin.region(sample->corners[0]);
                     }
-                    if (model.cloth.influence(vertex))
+                    if (jointShare(model.mesh.skinnedVertices[vertex], garment) >= 0.05f)
                     {
                         ++throughCloth;
                         if (-height > deepestCloth)
@@ -597,18 +590,10 @@ int checkPose(PoseCheckOptions const &options)
     measureClothing(*model, posed, metres, measures, problems);
     if (not model->cloth.empty())
     {
-        measures["cloth proxy points"] = {static_cast<float>(model->cloth.size()), ""};
-        measures["cloth bound vertices"] = {static_cast<float>(model->cloth.boundVertices()), ""};
-        measures["cloth binding error"] = {100.0f * model->cloth.restError(), "cm"};
-        ClothPenetration const inside =
-            clothPenetration(model->cloth, *model, played.nodes, played.cloth);
-        measures["cloth proxies in the body"] = {static_cast<float>(inside.points), ""};
-        measures["cloth proxy deepest in the body"] = {100.0f * inside.deepest, "cm"};
-        if (model->cloth.restError() > 0.02f)
-            problems.push_back(
-                std::format(
-                    "cloth binding moves a vertex {:.1f} cm at rest",
-                    100.0f * model->cloth.restError()));
+        measures["cloth points"] = {static_cast<float>(model->cloth.size()), ""};
+        measures["cloth strands"] = {static_cast<float>(model->cloth.strands().size()), ""};
+        measures["cloth points in the body"] = {static_cast<float>(played.cloth.points), ""};
+        measures["cloth point deepest in the body"] = {100.0f * played.cloth.deepest, "cm"};
     }
 
     std::optional<std::map<std::string, float, std::less<>>> before;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "anim/cloth_sim.hpp"
+#include "anim/bone_cloth_rig.hpp"
 #include "anim/emote_manifest.hpp"
 #include "anim/garment_layers.hpp"
 #include "anim/vrm.hpp"
@@ -90,8 +90,8 @@ struct SkinnedModel
     std::array<bool, 2> tissueShapes{};
     // How this character plays emotes differently (its override file's "emotes").
     std::map<std::string, EmoteTweak, std::less<>> emoteTweaks;
-    // The simulated proxy loose garments follow; empty without loose clothing.
-    ClothRig cloth;
+    // The cloth of the garment's bone chains (a skirt, a coat); empty without them.
+    BoneClothRig cloth;
 
     int findClip(std::string_view name) const;
 };

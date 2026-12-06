@@ -286,8 +286,7 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
             vertex.texcoord.z = static_cast<float>(
                 1 + character.pendingTextures[static_cast<size_t>(vertex.texcoord.z) - 1]);
     auto const uploadStart = std::chrono::steady_clock::now();
-    character.mesh = renderer.uploadMesh(
-        character.pendingModel->mesh, character.pendingModel->cloth.influences());
+    character.mesh = renderer.uploadMesh(character.pendingModel->mesh);
     // Retargeting and the emote fit already measured what they need from it.
     character.pendingModel->mesh = {};
     log::info(

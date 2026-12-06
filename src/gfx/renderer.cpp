@@ -1295,7 +1295,7 @@ void Renderer::destroyRenderTargets()
         destroyImage(d_upscaled);
 }
 
-MeshId Renderer::uploadMesh(MeshData const &data, std::span<ClothInfluence const> cloth)
+MeshId Renderer::uploadMesh(MeshData const &data)
 {
     GpuMesh mesh;
     mesh.skinned = data.skinned();
@@ -1318,7 +1318,7 @@ MeshId Renderer::uploadMesh(MeshData const &data, std::span<ClothInfluence const
     // GPU-only memory through a staging copy: the fastest to read on every GPU.
     if (mesh.skinned)
     {
-        PackedSkinnedMesh const packed = packSkinnedVertices(data.skinnedVertices, cloth);
+        PackedSkinnedMesh const packed = packSkinnedVertices(data.skinnedVertices);
         mesh.vertices = d_context.createBufferWithData(
             packed.vertices.data(),
             packed.vertices.size() * sizeof(PackedSkinnedVertex),

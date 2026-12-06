@@ -30,6 +30,7 @@ constexpr float kEmoteHalfLife = 0.12f; // seconds: how fast a switch into or ou
 constexpr float kFootProbe = 0.5f;      // metres above and below the capsule's ground probed
 constexpr float kMaxFootOffset = 0.4f;  // the most a foot rises or the hips drop
 constexpr float kMaxFootTilt = 0.5f;    // radians a planted foot tilts towards the ground
+constexpr float kClothSettle = 1.5f;    // seconds a cut lets the garment hang before it is shown
 constexpr float kLockHeight = 0.14f;    // metres: an ankle lower than this may be planted
 constexpr float kLockSpeed = 0.7f;      // metres per second: a planted ankle moves slower
 constexpr float kMaxLockSlide = 0.22f;  // metres a lock may hold a foot from the animation's
@@ -805,14 +806,13 @@ void Player::animate(float dt)
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
     d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
-    computePalette(*d_shown, pose, d_palette);
-    if (not d_shown->cloth.empty())
+    if (d_settleCloth)
     {
-        std::vector<glm::mat4> const nodes = posedNodes(*d_shown, pose);
-        glm::mat4 const placement = modelMatrix() * glm::inverse(d_shown->rootFix);
-        d_cloth.update(d_shown->cloth, *d_shown, d_palette, nodes, placement, dt);
-        d_cloth.writeJoints(d_shown->cloth, *d_shown, d_palette);
+        d_cloth.settle(pose, *d_shown, modelMatrix(), kClothSettle);
+        d_settleCloth = false;
     }
+    d_cloth.update(pose, *d_shown, modelMatrix(), dt);
+    computePalette(*d_shown, pose, d_palette);
 }
 
 void Player::animateLedge(float dt)
@@ -1139,7 +1139,7 @@ void Player::freezeEmote(std::optional<float> seconds)
     if (seconds and seconds != d_emoteFrozen and d_shown)
     {
         d_springBones.reset();
-        d_cloth.reset(d_shown->cloth);
+        d_settleCloth = true;
     }
     d_emoteFrozen = seconds;
 }
@@ -1265,9 +1265,7 @@ void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget, 
     d_shown = model;
     d_retarget = retarget;
     d_emoteFit = fit;
-    d_cloth = ClothSim();
-    if (model and not model->cloth.empty())
-        d_cloth = ClothSim(model->cloth);
+    d_cloth.reset();
     d_springBones.reset();
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
@@ -1329,8 +1327,7 @@ void Player::teleport(glm::vec3 position)
     d_ledgeMove = LedgeMove::None;
     d_reach = 0.0f;
     d_springBones.reset();
-    if (d_shown)
-        d_cloth.reset(d_shown->cloth);
+    d_cloth.reset();
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);

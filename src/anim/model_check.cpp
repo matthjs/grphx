@@ -1,6 +1,7 @@
 #include "anim/model_check.hpp"
 
 #include "anim/animation.hpp"
+#include "anim/bone_cloth.hpp"
 #include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
@@ -219,12 +220,8 @@ std::vector<glm::vec3> skin(SkinnedModel const &model, std::vector<glm::mat4> co
     {
         gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
         glm::mat4 matrix(0.0f);
-        if (gfx::ClothInfluence const *cloth = model.cloth.influence(static_cast<uint32_t>(idx)))
-            for (glm::length_t component = 0; component < 4; ++component)
-                matrix += palette[cloth->joints[component]] * cloth->weights[component];
-        else
-            for (glm::length_t component = 0; component < 4; ++component)
-                matrix += palette[vertex.joints[component]] * vertex.weights[component];
+        for (glm::length_t component = 0; component < 4; ++component)
+            matrix += palette[vertex.joints[component]] * vertex.weights[component];
         positions.emplace_back(model.rootFix * matrix * vertex.position);
     }
     return positions;
@@ -331,7 +328,7 @@ class ClipRun
     std::vector<float> const &d_restEdges;
     std::vector<bool> const  &d_drawn;           // per vertex: some triangle uses it
     SpringBones               d_springs;
-    ClothSim                  d_cloth;
+    BoneCloth                 d_cloth;
     std::vector<float>        d_settledInside;   // per spring joint, at the first measurement
 
     public:
@@ -376,6 +373,7 @@ Pose ClipRun::pose(AnimationClip const &clip, float time, float dt)
         play = {.emote = d_emote, .fraction = time / clip.duration, .weight = 1.0f};
     Pose pose = poseCharacter(d_mannequin, d_model, d_retarget, &d_fit, source, play, 0.0f, 1.0f);
     d_springs.update(pose, d_model, d_model.rootFix, dt);
+    d_cloth.update(pose, d_model, d_model.rootFix, dt);
     return pose;
 }
 
@@ -453,16 +451,11 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
     d_emote = emote;
     float const dt = 1.0f / kSampleRate;
     d_springs.reset();
-    d_cloth.reset(d_model.cloth);
+    d_cloth.reset();
     std::vector<glm::mat4> palette;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds * kSampleRate);
     for (size_t step = 0; step != settleSteps; ++step)
-    {
-        Pose const settled = pose(clip, 0.0f, dt);
-        computePalette(d_model, settled, palette);
-        d_cloth.update(
-            d_model.cloth, d_model, palette, posedNodes(d_model, settled), glm::mat4(1.0f), dt);
-    }
+        pose(clip, 0.0f, dt);
     // Idle plays long enough to see whether the hair comes to rest.
     float const length = idle ? std::max(clip.duration, 4.0f) : std::max(clip.duration, 0.5f);
     auto const steps = static_cast<size_t>(length * kSampleRate);
@@ -472,13 +465,10 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
         float const time = static_cast<float>(step) * dt;
         float const clipTime = clip.duration > 0.0f ? std::fmod(time, clip.duration) : 0.0f;
         Pose const current = pose(clip, clipTime, dt);
-        computePalette(d_model, current, palette);
-        d_cloth.update(
-            d_model.cloth, d_model, palette, posedNodes(d_model, current), glm::mat4(1.0f), dt);
         measureSprings(current, previous, time, idle and time > 1.0f);
         if (step % kSkinEvery != 0)
             continue;
-        d_cloth.writeJoints(d_model.cloth, d_model, palette);
+        computePalette(d_model, current, palette);
         measureMesh(palette, time);
     }
 }
@@ -653,7 +643,6 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
         sampleClip(mannequin.model.clips[static_cast<size_t>(idle)], 0.0f, source);
     std::vector<glm::mat4> palette;
     computePalette(model, retarget->apply(mannequin.model, model, source, 0.0f, 0.0f), palette);
-    model.cloth.writeRestJoints(model, palette);
     std::vector<float> const restEdges = edgeLengths(model, skin(model, palette));
     std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
     for (uint32_t const vertex : model.mesh.indices)

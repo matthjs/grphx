@@ -67,7 +67,8 @@ target_compile_options(bc7enc PRIVATE
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
-    src/anim/cloth_sim.cpp
+    src/anim/bone_cloth.cpp
+    src/anim/bone_cloth_rig.cpp
     src/anim/soft_tissue_shape.cpp
     src/anim/garment_layers.cpp
     src/anim/skin_surface.cpp

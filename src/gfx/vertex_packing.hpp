@@ -45,8 +45,6 @@ struct PackedSkinnedMesh
     std::vector<PackedMorph>         morphs;
 };
 
-// `cloth` holds the joints that move each vertex instead of its bones (empty: skin them all).
-PackedSkinnedMesh packSkinnedVertices(
-    std::span<SkinnedVertex const> vertices, std::span<ClothInfluence const> cloth = {});
+PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices);
 
 } // namespace grphx::gfx

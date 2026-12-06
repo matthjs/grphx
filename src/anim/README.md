@@ -64,7 +64,7 @@ target `Pose` comes out.
     `skinRegion`; `skinPrimitive` is the body surface chosen by `SkinSurface`.
   - `tissueShapes`: whether the upper and lower soft-tissue size shapes exist.
   - `emoteTweaks`: per-emote `armSpread`, `legSpread` and `contacts` from the override file.
-  - `cloth`: the simulated proxy loose lower garments follow (see Cloth below).
+  - `cloth`: the cloth of the garment's bone chains (see Cloth below).
 - `SkinnedVertex` (`gfx/mesh.hpp`) carries four joints and weights, facial offsets
   (`blinkPosition`, `relaxedPosition`, `mouthPosition`) and the two tissue shape offsets.
 
@@ -82,11 +82,10 @@ target `Pose` comes out.
    from the last shown pose (see Inertialization below).
 8. `plantFeet`: foot placement on uneven ground.
 9. `reachForLedge` and `updateLegTissue`.
-10. `SpringBones::update`.
-11. `computePalette` into the GPU joint buffer.
-12. `ClothSim::update` (with the character's placement and the frame time, for the simulation) and
-    `writeJoints`: the proxy matrices are appended after the model's joints, and the mesh's loose
-    garment vertices reference them.
+10. `SpringBones::update` (hair and soft tissue; it leaves the garment chains to the cloth).
+11. `BoneCloth::update` (with the character's model matrix and the frame time): simulates the
+    garment and turns its bones in the pose.
+12. `computePalette` into the GPU joint buffer.
 
 All of it runs on the CPU: a few dozen bones per character cost microseconds, and the GPU only
 skins with the palette.
@@ -134,8 +133,8 @@ reads the VRM rig and expressions, applies `ModelOverrides`, then:
 5. `configureLegTissue`, `fitHairColliders`, `addHairArmColliders`, `measureRestClearance`: tune
    the VRM spring chains and record their rest-pose overlap so standing still does not push them
    out.
-6. `ClothRig::build`: find the loose lower garment, build its proxy, bind its vertices and cache
-   the body capsules and their rest-pose overlap.
+6. `BoneClothRig::build`: find the garment's bone chains, build their cloth (strands, sewing,
+   tethers) and cache the body capsules and their rest-pose overlap.
 
 `EmoteFit` for a character is built in the background load (`requestCharacter` in `app.cpp`),
 **before** the CPU mesh is released, because `BodyShape` and `LimbSurface` measure it. A
@@ -238,70 +237,42 @@ bone; garments test only the tail, as the VRM spec does. `restClearance` records
 garment was modelled with, so it is only pushed beyond that. Soft-tissue chains use a damped
 point mass instead. Call `reset()` on teleport or an appearance change.
 
-## Cloth (`cloth_sim.*`)
+## Cloth (`bone_cloth_rig.*`, `bone_cloth.*`)
 
-Authored spring chains cannot bend a skirt around a thigh, keep a hem out of the floor or swing
-with weight. A `ClothRig`, built at load, adds a coarse simulated layer for the loose lower
-garment:
+Garments are simulated as **bone cloth**, the standard for anime-style characters (Magica Cloth's
+BoneCloth, as in Genshin Impact and similar games): the garment's own bone chains become a cloth,
+and the mesh keeps the artist's skin weights. That is what keeps a coat, the dress under it and
+every seam together: they were weighted to the same bones.
 
-- one proxy point per 3 cm cell over the selected garment vertices, linked along the garment's
-  own mesh edges;
-- body capsules (fitted to the skin plus the model's own VRM colliders on humanoid bones) keep
-  points out of the body;
-- each body collider records its rest-pose overlap per point, so a garment modelled against the
-  body is not pushed out standing still;
-- loose garment vertices are bound to the four nearest proxies along their own sheet, with
-  weights that fade to nothing at the fifth, and packed as cloth influences, so the GPU skins
-  them with the proxy matrices instead of their clothes bones.
+`BoneClothRig`, built at load from the VRM spring chains that are neither hair nor soft tissue:
 
-With `dt` zero (`fit`) every point takes its representative vertex's **skinned position** and is
-pushed out of the body and the ground, the links keeping their lengths: the authored drape is the
-solution whenever nothing touches it. The checks' first step, a cut (`Player::freezeEmote`) and a
-jump of any point by more than 0.6 m in a frame start from this fit.
+- one **strand** per chain root, a point at each joint and one at the last joint's tail;
+- strands are **sewn** where the artist joined them: where vertices are weighted to both, a
+  triangle edge runs between them or a seam is welded (two vertices in one place). An opening, a
+  slit or another layer is never sewn shut. Sewn points get links across (no stretch), diagonals
+  (shear) and links over a strand (bending); down a strand, the bones are fixed in length and
+  links over two points resist bending;
+- every point is **tethered** to its strand's root at the strand's length (a long-range
+  attachment);
+- capsules are fitted to the body's skin (hips, spine, legs, arms) and the model's VRM colliders on
+  humanoid bones are added; each point records how much of each collider it keeps clear at rest,
+  so a garment modelled overlapping the body is not pushed out standing still.
 
-With time passing the garment is simulated with **XPBD** in small substeps (about 1/600 s, one
-constraint pass each; Macklin et al. 2016 and "Small Steps" 2019), in the world, so turning,
-stopping and jumping swing it:
+`BoneCloth::update` simulates it with **XPBD** in substeps of about 1/600 s (Macklin et al. 2016,
+"Small Steps" 2019), in the world: the roots follow the body; a drive pulls each point to its
+animated place, stiff at the root (300/s^2) and weak at the hem (30/s^2), damped relative to the
+animation's own velocity; gravity is not offset; the drive's target hangs as it would from an
+upright body, more so further down, so on all fours a coat falls instead of keeping the back's
+shape; air drags on the sewn panels; body capsules (interpolated across the substeps) and the
+ground push points out with friction. Across the strands the fabric gives when pushed together,
+sheared or bent (compliance 1e-3), so it folds and drapes; a closed ring of stiff links stands
+like a tube. Then each garment bone is turned, from the root down, to point at the next point,
+with its twist taken from the neighbouring strand.
 
-- the held top (points within 8 cm of freedom of the garment's top, `Proxy::held`) follows the
-  body, interpolated across the substeps; `Proxy::freedom` runs from 0 at the waist to 1 at
-  0.6 m below it;
-- links along the mesh edges keep their rest length (no stretch), links across each point between
-  roughly opposite neighbours resist folding (bending), and soft links join each point to the
-  nearest point of an overlapping layer (a lining);
-- every point hangs from its nearest held point no farther than the garment between them
-  (long-range attachments, Kim et al. 2012), so the hem never stretches the coat;
-- a drive pulls each point to its skinned place, stiff at the top (900/s^2) and soft at the hem
-  (40/s^2), damped at 0.35 of critical relative to the animation's own velocity, and raised by
-  the sag gravity would give it there, so the garment rests in its authored shape and only motion
-  moves it; the hem may stray at most 25 cm;
-- air pushes on each triangle against its motion (quadratic pressure drag), never reversing it;
-- body capsules (interpolated across the substeps) and the ground push points out last, with
-  friction relative to the body's motion.
-
-What the skin follows (`ClothSim::show`) comes from the simulated points and the rest shape
-only, never the animated goal: each point's neighbourhood (the points within 12 cm at rest, on
-any layer, with a falloff) is matched to its rest shape. The point sits at the neighbourhood's
-centre plus its own rest offset from it, turned by the best-fit rotation from rest to now (Müller
-et al.'s robust extraction, warm-started from the last frame, or from the point's bone after a
-reset). Each proxy's matrix takes its point from rest, turned about its rest place, to there. So:
-
-- a coat and its lining, millimetres apart but separate sheets, move as one;
-- the skin cannot tear where neighbouring points' animated goals disagree: in floor poses the
-  coat's spring chains splay up to 20 cm apart, and a skin built from "goal plus displacement"
-  inherited that as stretched seams.
-
-`--check-pose` prints the proxy and binding counts, binding error and any proxies left in the
-body. The solve costs about 0.9 ms a frame for Fern's coat (867 points) on the CPU, which is the
-right place for one character: on the GPU the dispatch and readback cost more than the work.
-
-The skinned goal is what keeps the silhouette: a free sheet with a pinned waist loses the outfit's
-authored shape. Do not remove the drive. Keep link rest lengths fixed: taking them from the
-animated shape lets the coat stretch with its spring bones.
-
-The upper garment keeps its own weights: a coarse proxy pinned at the shoulders moves worse than
-the authored bodice, which follows the arms. Fitted clothing (within 3 cm of the skin) is left to
-the skin weight transfer.
+With `dt` zero, or after a jump of more than 0.6 m, it starts from the animated shape pushed out
+of the body. `settle` lets the garment hang for a while in a held pose: `Player::freezeEmote`
+uses it, so contact sheets show each moment at rest. About 88 points for Fern's coat: far less
+than a millisecond on the CPU.
 
 ## Motion matching and checks
 
@@ -377,19 +348,11 @@ grphx --validation --autopilot --frames 600 --display 2
 - `LimbSurface::keepExtremes` must keep the lowest surface point. A stride-based reduction
   dropped it and made limbs float.
 - Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth substeps
-  the frame time (capped at 1/20 s); it is held to its skinned goal, so a long frame cannot throw
-  it far.
-- `ClothSim::update` and `ClothRig::writeJoints` must not read `model.mesh` at runtime: the game
-  releases the CPU mesh after upload. `ClothRig` copies each proxy's representative joints,
-  weights and bind position while the model loads for exactly this reason. A pin or goal built
-  from `model.mesh` silently stops working in the game while the checks (which keep the mesh)
-  still pass.
-- `ClothRig` appends no joints to `SkinnedModel::palette`: its matrices go after the model's
-  joints in the per-frame palette, and its vertex influences hold absolute indices. Any path
-  that skins vertices (renderer packing, `model_check`, `pose_check`) must append them and read
-  `model.cloth.influence(vertex)`; do not skin a cloth-bound vertex with its original weights.
-- Cloth covers the lower garment only. The bodice keeps its own weights; extending the proxy
-  above the waist needs a fade at the boundary or the mesh tears where simulation meets skinning.
+  the frame time (capped at 1/20 s).
+- `BoneClothRig::build` reads the CPU mesh (sewing and body capsules); it runs while the model
+  loads, before `app.cpp` releases the mesh. `BoneCloth` never reads `model.mesh`.
+- A spring chain the cloth covers (`BoneClothRig::covers`) is skipped by `SpringBones`; do not
+  simulate a garment bone in both.
 - The checks use the game's heights (characters 1.6 m, mannequin clips at 1.8 m). Clothing
   penetration is compared against the rest pose, so a garment modelled inside the body is not
   blamed on the animation.
@@ -397,8 +360,7 @@ grphx --validation --autopilot --frames 600 --display 2
 - Follow `AGENTS.md`: East const, `not`/`and`/`or`, 100 columns, Allman braces, the class layout,
   and run `tools/format.sh`/`.bat` and `tools/tidy.sh`/`.bat` before finishing.
 - Open problems and the current state of the work are in `HANDOFF.md`: hip and knee correctives,
-  residual skirt stretch at the proxy's resolution, and an upper garment that still follows its
-  authored weights.
+  and coat seams that open where the artist weighted each side to its own bone.
 
 ## Where to look first
 
@@ -407,7 +369,7 @@ grphx --validation --autopilot --frames 600 --display 2
 | Pose is wrong in the game and the checks | `character_pose.cpp`, then `retarget.cpp` |
 | A hand misses the body on another build | `emote_fit.cpp`, `limb_ik.cpp` |
 | Garment sinks into the body | `skin_surface.cpp`, `garment_layers.cpp` |
-| Skirt or coat hangs wrong | `cloth_sim.cpp` |
+| Skirt or coat hangs wrong | `bone_cloth.cpp`, `bone_cloth_rig.cpp` |
 | Hair or cloth jitters or sinks | `spring_bones.cpp`, `body_colliders.cpp` |
 | A hand floats above or sinks into the body | `emote_fit.cpp` (`touch`) |
 | Model name or override question | `model_overrides.cpp`, `model_report.cpp`, doc 14 |
