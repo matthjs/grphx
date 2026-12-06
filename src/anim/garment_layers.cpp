@@ -26,6 +26,7 @@ namespace grphx
 namespace
 {
 
+constexpr int kSeamPasses = 4;           // of smoothing a garment's weights between its strands
 constexpr float kFollowFully = 0.08f;    // metres behind the outer layer: moves exactly with it
 constexpr float kFollowReach = 0.15f;    // metres: further behind, a vertex keeps its own weights
 constexpr float kSimulatedShare = 0.05f; // vertices hardly moved by garment bones stay as they are
@@ -333,6 +334,144 @@ uint32_t entryInSpace(
 
 } // namespace
 
+void blendGarmentSeams(SkinnedModel &model)
+{
+    std::vector<gfx::SkinnedVertex> &vertices = model.mesh.skinnedVertices;
+    // The strand each palette entry hangs on: its topmost garment bone (one spring group often
+    // holds every strand of a skirt), -1 for none.
+    std::vector<bool> const garmentNode = [&]
+    {
+        std::vector<bool> nodes(model.parents.size(), false);
+        for (SpringChain const &chain : model.vrm.springs)
+            if (isGarment(chain))
+                for (SpringJoint const &joint : chain.joints)
+                    if (joint.node >= 0)
+                        nodes[static_cast<size_t>(joint.node)] = true;
+        return nodes;
+    }();
+    std::vector<int> strandOf(model.palette.size(), -1);
+    for (size_t entry = 0; entry != model.palette.size(); ++entry)
+    {
+        int node = model.palette[entry].node;
+        if (node < 0 or not garmentNode[static_cast<size_t>(node)])
+            continue;
+        for (int parent = model.parents[static_cast<size_t>(node)];
+             parent >= 0 and garmentNode[static_cast<size_t>(parent)];
+             parent = model.parents[static_cast<size_t>(parent)])
+            node = parent;
+        strandOf[entry] = node;
+    }
+    auto const garmentBone = [&](uint32_t joint)
+    { return joint < strandOf.size() and strandOf[joint] >= 0; };
+    // The strand moving each vertex most, -1 when garment bones hardly move it.
+    std::vector<int> strands(vertices.size(), -1);
+    for (size_t vertex = 0; vertex != vertices.size(); ++vertex)
+    {
+        float strongest = kSimulatedShare;
+        for (glm::length_t component = 0; component != 4; ++component)
+        {
+            uint32_t const joint = vertices[vertex].joints[component];
+            if (garmentBone(joint) and vertices[vertex].weights[component] > strongest)
+            {
+                strongest = vertices[vertex].weights[component];
+                strands[vertex] = strandOf[joint];
+            }
+        }
+    }
+    // Neighbours along the triangles' edges, between swinging vertices.
+    std::vector<std::vector<uint32_t>> neighbours(vertices.size());
+    std::vector<uint32_t> const &indices = model.mesh.indices;
+    for (size_t idx = 0; idx + 2 < indices.size(); idx += 3)
+        for (size_t corner = 0; corner != 3; ++corner)
+        {
+            uint32_t const one = indices[idx + corner];
+            uint32_t const other = indices[idx + (corner + 1) % 3];
+            if (strands[one] < 0 or strands[other] < 0)
+                continue;
+            neighbours[one].push_back(other);
+            neighbours[other].push_back(one);
+        }
+    // The band: vertices with a neighbour on another strand, and their neighbours.
+    std::vector<bool> band(vertices.size(), false);
+    for (size_t vertex = 0; vertex != vertices.size(); ++vertex)
+        if (std::ranges::any_of(
+                neighbours[vertex],
+                [&](uint32_t other) { return strands[other] != strands[vertex]; }))
+        {
+            band[vertex] = true;
+            for (uint32_t const other : neighbours[vertex])
+                band[other] = true;
+        }
+    // Smooth the garment bones' weights over the band (half its own, half its neighbours'),
+    // keeping each vertex's share of other bones (the body's) as it is. A neighbour's palette
+    // entries are taken over only where both share a bind space (one mesh).
+    std::vector<glm::mat4> palette;
+    computePalette(model, model.restPose, palette);
+    std::vector<glm::mat4> restNodes;
+    computeNodeTransforms(model, model.restPose, restNodes);
+    size_t blended = 0;
+    for (int pass = 0; pass != kSeamPasses; ++pass)
+    {
+        std::vector<Influences> changes;
+        for (uint32_t vertex = 0; vertex != vertices.size(); ++vertex)
+        {
+            if (not band[vertex] or neighbours[vertex].empty())
+                continue;
+            gfx::SkinnedVertex const &own = vertices[vertex];
+            WeightMix mix;
+            float ownGarment = 0.0f;
+            for (glm::length_t component = 0; component != 4; ++component)
+            {
+                float const weight = own.weights[component];
+                bool const swings = garmentBone(own.joints[component]);
+                ownGarment += swings ? weight : 0.0f;
+                addWeight(mix, own.joints[component], swings ? 0.5f * weight : weight);
+            }
+            float const share = 0.5f * ownGarment / static_cast<float>(neighbours[vertex].size());
+            for (uint32_t const other : neighbours[vertex])
+            {
+                gfx::SkinnedVertex const &near = vertices[other];
+                float nearGarment = 0.0f;
+                for (glm::length_t component = 0; component != 4; ++component)
+                    if (garmentBone(near.joints[component]))
+                        nearGarment += near.weights[component];
+                for (glm::length_t component = 0; component != 4; ++component)
+                    if (garmentBone(near.joints[component]) and near.weights[component] > 0.0f and
+                        mix.count < mix.entries.size())
+                        addWeight(
+                            mix,
+                            near.joints[component],
+                            share * near.weights[component] / nearGarment);
+            }
+            Influences change = strongestFour(mix);
+            change.vertex = vertex;
+            changes.push_back(change);
+        }
+        for (Influences &change : changes)
+        {
+            // Each vertex keeps its own place at rest, rebound under its new weights.
+            gfx::SkinnedVertex &at = vertices[change.vertex];
+            glm::vec3 const rest(blendedMatrix(palette, at.joints, at.weights) * at.position);
+            glm::length_t mainComponent = 0;
+            for (glm::length_t component = 1; component != 4; ++component)
+                if (at.weights[component] > at.weights[mainComponent])
+                    mainComponent = component;
+            glm::mat4 const space = palette[at.joints[mainComponent]];
+            for (glm::length_t component = 0; component != 4; ++component)
+                if (change.weights[component] > 0.0f)
+                    change.joints[component] =
+                        entryInSpace(model, palette, restNodes, change.joints[component], space);
+            at.position = glm::inverse(blendedMatrix(palette, change.joints, change.weights)) *
+                glm::vec4(rest, 1.0f);
+            at.joints = change.joints;
+            at.weights = change.weights;
+        }
+        blended = changes.size();
+    }
+    if (blended > 0)
+        log::info("  Garment seams: weights blended over {} vertices between strands", blended);
+}
+
 void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
 {
     std::vector<gfx::SkinnedVertex> &vertices = model.mesh.skinnedVertices;
@@ -361,6 +500,11 @@ void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
             changes.push_back(change);
             continue;
         }
+        // A garment that swings on its own (cloth or spring chains) keeps clear of the body by
+        // colliding with it; the thigh's jiggle would tug its vertices off its own bones and
+        // stretch it as it swings away.
+        if (jointShare(vertices[vertex], garment) >= kSimulatedShare)
+            continue;
         bool const skinHasTissue = std::ranges::any_of(
             under->corners,
             [&](uint32_t corner) { return jointShare(vertices[corner], tissue) > 0.0f; });

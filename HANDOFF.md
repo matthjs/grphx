@@ -145,22 +145,21 @@ the ground in Slide/Sitting, hair-in-collider and the texture budget.
 
 1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
    the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
-2. **Coat seams with bone cloth** (the twist is now taken between both neighbouring strands,
-   which shrank the worst gaps, e.g. the puppy hold from 19 to 12 cm): where a seam's two sides are each weighted 100% to their own
-   bone, a small difference in how the neighbouring bones turn opens it (`--check-model`). Fix in
-   the weights (blend the seam over both bones), or add finer strands (option 2 below).
+2. **Coat seams with bone cloth**: the twist is taken between both neighbouring strands, garment
+   weights are blended between strands at load, and swinging garments no longer take the skin's
+   tissue weights (that was ours, not the model's). `--check-model` on the test model: 25 -> 20
+   problems; the worst seam is now 14 cm while running (was 37), none tied to the leg bones.
+   What is left needs finer cloth than the bone chains (option 3).
 3. **A simulation mesh with mesh-to-mesh mapping** (the AAA approach: a clean single-layer sim
    mesh per garment, max-distance and backstop masks, the render mesh following it by barycentric
    coordinates and a normal offset, wrinkle maps) when finer cloth detail than the bone chains is
    wanted.
-4. **Coat vertices weighted to the leg jiggle bones** stretch when the coat swings away from the
-   leg; remove those weights in the override or `tools/blender_vrm.py`.
-5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
+4. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
    drives all locomotion; today it only handles sideways and backwards in first person.
-6. **Stride matching** is done (measured gait speeds per character, contact curves, stride
+5. **Stride matching** is done (measured gait speeds per character, contact curves, stride
    warping); above about 12 m/s the cadence still rises, as a sprint clip would fix.
-7. Re-run the original private floor pose on the Windows machine.
-8. Keep running `--check-model all` and `--check-emote all`.
+6. Re-run the original private floor pose on the Windows machine.
+7. Keep running `--check-model all` and `--check-emote all`.
 
 ## Notes and gotchas
 

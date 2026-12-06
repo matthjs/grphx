@@ -128,6 +128,11 @@ reads the VRM rig and expressions, applies `ModelOverrides`, then:
 3. Choose the skin primitive (`overrides.skinMaterial`, else `SkinSurface`), then
    `followSkinTissue`. Tight clothing (within 3 cm, not moved by garment springs) takes the skin's
    weights whole; loose clothing shares the skin's tissue bones and keeps its own for swing.
+   Clothing moved by garment bones (cloth or springs) takes no tissue bones: the thigh's jiggle
+   would tug it off its bones and stretch it as it swings away. Then `blendGarmentSeams` smooths
+   the garment bones' weights over a narrow band between strands (strands are found by their top
+   bone; one spring group often holds a whole skirt), so a row on one strand's bone next to a row
+   on its neighbour's doesn't tear open as they swing apart.
 4. `buildSoftTissueShapes`: upper and lower size morph targets for the body sliders, with clothing
    conformed to the skin and pushed clear of both extreme sizes.
 5. `configureLegTissue`, `fitHairColliders`, `addHairArmColliders`, `measureRestClearance`: tune

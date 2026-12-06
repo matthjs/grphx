@@ -33,6 +33,12 @@ void followOuterLayers(SkinnedModel &model, std::span<PrimitiveRange const> prim
 // and keep their own bones for swing.
 void followSkinTissue(SkinnedModel &model, SkinSurface const &skin);
 
+// A garment's strands are often weighted with hard edges: one row of vertices on one strand's
+// bone, the next on its neighbour's. As the bones swing apart, the triangles between tear open.
+// The garment bones' weights are smoothed over a narrow band between strands, as a weight-smooth
+// in a modelling tool does, so neighbouring strands blend.
+void blendGarmentSeams(SkinnedModel &model);
+
 // Replaces the model's look with the body regions its vertices bind to, for checking garment
 // bindings (--show-bindings): skin in the colour of its humanoid region, clothing in the colour of
 // the region it samples (darker where it is too far from the skin to follow it), and grey where

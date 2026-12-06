@@ -781,6 +781,7 @@ std::expected<SkinnedModel, std::string> loadRig(
     model.primitives = std::move(primitiveRanges);
     model.skinPrimitive = skin.primitive();
     followSkinTissue(model, skin);
+    blendGarmentSeams(model);
     if (paintBindings)
         paintGarmentBindings(model, skin);
     model.tissueShapes = buildSoftTissueShapes(model, skin);
