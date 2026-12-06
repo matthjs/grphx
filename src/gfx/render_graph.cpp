@@ -145,6 +145,13 @@ RenderGraph::PassBuilder::record(std::function<void(VkCommandBuffer)> record)
 }
 
 RenderGraph::PassBuilder &
+RenderGraph::PassBuilder::external(ExternalSubmission submission)
+{
+    d_graph.d_passes[d_pass].external = std::move(submission);
+    return *this;
+}
+
+RenderGraph::PassBuilder &
 RenderGraph::PassBuilder::use(uint32_t resource, bool image, Access access, bool reads, bool writes)
 {
     if (resource != ~0u) // an invalid handle: the resource doesn't exist this frame
@@ -324,6 +331,7 @@ void RenderGraph::beginFrame(uint32_t slot)
         queue.queriesReset = false;
         queue.open = VK_NULL_HANDLE;
         queue.waits.clear();
+        queue.externalWaits.clear();
     }
     TimingSlot &timing = d_timing[slot];
     timing.names.clear();
@@ -618,9 +626,16 @@ VkCommandBuffer RenderGraph::commandBuffer(QueueType type)
 }
 
 // Ends and submits the queue's open command buffer; it signals the queue's next timeline value.
-void RenderGraph::submit(QueueType type, bool lastOfFrame)
+void RenderGraph::submit(
+    QueueType type, bool lastOfFrame, VkSemaphore extraSignal, uint64_t extraValue)
 {
     QueueContext &queue = d_queues[static_cast<size_t>(type)];
+    // Work outside Vulkan (MetalFX) that the commands in this submission read: wait for it on
+    // the CPU. A Vulkan wait on a signal Metal produces would never be resolved as far as
+    // validation can see.
+    for (std::function<void()> const &wait : queue.externalWaits)
+        wait();
+    queue.externalWaits.clear();
     if (not queue.open)
         return;
     VK_CHECK(vkEndCommandBuffer(queue.open));
@@ -630,6 +645,12 @@ void RenderGraph::submit(QueueType type, bool lastOfFrame)
          .semaphore = queue.timeline,
          .value = queue.openValue,
          .stageMask = kAllStages}};
+    if (extraSignal != VK_NULL_HANDLE)
+        signals.push_back(
+            {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+             .semaphore = extraSignal,
+             .value = extraValue,
+             .stageMask = kAllStages});
     if (lastOfFrame and d_finished)
         signals.push_back(
             {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
@@ -1055,6 +1076,19 @@ void RenderGraph::recordPass(uint32_t passIndex)
         vkCmdPipelineBarrier2(cmd, &dependency);
         ++d_stats.barriers;
         d_stats.imageBarriers += static_cast<uint32_t>(images.size() + buffers.size());
+    }
+
+    if (pass.external)
+    {
+        // The work is not Vulkan's: hand everything recorded so far to the GPU, start the other
+        // API's work once that is done, and make the queue's next submission wait on the CPU for
+        // it before it starts (Vulkan cannot wait on a signal Metal produces).
+        submit(queueType, false, pass.external->ready, pass.external->readyValue);
+        if (not pass.external->encode())
+            log::error("External pass '{}' could not start its work", pass.name);
+        if (pass.external->wait)
+            queue.externalWaits.push_back(pass.external->wait);
+        return;
     }
 
     // Timestamps around the pass, if this queue can take them.

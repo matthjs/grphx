@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +42,19 @@ enum class QueueType : uint8_t
 {
     Graphics,
     AsyncCompute,
+};
+
+// Work another API does between two submissions (MetalFX through MoltenVK): the graph submits
+// what came before it, which raises `ready`; then `encode` starts that work, and the queue's
+// next submission first calls `wait` (on the CPU) so that the other API's writes are complete.
+// Vulkan cannot wait on a signal another API produces: validation would see a wait that nothing
+// submitted ever signals.
+struct ExternalSubmission
+{
+    VkSemaphore           ready = VK_NULL_HANDLE;
+    uint64_t              readyValue = 0;
+    std::function<void()> wait;
+    std::function<bool()> encode;
 };
 
 struct ImageHandle
@@ -149,6 +163,7 @@ class RenderGraph
         std::vector<Use>       uses;
         std::vector<Resource>  resources; // compiled from the uses
         std::function<void(VkCommandBuffer)> record;
+        std::optional<ExternalSubmission>    external; // instead of `record`, work outside Vulkan
     };
 
     // Where a resource stands: its layout, the accesses not yet made visible, and who owns it.
@@ -198,6 +213,8 @@ class RenderGraph
         uint64_t openValue = 0;
         // for the open command buffer
         std::vector<VkSemaphoreSubmitInfo> waits;
+        // Work outside Vulkan that must finish before the next submission starts (CPU waits).
+        std::vector<std::function<void()>> externalWaits;
         // What this queue already waits for, per other queue: work in order needs no more.
         std::array<uint64_t, kQueueCount> waited{};
         uint32_t                          queries = 0; // used this frame
@@ -264,6 +281,8 @@ class RenderGraph
                 // Never culled (e.g. it writes timestamps or data the CPU reads).
                 PassBuilder &sideEffects();
                 PassBuilder &record(std::function<void(VkCommandBuffer)> record);
+                // The pass's work happens outside Vulkan, between two submissions (MetalFX).
+                PassBuilder &external(ExternalSubmission submission);
 
             private:
                 PassBuilder &
@@ -323,7 +342,11 @@ class RenderGraph
         void combineUses(Pass &pass) const;
         void linkNextUses();
         VkCommandBuffer commandBuffer(QueueType queue);
-        void submit(QueueType queue, bool lastOfFrame);
+        void submit(
+            QueueType queue,
+            bool lastOfFrame,
+            VkSemaphore extraSignal = VK_NULL_HANDLE,
+            uint64_t extraValue = 0);
         void recordPass(uint32_t passIndex);
         void waitForOtherQueues(
             Pass &pass,

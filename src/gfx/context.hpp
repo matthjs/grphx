@@ -49,6 +49,7 @@ struct ImageSpec
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     uint32_t           layers = 1;
     uint32_t           mipLevels = 1;
+    bool               metalExport = false; // VK_EXT_metal_objects may export its MTLTexture
 };
 
 struct DeviceMemoryStats
@@ -126,7 +127,8 @@ class Context
             VkImageUsageFlags usage,
             VkImageAspectFlags aspect,
             uint32_t layers = 1,
-            uint32_t mipLevels = 1);
+            uint32_t mipLevels = 1,
+            bool metalExport = false);
         // Images placed in a shared allocation, which they don't own (render graph aliasing).
         VkMemoryRequirements memoryRequirements(ImageSpec const &spec) const;
         VmaAllocation allocateShared(VkMemoryRequirements const &requirements);

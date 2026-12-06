@@ -788,6 +788,7 @@ std::expected<SkinnedModel, std::string> loadRig(
     fitHairColliders(model);
     addHairArmColliders(model);
     measureRestClearance(model);
+    model.cloth = ClothRig::build(model, skin);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",
@@ -923,6 +924,15 @@ void computeNodeTransforms(SkinnedModel const &model, Pose const &pose, std::vec
         int const parent = model.parents[idx];
         out[idx] = parent >= 0 ? out[static_cast<size_t>(parent)] * local : local;
     }
+}
+
+std::vector<glm::mat4> posedNodes(SkinnedModel const &model, Pose const &pose)
+{
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(model, pose, nodes);
+    for (glm::mat4 &node : nodes)
+        node = model.rootFix * node;
+    return nodes;
 }
 
 void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out)

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace grphx
 {
@@ -215,6 +216,23 @@ glm::vec3 LimbSurface::posed(Point const &point, std::vector<glm::mat4> const &n
             sum += point.weights[component] *
                 glm::vec3(nodes[point.nodes[component]] * glm::vec4(point.local[component], 1.0f));
     return sum;
+}
+
+float LimbSurface::extent(
+    SkinnedModel const &, std::vector<glm::mat4> const &nodes, int node, glm::vec3 direction) const
+{
+    if (node < 0 or std::cmp_greater_equal(node, d_points.size()) or
+        std::cmp_greater_equal(node, nodes.size()))
+        return 0.0f;
+    float const length = glm::length(direction);
+    if (length < 1e-5f)
+        return 0.0f;
+    glm::vec3 const axis = direction / length;
+    glm::vec3 const joint(nodes[static_cast<size_t>(node)][3]);
+    float furthest = 0.0f;
+    for (Point const &point : d_points[static_cast<size_t>(node)])
+        furthest = std::max(furthest, glm::dot(posed(point, nodes) - joint, axis));
+    return furthest;
 }
 
 LimbSurface::LimbSurface(SkinnedModel const &model) :

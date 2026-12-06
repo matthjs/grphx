@@ -40,6 +40,8 @@ struct DevModeState
     VkExtent2D  windowExtent{};
     bool        dlssAvailable = false;
     char const *dlssStatus = "";
+    bool        metalFxAvailable = false;
+    char const *metalFxStatus = "";
     std::function<void()> reloadShaders;
     std::function<void()> takeScreenshot;
     std::function<void()> gamePanels;  // extra panels drawn by the game (player, world, ...)
@@ -103,6 +105,7 @@ class DevUI
         void renderGraphPanel(DevModeState &state);
         void renderingPanel(DevModeState &state);
         void dlssControls(DevModeState &state);
+        void metalFxControls(DevModeState &state);
         void cameraPanel(DevModeState &state);
 };
 

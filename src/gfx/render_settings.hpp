@@ -52,9 +52,18 @@ enum class DebugView : int
 enum class AntiAliasing : int
 {
     Off = 0,
-    Taa = 1,  // temporal: jittered frames accumulated along motion vectors (shaders/taa.slang)
-    Dlss = 2, // NVIDIA DLSS Super Resolution / DLAA (gfx/dlss.hpp), where the GPU has it
+    Taa = 1,    // temporal: jittered frames accumulated along motion vectors (shaders/taa.slang)
+    Dlss = 2,   // NVIDIA DLSS Super Resolution / DLAA (gfx/dlss.hpp), where the GPU has it
+    MetalFx = 3 // Apple MetalFX temporal AA / upscaling (gfx/metal_fx.mm), on macOS
 };
+// MetalFX's temporal scaler reconstructs from motion vectors and jitter like DLSS; the spatial
+// one only upscales the current frame.
+enum class MetalFxMode : int
+{
+    Temporal = 0,
+    Spatial = 1,
+};
+inline constexpr std::array<char const *, 2> kMetalFxModeNames{"Temporal", "Spatial"};
 // How far below the window's resolution DLSS renders (DLAA: not at all).
 enum class DlssMode : int
 {
@@ -182,6 +191,7 @@ struct RenderSettings
     TaaClipping  taaClipping = TaaClipping::KDop;
     DlssMode     dlssMode = DlssMode::Quality;
     DlssPreset   dlssPreset = DlssPreset::Recommended;
+    MetalFxMode  metalFxMode = MetalFxMode::Temporal;
     // Without DLSS: the scene renders at this share of the window's size per axis, then is
     // stretched to it.
     float renderScale = 1.0f;

@@ -59,6 +59,14 @@ class LimbSurface
         LimbSurface() = default;
         explicit LimbSurface(SkinnedModel const &model);
 
+        // How far the surface around `node` reaches from its joint in `direction` (in the space
+        // of `nodes`); 0 when no surface is there.
+        float extent(
+            SkinnedModel const &model,
+            std::vector<glm::mat4> const &nodes,
+            int node,
+            glm::vec3 direction) const;
+
         // The lowest point (metres, after the root fix) of `node`'s surface between `from` and
         // `to` along the bone towards node `end` (0 at the node, 1 at `end`); nothing if no
         // surface is there.

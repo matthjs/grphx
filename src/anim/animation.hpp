@@ -1,5 +1,6 @@
 #pragma once
 
+#include "anim/cloth_sim.hpp"
 #include "anim/emote_manifest.hpp"
 #include "anim/garment_layers.hpp"
 #include "anim/vrm.hpp"
@@ -89,6 +90,8 @@ struct SkinnedModel
     std::array<bool, 2> tissueShapes{};
     // How this character plays emotes differently (its override file's "emotes").
     std::map<std::string, EmoteTweak, std::less<>> emoteTweaks;
+    // The simulated proxy loose garments follow; empty without loose clothing.
+    ClothRig cloth;
 
     int findClip(std::string_view name) const;
 };
@@ -115,6 +118,8 @@ void blendPoses(Pose const &a, Pose const &b, float t, Pose &out);
 glm::mat4 nodeMatrix(NodePose const &pose);
 void computeNodeTransforms(
     SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
+// Every node's transform in metres, after the model's root fix.
+std::vector<glm::mat4> posedNodes(SkinnedModel const &model, Pose const &pose);
 // Computes the skinning matrices for every palette entry.
 void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 

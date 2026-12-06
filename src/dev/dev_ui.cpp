@@ -505,11 +505,12 @@ void DevUI::renderingPanel(DevModeState &state)
 
     if (ImGui::CollapsingHeader("Anti-aliasing", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        char const *methods[] = {"Off", "TAA", "DLSS"};
+        char const *methods[] = {"Off", "TAA", "DLSS", "MetalFX"};
         int method = static_cast<int>(s.antiAliasing);
         if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
             s.antiAliasing = static_cast<gfx::AntiAliasing>(method);
         bool const dlss = s.antiAliasing == gfx::AntiAliasing::Dlss;
+        bool const metalFx = s.antiAliasing == gfx::AntiAliasing::MetalFx;
         if (s.antiAliasing == gfx::AntiAliasing::Taa)
         {
             char const *clippings[] = {"Box (variance)", "k-DOP (22)"};
@@ -522,6 +523,8 @@ void DevUI::renderingPanel(DevModeState &state)
         }
         if (dlss)
             dlssControls(state);
+        if (metalFx)
+            metalFxControls(state);
         if (s.shadingStyle == gfx::ShadingStyle::Retro)
             ImGui::TextDisabled("Retro keeps its aliased edges");
         ImGui::BeginDisabled(dlss and state.dlssAvailable); // DLSS picks its own render size
@@ -571,6 +574,25 @@ void DevUI::dlssControls(DevModeState &state)
         "The network. Recommended: NVIDIA's pick per mode (K for DLAA to "
         "Balanced, M for Performance, L for Ultra Performance). J is K with a "
         "little less ghosting and more flicker; L and M are DLSS 4.5's");
+}
+
+// MetalFX's mode, or why this machine has no MetalFX.
+void DevUI::metalFxControls(DevModeState &state)
+{
+    gfx::RenderSettings &s = state.settings;
+    ImGui::TextDisabled("MetalFX: %s", state.metalFxStatus);
+    if (not state.metalFxAvailable)
+    {
+        ImGui::TextDisabled("Using TAA");
+        return;
+    }
+    auto const &modes = gfx::kMetalFxModeNames;
+    int mode = static_cast<int>(s.metalFxMode);
+    if (ImGui::Combo("MetalFX mode", &mode, modes.data(), static_cast<int>(modes.size())))
+        s.metalFxMode = static_cast<gfx::MetalFxMode>(mode);
+    ImGui::SetItemTooltip(
+        "Temporal reconstructs from motion vectors and jitter, like TAA and DLSS; spatial only "
+        "upscales the current frame. The render scale sets the input size.");
 }
 
 void DevUI::cameraPanel(DevModeState &state)

@@ -68,6 +68,8 @@ The render graph passes in declaration order (`addSkyPasses`, `addGeometryPasses
 | Water | graphics | `water` | `recordWater` |
 | TAA | compute | `taa` | `recordTaa` |
 | DLSS (instead of TAA) | compute (NGX) | | `recordDlss`, `Dlss::evaluate` |
+| MetalFX motion (temporal) | copy | (blit) | `recordMetalFxMotion` |
+| MetalFX (instead of TAA) | external (MetalFX) | | `MetalFx::schedule`, `ExternalSubmission` |
 | Exposure | compute | `exposure` | `recordExposure` |
 | Bloom | compute | `bloom` | `recordBloom` |
 | Present + UI | graphics | `present` | `recordPresentPass` |

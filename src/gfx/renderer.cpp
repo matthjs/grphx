@@ -692,7 +692,8 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     d_waves(context, d_bindless),
     d_graph(context),
     d_transient(context),
-    d_dlss(context)
+    d_dlss(context),
+    d_metalFx(context)
 {
     // The scene pass writes five colour targets (SceneOutput in shaders/lighting.slang). Vulkan
     // only promises four, but every desktop GPU and Apple's offer eight.
@@ -1088,7 +1089,8 @@ bool Renderer::taaEnabled(RenderSettings const &settings) const
 {
     return not retroFrame(settings) and
         (settings.antiAliasing == AntiAliasing::Taa or
-         (settings.antiAliasing == AntiAliasing::Dlss and not d_dlssMode));
+         (settings.antiAliasing == AntiAliasing::Dlss and not d_dlssMode) or
+         (settings.antiAliasing == AntiAliasing::MetalFx and not d_metalFxMode));
 }
 
 void Renderer::applyRenderSize(RenderSettings const &settings)
@@ -1099,11 +1101,17 @@ void Renderer::applyRenderSize(RenderSettings const &settings)
         dlssMode = settings.dlssMode;
     float const renderScale =
         dlssMode ? 1.0f : std::clamp(settings.renderScale, kMinRenderScale, 1.0f);
+    std::optional<MetalFxMode> metalFxMode;
+    if (settings.antiAliasing == AntiAliasing::MetalFx and not retroFrame(settings) and
+        d_metalFx.available() and
+        d_metalFx.supportsRenderScale(settings.metalFxMode, renderScale))
+        metalFxMode = settings.metalFxMode;
     if (d_renderExtent.width == 0 or renderScale != d_renderScale or
-        dlssMode != d_dlssMode) // the targets change size
+        dlssMode != d_dlssMode or metalFxMode != d_metalFxMode) // the targets change size
     {
         d_renderScale = renderScale;
         d_dlssMode = dlssMode;
+        d_metalFxMode = metalFxMode;
         if (d_renderExtent.width != 0)
         {
             d_graph.waitIdle();
@@ -1120,26 +1128,45 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     constexpr VkImageUsageFlags kTarget =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     constexpr VkImageUsageFlags kStorage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    // The scene renders into an HDR image; a final pass tonemaps it into the swapchain.
-    // (Later this is where upscalers like DLSS/FSR slot in: render small, output big.)
+    // The scene renders into an HDR image; a final pass tonemaps it into the swapchain. DLSS
+    // and MetalFX read it and write the window-sized result instead.
     d_transient.add(
         "HDR",
-        {extent,
-         kHdrFormat,
-         kTarget | VK_IMAGE_USAGE_STORAGE_BIT |
-             VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, // copied for water
+        {.extent = extent,
+         .format = kHdrFormat,
+         .usage = kTarget | VK_IMAGE_USAGE_STORAGE_BIT |
+             VK_IMAGE_USAGE_TRANSFER_SRC_BIT, // copied for water
+         .metalExport = d_metalFx.available()},
         d_hdrTarget);
     d_transient.add("Indirect diffuse", {extent, kHdrFormat, kTarget}, d_indirectDiffuse);
     d_transient.add("Indirect specular", {extent, kHdrFormat, kTarget}, d_indirectSpecular);
     d_transient.add("Indirect reflectance", {extent, kHdrFormat, kTarget}, d_indirectReflectance);
     d_transient.add(
         "Depth",
-        {extent,
-         kDepthFormat,
-         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-         VK_IMAGE_ASPECT_DEPTH_BIT},
+        {.extent = extent,
+         .format = kDepthFormat,
+         .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+         .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+         .metalExport = d_metalFx.available()},
         d_depthTarget);
-    d_transient.add("Motion", {extent, kMotionFormat, kTarget}, d_motionTarget);
+    d_transient.add(
+        "Motion",
+        {.extent = extent,
+         .format = kMotionFormat,
+         .usage = kTarget | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, // also packed for MetalFX
+         .metalExport = d_metalFx.available()},
+        d_motionTarget);
+    // MetalFX's temporal scaler reads RG16F motion vectors; the scene's target keeps the surface
+    // normals in .zw, so its .xy are packed into one for MetalFX.
+    if (d_metalFxMode == MetalFxMode::Temporal)
+        d_transient.add(
+            "MetalFX motion",
+            {.extent = extent,
+             .format = VK_FORMAT_R16G16_SFLOAT,
+             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                 VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+             .metalExport = true},
+            d_metalFxMotion);
     // Ambient occlusion is computed at half resolution and upsampled using the scene depth.
     d_transient.add("Ambient occlusion", {half, kAoFormat, kStorage}, d_aoTarget);
     d_transient.add(
@@ -1174,15 +1201,18 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     }
     d_historyValid = false;
     setTexture(d_motionTextureIndex, d_motionTarget.view, false);
-    // DLSS writes the window-sized result (render graph: a storage image, as DLSS requires). It
-    // also clears it, with a transfer command.
-    if (d_dlssMode)
+    // DLSS and MetalFX write the window-sized result (render graph: a storage image). MetalFX
+    // also needs it to be a render target (MTLTextureUsageRenderTarget).
+    if (d_dlssMode or d_metalFxMode)
     {
         d_upscaled = d_context.createImage(
             d_swapchain->extent(),
             kHdrFormat,
-            kStorage | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT);
+            kStorage | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1,
+            1,
+            d_metalFx.available());
         setTexture(d_upscaledTexture, d_upscaled.view, true);
     }
     d_reflectionClouds = d_context.createImage(
@@ -1211,6 +1241,17 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     setTexture(d_reflectionCloudTexture, d_reflectionClouds.view, true);
     setStorageImage(d_reflectionCloudStorage, d_reflectionClouds.view);
     setTexture(d_sceneCopyTexture, d_sceneCopy.view, false);
+
+    // The Metal textures are exported from the images just made; a new size or mode needs a new
+    // scaler (and one old scaler can't outlive its images).
+    if (d_metalFxMode and
+        not d_metalFx.prepare(
+            d_hdrTarget,
+            d_depthTarget,
+            *d_metalFxMode == MetalFxMode::Temporal ? &d_metalFxMotion : nullptr,
+            d_upscaled,
+            *d_metalFxMode))
+        d_metalFxMode.reset(); // TAA takes over (taaEnabled)
 }
 // The water's screen-sized images: its reflection (half resolution), the clouds for that
 // reflection (half of that again, like the main clouds) and the copy of the scene it refracts.
@@ -1220,6 +1261,7 @@ void Renderer::destroyRenderTargets()
     if (d_renderExtent.width == 0)
         return;
     d_renderExtent = {};
+    d_metalFx.release(); // the Metal textures refer to the images destroyed below
     for (Image const *image :
          {&d_hdrTarget,
           &d_indirectDiffuse,
@@ -1227,6 +1269,7 @@ void Renderer::destroyRenderTargets()
           &d_indirectReflectance,
           &d_depthTarget,
           &d_motionTarget,
+          &d_metalFxMotion,
           &d_aoTarget,
           &d_bloom,
           &d_sceneCopy,
@@ -1253,7 +1296,7 @@ void Renderer::destroyRenderTargets()
         destroyImage(d_upscaled);
 }
 
-MeshId Renderer::uploadMesh(MeshData const &data)
+MeshId Renderer::uploadMesh(MeshData const &data, std::span<ClothInfluence const> cloth)
 {
     GpuMesh mesh;
     mesh.skinned = data.skinned();
@@ -1276,7 +1319,7 @@ MeshId Renderer::uploadMesh(MeshData const &data)
     // GPU-only memory through a staging copy: the fastest to read on every GPU.
     if (mesh.skinned)
     {
-        PackedSkinnedMesh const packed = packSkinnedVertices(data.skinnedVertices);
+        PackedSkinnedMesh const packed = packSkinnedVertices(data.skinnedVertices, cloth);
         mesh.vertices = d_context.createBufferWithData(
             packed.vertices.data(),
             packed.vertices.size() * sizeof(PackedSkinnedVertex),
@@ -1753,10 +1796,15 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
     res.bloom = importTransient("Bloom", d_bloom, true);
     res.sceneCopy = importTransient("Scene copy", d_sceneCopy, false);
     res.motion = importTransient("Motion", d_motionTarget, false);
+    if (d_metalFxMode == MetalFxMode::Temporal)
+        res.metalFxMotion = importTransient("MetalFX motion", d_metalFxMotion, false);
     res.resolved = res.hdr;
     if (d_dlssMode)
         res.resolved =
             d_graph.importImage("DLSS output", {.image = d_upscaled.image, .storage = true});
+    else if (d_metalFxMode)
+        res.resolved =
+            d_graph.importImage("MetalFX output", {.image = d_upscaled.image, .storage = true});
     else if (taaEnabled(settings))
     {
         // The two history images take turns: one is read, the other written.
@@ -2056,6 +2104,31 @@ void Renderer::addOutputPasses(
             .write(res.resolved, Access::StorageWrite)
             .write(res.resolved, Access::TransferWrite) // NGX may clear the output
             .record([this](VkCommandBuffer cmd) { recordDlss(cmd); });
+    if (d_metalFxMode)
+    {
+        // MetalFX's temporal scaler takes RG16F motion vectors; the scene's target also stores
+        // the surface normals in .zw, so copy its .xy into the image MetalFX reads.
+        if (*d_metalFxMode == MetalFxMode::Temporal)
+            d_graph.addPass("MetalFX motion", PassType::Transfer)
+                .read(res.motion, Access::TransferRead)
+                .write(res.metalFxMotion, Access::TransferWrite)
+                .record([this, res](VkCommandBuffer cmd) { recordMetalFxMotion(cmd, res); });
+
+        MetalFxFrame const frame{
+            .color = &d_hdrTarget,
+            .depth = &d_depthTarget,
+            .motion = *d_metalFxMode == MetalFxMode::Temporal ? &d_metalFxMotion : nullptr,
+            .output = &d_upscaled,
+            .jitter = d_jitter,
+            .reset = not d_historyValid};
+        ExternalSubmission submission = d_metalFx.schedule(frame);
+        RenderGraph::PassBuilder pass = d_graph.addPass("MetalFX", PassType::Compute);
+        pass.read(res.hdr, Access::Sampled).write(res.resolved, Access::StorageWrite);
+        if (*d_metalFxMode == MetalFxMode::Temporal)
+            pass.read(res.depth, Access::Sampled).read(res.metalFxMotion, Access::Sampled);
+        pass.external(std::move(submission));
+        d_historyValid = true;
+    }
 
     bool const retro = retroFrame(settings); // retro light is display-ready already
     if (not retro)
@@ -2332,26 +2405,35 @@ void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
     AntiAliasing method = AntiAliasing::Off;
     if (d_dlssMode)
         method = AntiAliasing::Dlss;
+    else if (d_metalFxMode)
+        method = AntiAliasing::MetalFx;
     else if (taaEnabled(settings))
         method = AntiAliasing::Taa;
-    if (method != d_lastAntiAliasing or method == AntiAliasing::Off)
+    if (method != d_lastAntiAliasing or method == AntiAliasing::Off or
+        d_metalFxMode != d_lastMetalFxMode)
         d_historyValid = false;
     d_lastAntiAliasing = method;
+    d_lastMetalFxMode = d_metalFxMode;
 
     d_jitter = glm::vec2(0.0f);
     float lodBias = 0.0f;
-    if (method != AntiAliasing::Off)
+    bool const spatial = d_metalFxMode == MetalFxMode::Spatial;
+    if (method != AntiAliasing::Off and not spatial)
     {
         // DLSS wants enough points to cover a pixel of the output as well: 8 per output pixel
-        // in each render pixel, and at least 16 (NVIDIA's programming guide).
+        // in each render pixel, and at least 16 (NVIDIA's programming guide). MetalFX's guide
+        // asks for ceil(8 * scale^2), at least 8.
         uint32_t phases = kJitterPhases;
         if (method == AntiAliasing::Dlss)
             phases = std::max(16u, static_cast<uint32_t>(std::ceil(8.0f * upscale * upscale)));
+        else if (method == AntiAliasing::MetalFx)
+            phases = std::max(8u, static_cast<uint32_t>(std::ceil(8.0f * upscale * upscale)));
         uint32_t const phase = static_cast<uint32_t>(d_frameNumber % phases) + 1;
         d_jitter = {halton(phase, 2) - 0.5f, halton(phase, 3) - 0.5f};
     }
-    if (method == AntiAliasing::Dlss) // textures as sharp as the output (NVIDIA's guide)
-        lodBias = -std::log2(upscale) - 1.0f;
+    if (method == AntiAliasing::Dlss or (method == AntiAliasing::MetalFx and not spatial))
+        lodBias = -std::log2(upscale) - 1.0f; // textures as sharp as the output
+
     glm::vec2 const ndc = 2.0f * d_jitter /
         glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
     // The jitter moves the whole image after projection: a translation in NDC.
@@ -3101,7 +3183,8 @@ void Renderer::recordExposure(VkCommandBuffer cmd, Frame const &frame, FrameInpu
     float const deltaTime = std::clamp(input.time - d_lastTime, 0.0f, 0.25f);
     d_lastTime = input.time;
 
-    VkExtent2D const resolved = d_dlssMode ? d_upscaled.extent : d_hdrTarget.extent;
+    VkExtent2D const resolved =
+        (d_dlssMode or d_metalFxMode) ? d_upscaled.extent : d_hdrTarget.extent;
     ExposurePush const push{
         d_exposure.address,
         resolvedTexture(settings),
@@ -3162,9 +3245,34 @@ void Renderer::readExposure(Frame const &frame, RenderSettings const &settings)
 
 uint32_t Renderer::resolvedTexture(RenderSettings const &settings) const
 {
-    if (d_dlssMode)
+    if (d_dlssMode or d_metalFxMode)
         return d_upscaledTexture;
     return taaEnabled(settings) ? d_historyTexture[historySlot()] : d_hdrTextureIndex;
+}
+
+// Copies the motion vectors (and not the normals stored in .zw) into the RG16F image MetalFX
+// reads.
+void Renderer::recordMetalFxMotion(VkCommandBuffer cmd, FrameResources const &res)
+{
+    ZoneScoped;
+    VkOffset3D const end{
+        static_cast<int32_t>(d_motionTarget.extent.width),
+        static_cast<int32_t>(d_motionTarget.extent.height),
+        1};
+    VkImageBlit const region{
+        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .srcOffsets = {{0, 0, 0}, end},
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .dstOffsets = {{0, 0, 0}, end}};
+    vkCmdBlitImage(
+        cmd,
+        d_motionTarget.image,
+        d_graph.layout(res.motion),
+        d_metalFxMotion.image,
+        d_graph.layout(res.metalFxMotion),
+        1,
+        &region,
+        VK_FILTER_NEAREST);
 }
 
 // DLSS upscales this frame into d_upscaled, using its own history.

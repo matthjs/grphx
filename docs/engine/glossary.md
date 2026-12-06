@@ -61,6 +61,7 @@ Graphics terms used in this guide, with the chapter that explains them.
 | **Lux** | Unit of illuminance (light on a surface). The sun gives ~128 000 lux. | 4 |
 | **Memory aliasing** | Images that are never alive at the same time sharing the same memory. | 3 |
 | **Microfacets** | The tiny mirror-like facets PBR imagines every surface is made of. | 4 |
+| **MetalFX** | Apple's upscaler: a temporal one that reconstructs from motion vectors and jitter, and a spatial one that only scales the current frame. | 12 |
 | **Mip levels** | Smaller copies of an image (½, ¼, ...), used for distant or blurred lookups. | 2 |
 | **Motion vector** | How far a pixel's surface moved on screen since the last frame. | 12 |
 | **MSAA** | *Multisample anti-aliasing*: testing triangle coverage at several points per pixel. | 1 |

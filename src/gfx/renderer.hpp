@@ -4,6 +4,7 @@
 #include "gfx/context.hpp"
 #include "gfx/dlss.hpp"
 #include "gfx/mesh.hpp"
+#include "gfx/metal_fx.hpp"
 #include "gfx/render_graph.hpp"
 #include "gfx/render_settings.hpp"
 #include "gfx/shader_compiler.hpp"
@@ -197,6 +198,7 @@ class Renderer
                 ImageHandle bloom;
                 ImageHandle sceneCopy;
                 ImageHandle motion;
+                ImageHandle metalFxMotion; // RG16F copy of the motion, for MetalFX
                 ImageHandle history;  // TAA: last frame's result
                 ImageHandle resolved; // the finished light: TAA's result, or the HDR image
                 ImageHandle swapchain;
@@ -230,6 +232,7 @@ class Renderer
         RenderGraph d_graph;
         TransientMemory d_transient; // frame-local images that share memory
         Dlss d_dlss;
+        MetalFx d_metalFx;
 
         std::array<Frame, kFramesInFlight> d_frames{};
         uint64_t d_frameNumber = 0;
@@ -272,7 +275,9 @@ class Renderer
         VkExtent2D d_renderExtent{};
         float d_renderScale = 1.0f;         // the one the targets were made for
         std::optional<DlssMode> d_dlssMode; // set while DLSS picks the render size
-        // DLSS's result, the window's size (only while DLSS is on).
+        // Set while MetalFX upscales (temporal also reads the motion image).
+        std::optional<MetalFxMode> d_metalFxMode;
+        // DLSS's or MetalFX's result, the window's size (only while one of them is on).
         Image d_upscaled;
         uint32_t d_upscaledTexture = kInvalidIndex;
         Image d_hdrTarget;
@@ -295,12 +300,14 @@ class Renderer
         // each frame into a history kept in two images, written in turn (rgb: light, a: depth).
         Image d_motionTarget;
         uint32_t d_motionTextureIndex = kInvalidIndex;
+        Image d_metalFxMotion; // RG16F motion, packed for MetalFX (temporal)
         std::array<Image, 2> d_history;
         std::array<uint32_t, 2> d_historyTexture{kInvalidIndex, kInvalidIndex};
         std::array<uint32_t, 2> d_historyStorage{kInvalidIndex, kInvalidIndex};
         bool d_historyValid = false;
         float d_historyPreExposure = 1.0f; // the history's light is in these units
         AntiAliasing d_lastAntiAliasing = AntiAliasing::Off; // a new method starts over
+        std::optional<MetalFxMode> d_lastMetalFxMode;         // temporal or spatial changed
         glm::vec2 d_jitter{0.0f};                            // this frame's, in pixels
         // Last frame, for motion vectors: camera (without jitter), its position and time, the
         // player, every moving draw's transform by motion key, and the skinning matrices.
@@ -429,7 +436,8 @@ class Renderer
         void render(FrameInput const &input);
 
         // Uploads a mesh to the GPU once; draw it by passing the returned id in a DrawItem.
-        MeshId uploadMesh(MeshData const &mesh);
+        // `cloth` moves loose garment vertices instead of their bones (see ClothInfluence).
+        MeshId uploadMesh(MeshData const &mesh, std::span<ClothInfluence const> cloth = {});
         // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
         uint32_t uploadTexture(ImageData const &image);
         // Textures may be given as BC7 mip chains (ImageData::bc7) on this GPU.
@@ -450,6 +458,7 @@ class Renderer
         std::span<PassTiming const> passTimings() const { return d_graph.timings(); }
         RenderGraph &graph() { return d_graph; }
         Dlss const &dlss() const { return d_dlss; }
+        MetalFx const &metalFx() const { return d_metalFx; }
         // The size the scene renders at (the window's, or smaller when upscaled).
         VkExtent2D renderExtent() const { return d_renderExtent; }
         // Memory of the frame-local images: shared, and what it would be without sharing.
@@ -553,7 +562,8 @@ class Renderer
         void recordBloom(VkCommandBuffer cmd, RenderSettings const &settings);
         void recordTaa(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordDlss(VkCommandBuffer cmd);
-        // DLSS is chosen, and this GPU has it (Retro shading keeps its aliased look).
+        void recordMetalFxMotion(VkCommandBuffer cmd, FrameResources const &res);
+        // DLSS or MetalFX is chosen, and this GPU has it (Retro shading keeps its aliased look).
         bool taaEnabled(RenderSettings const &settings) const;
         // Makes the render targets match the render scale or DLSS mode in `settings`.
         void applyRenderSize(RenderSettings const &settings);

@@ -26,6 +26,9 @@ in C++.
 check it with `grphx --check-model <name>`, and change it with an override file (`<model>.json`,
 no code) or `tools/blender_vrm.py` (edits the file in Blender, headless).
 
+**Animation code:** `src/anim/README.md` maps the animation, retargeting, emote fitting, garment
+binding and check code before you change it.
+
 ## Before you finish
 
 1. **Build without warnings.** Warnings are errors (`/W4 /WX`, `-Wall -Wextra -Wpedantic -Werror`).

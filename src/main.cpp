@@ -66,6 +66,8 @@ void printUsage()
         "  --render-scale <s>    render the scene at s (0.25 to 1) of the window's size\n"
         "  --dlss <mode>         NVIDIA DLSS: dlaa, quality, balanced, performance, ultra\n"
         "  --dlss-preset <p>     DLSS network: recommended, j, k, l, m\n"
+        "  --metalfx <mode>      macOS MetalFX: temporal (Quality), dlaa, balanced,\n"
+        "                        performance, spatial\n"
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
@@ -231,6 +233,27 @@ try
         {
             options.dlssPreset = indexOf(argv[++idx], {"recommended", "j", "k", "l", "m"});
             if (not options.dlssPreset)
+            {
+                printUsage();
+                return 1;
+            }
+        }
+        else if (arg == "--metalfx" and hasValue)
+        {
+            std::string_view const mode = argv[++idx];
+            options.metalFxMode = 0; // temporal
+            options.metalFxScale = 0.67f;
+            if (mode == "spatial")
+                options.metalFxMode = 1;
+            else if (mode == "temporal" or mode == "quality")
+                options.metalFxScale = 0.67f;
+            else if (mode == "balanced")
+                options.metalFxScale = 0.58f;
+            else if (mode == "performance")
+                options.metalFxScale = 0.5f;
+            else if (mode == "dlaa")
+                options.metalFxScale = 1.0f;
+            else
             {
                 printUsage();
                 return 1;

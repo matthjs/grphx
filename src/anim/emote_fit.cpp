@@ -1,5 +1,6 @@
 ﻿#include "anim/emote_fit.hpp"
 
+#include "anim/body_colliders.hpp"
 #include "anim/limb_ik.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -337,6 +338,57 @@ void EmoteFit::apply(
         for (ActiveContact const &active : contacts)
             if (isLeg(active) == legs)
                 touch(pose, target, source, sourcePose, active);
+    separateHeadAndArms(pose, target, weight);
+}
+
+void EmoteFit::separateHeadAndArms(Pose &pose, SkinnedModel const &target, float weight) const
+{
+    if (weight <= 0.0f)
+        return;
+    for (int pass = 0; pass != 3; ++pass)
+    {
+        std::vector<glm::vec3> const joints = jointPositions(target, pose);
+        std::optional<PartFrame> const head = d_target.frame(target, joints, "head");
+        if (not head)
+            return;
+        glm::vec3 const headCentre = head->origin + 0.5f * head->length * head->along;
+        float const headRadius = d_target.radius("head");
+        int const leftUpper = boneNode(target, "leftUpperArm");
+        int const rightUpper = boneNode(target, "rightUpperArm");
+        if (leftUpper < 0 or rightUpper < 0)
+            return;
+        glm::vec3 const lateral = glm::normalize(
+            joints[static_cast<size_t>(leftUpper)] - joints[static_cast<size_t>(rightUpper)]);
+        bool moved = false;
+        for (bool const left : {true, false})
+        {
+            std::string const name = left ? "leftUpperArm" : "rightUpperArm";
+            std::optional<PartFrame> const arm = d_target.frame(target, joints, name);
+            if (not arm)
+                continue;
+            glm::vec3 const shoulder = arm->origin;
+            glm::vec3 const elbow = shoulder + arm->length * arm->along;
+            Capsule const capsule{shoulder, elbow, d_target.radius(name)};
+            glm::vec3 const closest = closestPoint(capsule, headCentre);
+            glm::vec3 away = closest - headCentre;
+            float const distance = glm::length(away);
+            float const overlap = headRadius + capsule.radius - distance;
+            if (overlap <= 0.0f)
+                continue;
+            if (distance < 1e-4f)
+                away = left ? lateral : -lateral;
+            else
+                away /= distance;
+            glm::vec3 const targetPoint = closest + away * (overlap + 0.005f);
+            glm::quat const turn = arc(closest - shoulder, targetPoint - shoulder);
+            std::vector<glm::mat4> nodes;
+            computeNodeTransforms(target, pose, nodes);
+            turnNode(pose, nodes, left ? leftUpper : rightUpper, turn, weight);
+            moved = true;
+        }
+        if (not moved)
+            return;
+    }
 }
 
 void EmoteFit::kneel(
@@ -434,10 +486,20 @@ void EmoteFit::touch(
     glm::vec3 const effector = sourceJoints[static_cast<size_t>(sourceEnd)];
     glm::vec3 goal = targetJoints[static_cast<size_t>(chain[2])];
 
+    auto const surfaceReach = [&](glm::vec3 direction)
+    {
+        std::vector<glm::mat4> const nodes = posedNodes(target, pose);
+        return d_surface.extent(target, nodes, chain[2], direction);
+    };
     if (contact.on == "ground") // the same height above the ground, scaled
     {
         size_t const side = left ? 0 : 1;
         float const scale = d_target.height() / d_source.height();
+        if (contact.limb.ends_with("Hand"))
+            // The hand's own surface rests on the ground, so a small or large hand touches and
+            // both hands reach it, unlike the source joint's height scaled to this build.
+            goal.y = surfaceReach(glm::vec3(0.0f, -1.0f, 0.0f)) + kGround;
+        else
         goal.y = contact.limb.ends_with("Foot")
             ? d_target.ankle(side) + (effector.y - d_source.ankle(side)) * scale
             : effector.y * scale;
@@ -465,6 +527,16 @@ void EmoteFit::touch(
             return;
         goal =
             d_target.fromPart(*place, contact.on, d_source.toPart(*touched, contact.on, effector));
+        // The joint goes on the part's surface; its hand or foot has thickness around it, so
+        // move the joint out until the limb's own skin just touches instead of sinking in.
+        glm::vec3 const axisPoint =
+            place->origin + place->along * glm::dot(goal - place->origin, place->along);
+        glm::vec3 outward = goal - axisPoint;
+        if (glm::length(outward) > 1e-5f)
+        {
+            outward = glm::normalize(outward);
+            goal += outward * (surfaceReach(-outward) + 0.005f);
+        }
     }
     reachLimb(pose, target, chain, toSkeleton(target, goal), std::nullopt, active.weight);
 }

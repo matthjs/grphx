@@ -105,17 +105,33 @@ int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
 }
 
 // The vertices of a posed model, in its own space (as SkinSurface keeps them).
-std::vector<glm::vec3> skinVertices(SkinnedModel const &model, Pose const &pose)
+std::vector<glm::vec3> skinVertices(SkinnedModel const &model, std::span<glm::mat4 const> palette)
 {
-    std::vector<glm::mat4> palette;
-    computePalette(model, pose, palette);
     std::vector<glm::vec3> positions;
     positions.reserve(model.mesh.skinnedVertices.size());
-    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
-        positions.emplace_back(
-            blendedMatrix(palette, vertex.joints, vertex.weights) * vertex.position);
+    for (size_t idx = 0; idx != model.mesh.skinnedVertices.size(); ++idx)
+    {
+        gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
+        glm::mat4 matrix;
+        if (gfx::ClothInfluence const *cloth = model.cloth.influence(static_cast<uint32_t>(idx)))
+            matrix = blendedMatrix(
+                palette,
+                glm::uvec4(cloth->joints[0], cloth->joints[1], cloth->joints[2], cloth->joints[3]),
+                cloth->weights);
+        else
+            matrix = blendedMatrix(palette, vertex.joints, vertex.weights);
+        positions.emplace_back(matrix * vertex.position);
+    }
     return positions;
 }
+
+struct PlayedPose
+{
+    Pose                   pose;
+    std::vector<glm::mat4> nodes; // metres after the root fix
+    std::vector<glm::mat4> palette;
+    std::vector<glm::vec3> cloth; // simulated proxy positions, metres
+};
 
 float degrees(glm::vec3 from, glm::vec3 to)
 {
@@ -131,7 +147,7 @@ float horizontal(glm::vec3 from, glm::vec3 to)
 }
 
 // Plays the emote up to `time` as the game does, hair and cloth simulated along the way.
-Pose playEmote(
+PlayedPose playEmote(
     Mannequin const &mannequin,
     SkinnedModel const &model,
     Retarget const &retarget,
@@ -141,9 +157,10 @@ Pose playEmote(
     float time)
 {
     SpringBones springs;
+    ClothSim cloth(model.cloth);
+    PlayedPose result;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds / kStep);
     auto const steps = static_cast<size_t>(time / kStep);
-    Pose pose;
     for (size_t step = 0; step <= settleSteps + steps; ++step)
     {
         float const clipTime =
@@ -156,10 +173,16 @@ Pose playEmote(
             .emote = &emote,
             .fraction = clip.duration > 0.0f ? at / clip.duration : 0.0f,
             .weight = 1.0f};
-        pose = poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
-        springs.update(pose, model, model.rootFix, kStep);
+        result.pose =
+            poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
+        springs.update(result.pose, model, model.rootFix, kStep);
+        computePalette(model, result.pose, result.palette);
+        result.nodes = posedNodes(model, result.pose);
+        cloth.update(model.cloth, model, result.palette, result.nodes);
+        cloth.writeJoints(model.cloth, model, result.palette, result.palette);
     }
-    return pose;
+    result.cloth.assign(cloth.positions().begin(), cloth.positions().end());
+    return result;
 }
 
 // Where the legs and arms are: heights, angles and spacing.
@@ -353,7 +376,11 @@ void measureClothing(
             found != model.humanBones.end())
             bodyParts.push_back(found->second);
     size_t through = 0;
+    size_t throughCloth = 0;
     float deepest = 0.0f;
+    float deepestCloth = 0.0f;
+    int deepestRegion = -1;
+    int deepestClothRegion = -1;
     float farthest = 0.0f;
     size_t onGround = 0;
     float spread = 0.0f;
@@ -379,7 +406,20 @@ void measureClothing(
                 if (start >= -kInsideSkin)
                 {
                     ++through;
-                    deepest = std::max(deepest, -height);
+                    if (-height > deepest)
+                    {
+                        deepest = -height;
+                        deepestRegion = skin.region(sample->corners[0]);
+                    }
+                    if (model.cloth.influence(vertex))
+                    {
+                        ++throughCloth;
+                        if (-height > deepestCloth)
+                        {
+                            deepestCloth = -height;
+                            deepestClothRegion = skin.region(sample->corners[0]);
+                        }
+                    }
                 }
             }
             farthest = std::max(
@@ -396,6 +436,15 @@ void measureClothing(
     }
     out["clothing in the skin"] = {static_cast<float>(through), ""};
     out["clothing deepest in the skin"] = {100.0f * deepest, "cm"};
+    out["cloth vertices in the skin"] = {static_cast<float>(throughCloth), ""};
+    out["cloth deepest in the skin"] = {100.0f * deepestCloth, "cm"};
+    std::map<int, std::string> const names = humanNames(model);
+    if (deepestRegion >= 0 and names.contains(deepestRegion))
+        out[std::format("clothing deepest near the {}", names.at(deepestRegion))] = {
+            100.0f * deepest, "cm"};
+    if (deepestClothRegion >= 0 and names.contains(deepestClothRegion))
+        out[std::format("cloth deepest near the {}", names.at(deepestClothRegion))] = {
+            100.0f * deepestCloth, "cm"};
     out["clothing farthest from the body"] = {100.0f * farthest, "cm"};
     out["clothing on the ground"] = {static_cast<float>(onGround), ""};
     out["clothing spread on the ground"] = {100.0f * spread, "cm"};
@@ -523,14 +572,17 @@ int checkPose(PoseCheckOptions const &options)
     }
     EmoteFit const fit(mannequin.model, *model);
     float const time = options.time.value_or(0.5f * clip.duration);
-    Pose const pose = playEmote(mannequin, *model, *retarget, fit, *emote, clip, time);
+    PlayedPose const played = playEmote(mannequin, *model, *retarget, fit, *emote, clip, time);
 
-    std::vector<glm::vec3> const posed = skinVertices(*model, pose);
+    std::vector<glm::vec3> const posed = skinVertices(*model, played.palette);
     std::vector<glm::vec3> metres;
     metres.reserve(posed.size());
     for (glm::vec3 const &point : posed)
         metres.emplace_back(model->rootFix * glm::vec4(point, 1.0f));
-    std::vector<glm::vec3> const joints = jointPositions(*model, pose);
+    std::vector<glm::vec3> joints;
+    joints.reserve(played.nodes.size());
+    for (glm::mat4 const &node : played.nodes)
+        joints.emplace_back(node[3]);
     Measures measures;
     std::vector<std::string> problems;
     measureLimbs(*model, joints, measures);
@@ -538,6 +590,21 @@ int checkPose(PoseCheckOptions const &options)
         measureSkin(
             *model, metres, joints, model->primitives[*model->skinPrimitive], measures, problems);
     measureClothing(*model, posed, metres, measures, problems);
+    if (not model->cloth.empty())
+    {
+        measures["cloth proxy points"] = {static_cast<float>(model->cloth.size()), ""};
+        measures["cloth bound vertices"] = {static_cast<float>(model->cloth.boundVertices()), ""};
+        measures["cloth binding error"] = {100.0f * model->cloth.restError(), "cm"};
+        ClothPenetration const inside =
+            clothPenetration(model->cloth, *model, played.nodes, played.cloth);
+        measures["cloth proxies in the body"] = {static_cast<float>(inside.points), ""};
+        measures["cloth proxy deepest in the body"] = {100.0f * inside.deepest, "cm"};
+        if (model->cloth.restError() > 0.02f)
+            problems.push_back(
+                std::format(
+                    "cloth binding moves a vertex {:.1f} cm at rest",
+                    100.0f * model->cloth.restError()));
+    }
 
     std::optional<std::map<std::string, float, std::less<>>> before;
     if (options.compare)

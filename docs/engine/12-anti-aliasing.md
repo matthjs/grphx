@@ -3,15 +3,18 @@
 The rasteriser decides per pixel, at one point, whether a triangle covers it: edges come out as
 stairs, and detail finer than a pixel (grass blades, distant fences) flickers as it moves
 (*aliasing*, ch. 2). Specular highlights are handled where they are shaded (ch. 4.8); this chapter
-covers the geometry. grphx offers two temporal methods, chosen in dev mode (Anti-aliasing):
+covers the geometry. grphx offers two temporal methods and MetalFX's spatial upscaler, chosen in
+dev mode (Anti-aliasing):
 
 - **TAA**, our own (`shaders/taa.slang`), on every GPU;
 - **NVIDIA DLSS** (`gfx/dlss.*`), on NVIDIA RTX GPUs when built in, which can also render below
-  the window's resolution and upscale.
+  the window's resolution and upscale;
+- **MetalFX** (`gfx/metal_fx.*`), on macOS through MoltenVK, temporal or spatial, which can also
+  render below the window's resolution and upscale.
 
-Both spread the samples of each pixel over time: every frame looks at a slightly different point
-inside each pixel, and the frames are combined along the scene's motion. They share the jitter
-(12.1), the motion vectors (12.2) and the render size (12.3).
+The temporal methods spread the samples of each pixel over time: every frame looks at a slightly
+different point inside each pixel, and the frames are combined along the scene's motion. They
+share the jitter (12.1), the motion vectors (12.2) and the render size (12.3).
 
 ## 12.1 Jitter (`updateMotionData`)
 
@@ -25,8 +28,9 @@ VP_\text{jittered} = T\!\left(\tfrac{2 j_x}{w}, \tfrac{2 j_y}{h}, 0\right) \cdot
 ($w \times h$ is the render size; NDC spans 2 units across the screen, and in Vulkan its $y$ points
 down, like pixels.) The offsets follow the **Halton sequence** in bases 2 and 3: points that cover
 the pixel evenly however many are taken. TAA cycles through 8; DLSS through
-$\max(16, \lceil 8 s^2 \rceil)$, where $s$ is the upscaling factor (output width / render width),
-so that each output pixel still gets about 8 (NVIDIA's guidance).
+$\max(16, \lceil 8 s^2 \rceil)$ and MetalFX through $\max(8, \lceil 8 s^2 \rceil)$, where $s$ is
+the upscaling factor (output width / render width), so that each output pixel still gets about 8
+(NVIDIA's and Apple's guidance).
 
 Only the main camera jitters. The shadow cascades and the planar reflections don't (a jittered
 shadow map would make shadows shimmer). `SceneData` carries both matrices: `viewProj` with the
@@ -201,12 +205,51 @@ sets, so the pass binds the bindless set again afterwards.
 
 The SDK removed presets A to D and deprecated E and F (the older convolutional networks).
 
-## 12.6 Choosing and cost
+## 12.6 MetalFX (`gfx/metal_fx.*`)
 
-Dev mode, Anti-aliasing: Method (Off, TAA, DLSS), then History clipping for TAA or DLSS mode and
-preset; the Render scale slider applies without DLSS. The line below shows the render size and the
-window's. On the command line: `--no-taa`, `--taa-box`, `--render-scale s`, `--dlss <mode>`,
-`--dlss-preset <p>`.
+Apple's MetalFX has the same shape as DLSS: a **temporal** scaler that reconstructs from colour,
+depth, motion vectors, jitter and its own history, and a **spatial** one that only upscales the
+current frame. Both are Metal APIs and need Metal textures and a Metal command buffer, and Vulkan
+cannot encode into the command buffer MoltenVK uses for a submission. The integration therefore
+exports the images to Metal with `VK_EXT_metal_objects` and runs the scaler on a `MTLCommandQueue`
+of its own. On other platforms `metal_fx_stub.cpp` reports it as unavailable; on macOS, CMake
+compiles `metal_fx.mm` as Objective-C++ and links Metal and MetalFX.
+
+**Ordering.** MetalFX must read the scene after Vulkan wrote it, and the passes after it must not
+read the result before MetalFX wrote it. The first direction is a Vulkan timeline semaphore
+exported as an `MTLSharedEvent`: the scene submission signals it and the MetalFX command buffer
+encodes a wait. The second cannot be a Vulkan semaphore wait: validation requires a signal
+submitted through Vulkan, and MetalFX's signal is not one, so it would report the present
+submission as depending on an unresolved wait. Instead, `MetalFX` signals a plain Metal shared
+event on completion, and the render graph's **external pass** (`ExternalSubmission`) waits for it
+on the CPU before submitting the following Vulkan work. The wait usually hides behind recording
+that work; if the GPU is still busy it keeps the two APIs from racing.
+
+**Inputs.** The temporal scaler takes RGBA16F colour and output, D32F depth and RG16F motion
+vectors (the spatial one only colour and output). The scene's motion target is RGBA16F because
+its `.zw` channels hold smooth surface normals, so a blit packs `.xy` into a separate RG16F image
+for MetalFX. Conventions:
+
+| Input | grphx has | MetalFX gets |
+| --- | --- | --- |
+| Jitter | pixels the projection moved the image by, $y$ down | the same |
+| Motion | current − previous, UV units | scale $(-w, -h)$: pixels towards last frame |
+| Depth | reverse-Z | `depthReversed` |
+| Exposure | HDR, already pre-exposed by the renderer | `preExposure` stays 1: the exposure pass expects those pre-exposed units |
+
+**Modes and cost.** Temporal uses the render scale for its input size; Apple's scalers accept
+output/input factors from 1 to 3 (M5 Pro), so a render scale below $\tfrac13$ falls back to TAA.
+Spatial uses MetalFX's HDR colour processing and no jitter or motion. On Apple GPUs the game
+starts in MetalFX temporal at Quality (0.67); the dev panel's Anti-aliasing section switches it or
+changes the render scale.
+
+## 12.7 Choosing and cost
+
+Dev mode, Anti-aliasing: Method (Off, TAA, DLSS, MetalFX), then History clipping for TAA, DLSS
+mode and preset for DLSS, or Temporal/Spatial for MetalFX. The Render scale slider applies
+without DLSS and to MetalFX. The line below shows the render size and the window's. On the command
+line: `--no-taa`, `--taa-box`, `--render-scale s`, `--dlss <mode>`, `--dlss-preset <p>`,
+`--metalfx <mode>`.
 
 Measured at 1600 × 900 on an RTX 4090 (GPU time of the pass):
 
@@ -218,4 +261,5 @@ Measured at 1600 × 900 on an RTX 4090 (GPU time of the pass):
 | DLSS, Ultra Performance (K) | 1.07 ms |
 
 DLSS's own pass costs more than TAA; with upscaling, the scene and lighting passes before it render
-a quarter to a ninth of the pixels.
+a quarter to a ninth of the pixels. MetalFX runs outside Vulkan, so its cost isn't in the graph's
+pass timings; only the CPU wait for its completion appears in the frame's CPU time.

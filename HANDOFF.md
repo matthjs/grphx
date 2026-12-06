@@ -50,6 +50,45 @@ ended the previous session). `CharacterOption::fit` / `pendingFit` hold it; `Pla
   only share the tissue bones. This is standard weight transfer and fixes fitted garments
   sinking into the body during deep bends.
 
+### Cloth proxy: `src/anim/cloth_sim.{hpp,cpp}`
+
+Loose lower garments (skirts, robes, a coat's lower half) no longer rely only on spring bones.
+`ClothRig` is built while the model loads:
+
+- it selects the lower garment's primitives (cloth springs on a noticeable share of their
+  vertices), from the waist down;
+- it makes one proxy point per 3 cm cell and links points along the garment's own mesh edges;
+- every point starts each frame at its representative vertex's **skinned position**, so the
+  authored drape is exactly what the game showed before cloth existed;
+- links relax each point towards its neighbours, and body capsules fitted to the skin plus the
+  model's own VRM colliders on humanoid bones push points out of the body and the ground, each
+  with a per-point rest overlap so standing still does not inflate the garment;
+- it binds each garment vertex to its four nearest proxies with a sharp inverse-distance weight,
+  and gives every bound vertex its four proxy influences (absolute palette indices).
+
+Each proxy matrix is the representative's **current pose matrix**, moved by the point's collision
+displacement. It turns with the body (the old translation-only matrix did not), and it equals the
+authored skinning when nothing touches the garment, so standing and ordinary locomotion are
+unchanged. The matrices are appended after the model's joints each frame; the renderer packs the
+bound vertices with those influences, and `model_check`/`pose_check` run the same solve and use
+the same influences.
+
+This is a correction layer, not a free simulation: no gravity, inertia, substeps or speed limit.
+A free PBD sheet pinned only at the waist collapses into a puddle on the floor, because folding
+keeps every link length and nothing resists it; a skinned goal keeps the outfit's silhouette while
+still letting a thigh or the floor push it. The upper garment keeps its authored weights: a coarse
+proxy pinned at the shoulders moves worse than the bodice, which follows the arms.
+
+### Contact surface and head/arm corrections: `src/anim/emote_fit.cpp`
+
+- `touch` now places a hand or foot joint on the contact part and then moves it out by the
+  effector's own surface extent (`LimbSurface::extent`), so the palm rests on the thigh instead
+  of the wrist joint sinking into it. Hand contacts on the ground rest the hand's actual lowest
+  point there, which also evens out hands of different shapes.
+- `separateHeadAndArms` turns an upper arm away from the head when the pose crowds them, using
+  the `BodyShape` head sphere and upper-arm capsule. It only acts on overlap, so ordinary emotes
+  are unchanged.
+
 ### Pose check: `src/anim/pose_check.{hpp,cpp}`, `src/main.cpp`
 
 `grphx --check-pose "<emote>" --character <model> [--pose-time <s>] [--pose-save <file>]
@@ -64,47 +103,48 @@ The clothing measurements now:
   partly inside the body is not blamed on animation.
 
 `--show-bindings` (documented in `docs/engine/14-editing-models.md`) colours garment vertices by
-the body region they bind to.
+the body region they bind to. The report also lists the cloth proxy count, bound vertices,
+binding error, proxies left in the body and cloth vertices inside the skin, so a proxy or binding
+regression is visible in numbers.
 
 ## Verified
 
-- Debug and Release build with no warnings; `tools\tidy.bat` reports nothing; `tools\format.bat`
-  has run.
-- `grphx --validation --autopilot --frames 600 --display 2`: **0 validation errors**.
-- The floor pose on the base test character (outer outfit hidden): knees, shins, feet, toes, forearms and hands all rest
-  0.0–0.4 cm above the floor; skin below ground 0.0 cm; clothing penetration 0.
-  (Before this work: knees floated 2–3 cm, hands sank up to 4 cm.)
-- On a clothed test character: boots and forearms rest; the remaining problems are the coat and
-  dress (63 cm of cloth spread on the ground, 100 vertices through the body by 5.7 cm).
-- On a fitted-garment test model: the garment follows the body; 26 vertices at the hip crease
-  are newly inside it by up to 1.7 cm.
-- All models still report one flag: `head in the leftUpperArm by 4.0 cm` in the floor pose (the
-  upper arms crowd the head; see below).
+- Debug and Release build with no warnings; `tools/tidy.sh` reports nothing on the changed code.
+- `grphx --validation --autopilot --frames 600 --display 2`: exit 0, **0 Vulkan validation
+  errors**.
+- `grphx --check-emote all` is unchanged from before this work (the mannequin path has no fit).
+- On the private clothed test model, `--check-pose Sitting`:
+  - hands were 4.3 cm and 4.7 cm inside the thighs, and the upper legs 3.7/3.3 cm inside the
+    forearms; the hand/forearm results are now 1.1 cm and 1.0 cm, below the problem threshold;
+  - clothing in the skin fell from 1059 to 431 vertices, and only 27 cloth-bound vertices remain
+    inside the skin (deepest 4.7 cm near a thigh, from the 3 cm proxy resolution);
+  - 2 of 867 proxies are inside the body, deepest 0.5 cm.
+- The same check on the full model sheet (standing): the coat and its white underdress render
+  exactly as they do without cloth, and Dance and Sit flare and bend around the legs without the
+  old collapse.
+- `--check-model all` reports 13 problems on the clothed test model, down from 22: no thousand-
+  triangle stretch, a few skirt seam edges at 7–10 cm, hair-in-collider, the texture budget and
+  8–9 cm of skirt below the ground in Slide/Sitting.
+- The private floor-pose emote is not in this checkout, so its exact numbers (hand/knee ground
+  clearance, coat splay) were **not** re-run here. The cloth proxy and corrections are built for
+  it but need that emote to confirm.
 
 ## Still to do, in priority order
 
-1. **Low-resolution cloth simulation for loose skirts and coats**, with thigh and ground
-   collision, driving the detailed garment. This is what fixes the 63 cm splay and the coat
-   passing through the body in the floor pose. Suggested shape:
-   - a coarse proxy grid pinned at the waist/shoulders, simulated with position-based dynamics
-     (or Verlet) at a fixed small step;
-   - garment vertices bound by barycentric coordinates to proxy triangles, so visual edits do not
-     invalidate the simulation;
-   - collisions against the body (capsules from `LimbSurface`/`BodyShape`, or the skin surface)
-     and the ground;
-   - a load-time binding pass plus a diagnostic in `--check-pose` for proxy/render mismatch.
-2. **Pose-driven corrective shapes** for deep hip and knee bends, on the body and fitted clothing.
-   They would address the 26 vertices at the hip crease, coat and dress creases at the hip, and
-   the `head in leftUpperArm` crowd if implemented as a collision correction.
-3. **Finish the head/arm case**: the upper arms crowd the head in the floor pose on every build.
-   Options: an `emotes` override `armSpread` for this pose, collision-aware upper-arm placement
-   after the contacts, or a corrective. Check the source mannequin first to see whether it is
-   authored in.
-4. **Contact polish**: one hand rests 2.4 cm above the floor while the other rests at 0.3 cm
-   (likely asymmetric weights on the hand); the body's upper legs are flagged 3.0–3.1 cm inside
-   the spine when clothed, which may be the waist crease rather than a defect.
-5. Re-run `grphx --check-model all` after any change; it plays every clip and emote on every
-   model and is the broad regression net.
+1. **Re-run the floor pose** with the private emote and overrides on the Windows machine, and
+   re-baseline the ground clearance and coat/dress numbers. That is the missing validation for
+   the cloth proxy and the head/arm correction.
+2. **Pose-driven corrective shapes** for deep hip and knee bends on the body and fitted clothing.
+   They are the remaining fix for hip-crease vertices, coat/dress creases and body-on-body
+   crowds; the cloth proxy only covers loose lower garments.
+3. **Extend cloth above the waist** only with a weight fade at the boundary. Today the bodice
+   keeps its authored weights because a hard proxy/skinning boundary tears the mesh.
+4. **Reduce the remaining skirt seam stretch and ground hem.** `--check-model` now flags a few
+   seam edges at 7–10 cm and 8–9 cm of skirt below the ground in Slide/Sitting, limited by the
+   3 cm proxy. More or better-linked proxies, a render-vertex smoothing pass, or a ground
+   projection of the bound render vertices are the options.
+5. Keep running `grphx --check-model all` and `--check-emote all`; the model check is now the
+   cloth regression net too (the checks run the same solve).
 
 ## Notes and gotchas
 
@@ -118,9 +158,32 @@ the body region they bind to.
   be reported, which is intentional.
 - Private models and overrides stay outside the repository (`assets/private/` is git-ignored);
   do not commit them or their details.
+- `ClothRig` must be built while the CPU mesh is alive (it binds by vertex index and samples the
+  skin); it is built at the end of `loadSkinnedModel`, before `app.cpp` releases the mesh.
+- **Never read `model.mesh` from the cloth at runtime.** The game releases it after upload, so a
+  goal or pin built from mesh vertices silently turns off in the game while `model_check` and
+  `pose_check` (which keep the mesh) still pass. `ClothRig` copies each representative's joints,
+  weights and bind position while loading; use those. This was the bug behind the coat collapsing
+  into the floor in the game.
+- Cloth matrices are **not** in `SkinnedModel::palette`. `ClothRig` records `paletteBase =
+  model.palette.size()` and writes its matrices after the model joints each frame. Any new
+  skinning path must append them and use `model.cloth.influence(vertex)`; otherwise a bound
+  vertex reads past the palette or stays bone-skinned.
+- Cloth is lower-body only: primitives with cloth springs (at least 5% of their vertices), from
+  the waist down. Fitted clothing keeps the skin's weights. Extending it upward needs a fade at
+  the boundary.
+- Cloth has **no gravity or inertia**. Points start at the skinned shape and are only pushed out
+  of the body and the ground. Do not add free fall without bending stiffness or a goal: a
+  distance-only sheet pinned at the waist folds into a puddle, because folding keeps every link
+  length. If swing is wanted, add a weak goal constraint first.
+- The cloth proxy is coarse (3 cm points, four-point binding). Its seam stretch and ground hem
+  findings in `--check-model` are the resolution limit, not a binding bug.
 - Key commands:
-  - Build: `cmd /c build\bind-build.private.bat`
-  - Check a pose: `build\windows-release\grphx.exe --check-pose "<emote>" --character <model>`
-  - Contact sheet: `build\windows-release\grphx.exe --character <model> --emote "<emote>"
+  - Windows build: `cmd /c build\bind-build.private.bat`
+  - macOS/Linux build: `cmake --build --preset macos-debug` (or `linux-debug`)
+  - Check a pose: `build/windows-release/grphx.exe --check-pose "<emote>" --character <model>`
+    (or `build/macos-debug/grphx ...`)
+  - Contact sheet: `build/windows-release/grphx.exe --character <model> --emote "<emote>"
     --contact-sheet build\pose.png --display 2`
-  - Validation: `build\windows-debug\grphx.exe --validation --autopilot --frames 600 --display 2`
+  - Validation: `build/windows-debug/grphx.exe --validation --autopilot --frames 600 --display 2`
+  - Regression: `grphx --check-model all`, `grphx --check-emote all`

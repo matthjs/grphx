@@ -148,6 +148,12 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     for (std::string const &extension : dlssDevice)
         d_vkbPhysicalDevice.enable_extension_if_present(extension);
 
+    // Optional: exporting Metal objects (gfx/metal_fx.mm). MoltenVK supports it; another
+    // Vulkan-on-Metal driver may not, and then MetalFX is unavailable too.
+#ifdef VK_USE_PLATFORM_METAL_EXT
+    d_vkbPhysicalDevice.enable_extension_if_present(VK_EXT_METAL_OBJECTS_EXTENSION_NAME);
+#endif
+
     // --- Logical d_device + queue ---
     auto deviceResult = vkb::DeviceBuilder{d_vkbPhysicalDevice}.build();
     if (not deviceResult)
@@ -550,7 +556,8 @@ Image Context::createImage(
     VkImageUsageFlags usage,
     VkImageAspectFlags aspect,
     uint32_t layers,
-    uint32_t mipLevels)
+    uint32_t mipLevels,
+    [[maybe_unused]] bool metalExport)
 {
     VkImageCreateInfo imageInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -561,6 +568,13 @@ Image Context::createImage(
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.usage = usage;
+#ifdef VK_USE_PLATFORM_METAL_EXT
+    VkExportMetalObjectCreateInfoEXT const exportInfo{
+        .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT,
+        .exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT};
+    if (metalExport)
+        imageInfo.pNext = &exportInfo;
+#endif
 
     VmaAllocationCreateInfo allocInfo{};
     allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
@@ -605,7 +619,14 @@ VkImageCreateInfo imageCreateInfo(ImageSpec const &spec)
 // How much memory (and which alignment and memory types) an image would need.
 VkMemoryRequirements Context::memoryRequirements(ImageSpec const &spec) const
 {
-    VkImageCreateInfo const info = imageCreateInfo(spec);
+    VkImageCreateInfo info = imageCreateInfo(spec);
+#ifdef VK_USE_PLATFORM_METAL_EXT
+    VkExportMetalObjectCreateInfoEXT const exportInfo{
+        .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT,
+        .exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT};
+    if (spec.metalExport)
+        info.pNext = &exportInfo;
+#endif
     VkDeviceImageMemoryRequirements query{
         .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &info};
     VkMemoryRequirements2 requirements{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
@@ -625,7 +646,14 @@ VmaAllocation Context::allocateShared(VkMemoryRequirements const &requirements)
 
 Image Context::createImageAt(ImageSpec const &spec, VmaAllocation memory, VkDeviceSize offset)
 {
-    VkImageCreateInfo const info = imageCreateInfo(spec);
+    VkImageCreateInfo info = imageCreateInfo(spec);
+#ifdef VK_USE_PLATFORM_METAL_EXT
+    VkExportMetalObjectCreateInfoEXT const exportInfo{
+        .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT,
+        .exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT};
+    if (spec.metalExport)
+        info.pNext = &exportInfo;
+#endif
     Image image;
     image.format = spec.format;
     image.extent = spec.extent;

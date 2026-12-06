@@ -31,6 +31,12 @@ accept by downloading or using it; without the option nothing of NVIDIA's is dow
 `windows-package` preset turns it on, so release downloads include DLSS. DLSS then appears as an
 anti-aliasing method in dev mode, on NVIDIA RTX GPUs. On Windows, the game starts in DLSS Quality when supported and uses TAA otherwise.
 
+**MetalFX (macOS):** Apple's temporal and spatial scalers run through Metal objects exported from
+MoltenVK (`VK_EXT_metal_objects`); nothing extra to install, and the `MTLFX*` frameworks come with
+macOS. On Apple GPUs the game starts in MetalFX temporal (Quality: rendering at 0.67 of the
+window's size) instead of TAA. Choose it in dev mode (Anti-aliasing) or with
+`--metalfx temporal|spatial|dlaa|quality|balanced|performance`.
+
 On macOS: `brew install cmake ninja llvm` (LLVM provides clang-format and clang-tidy), install
 the LunarG Vulkan SDK and source its `setup-env.sh` in your shell profile so `VULKAN_SDK` is set.
 Format with `tools/format.sh` and lint with `tools/tidy.sh`.
@@ -47,7 +53,8 @@ build/windows-debug/grphx.exe
 Shaders in `shaders/` hot-reload when you save them while the game is running.
 
 Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`;
-anti-aliasing: `--no-taa`, `--taa-box`, `--render-scale <s>`, `--dlss <mode>`, `--dlss-preset <p>`
+anti-aliasing: `--no-taa`, `--taa-box`, `--render-scale <s>`, `--dlss <mode>`, `--dlss-preset <p>`,
+`--metalfx <mode>`
 (`grphx --help` lists them all).
 
 Custom characters load in the background; the current character stays visible until the model is

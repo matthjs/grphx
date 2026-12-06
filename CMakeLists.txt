@@ -45,6 +45,7 @@ function(grphx_configure target)
     target_compile_definitions(${target} PRIVATE
         GLM_FORCE_DEPTH_ZERO_TO_ONE
         GLM_ENABLE_EXPERIMENTAL
+        $<$<PLATFORM_ID:Darwin>:VK_USE_PLATFORM_METAL_EXT> # Metal object export (gfx/metal_fx)
         $<$<PLATFORM_ID:Windows>:NOMINMAX WIN32_LEAN_AND_MEAN>
     )
     if(MSVC)
@@ -66,6 +67,7 @@ target_compile_options(bc7enc PRIVATE
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
     src/anim/body_colliders.cpp
+    src/anim/cloth_sim.cpp
     src/anim/soft_tissue_shape.cpp
     src/anim/garment_layers.cpp
     src/anim/skin_surface.cpp
@@ -173,5 +175,17 @@ endif()
 slang_copy_runtime(grphx)
 if(TARGET dlss_sdk)
     dlss_add_to(grphx)
+endif()
+
+# MetalFX (src/gfx/metal_fx.*) needs Objective-C++ and Apple's frameworks; elsewhere it is a
+# stub that reports it as unavailable.
+if(APPLE)
+    target_sources(grphx PRIVATE src/gfx/metal_fx.mm)
+    target_link_libraries(grphx PRIVATE
+        "-framework Metal"
+        "-framework MetalFX"
+        "-framework Foundation")
+else()
+    target_sources(grphx PRIVATE src/gfx/metal_fx_stub.cpp)
 endif()
 include(Package)

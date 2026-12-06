@@ -16,7 +16,7 @@ calculus and some probability; graphics concepts are introduced as needed.
 | 9 | [From light to screen](09-light-to-screen.md) | Exposure, bloom, tonemapping |
 | 10 | [Rendering modes](10-rendering-modes.md) | Shading styles, debug views |
 | 11 | [Gameplay systems](11-gameplay.md) | Game loop, terrain, physics, movement, animation |
-| 12 | [Anti-aliasing and upscaling](12-anti-aliasing.md) | Jitter, motion vectors, render size, TAA with k-DOP clipping, DLSS |
+| 12 | [Anti-aliasing and upscaling](12-anti-aliasing.md) | Jitter, motion vectors, render size, TAA with k-DOP clipping, DLSS and MetalFX |
 | 13 | [Making emotes](13-making-emotes.md) | Emote manifest, motion sources, contact sheets, motion checks |
 | 14 | [Editing models](14-editing-models.md) | Model report, model sheets, override files and variants, Blender editing |
 

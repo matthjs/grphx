@@ -215,9 +215,14 @@ std::vector<glm::vec3> skin(SkinnedModel const &model, std::vector<glm::mat4> co
 {
     std::vector<glm::vec3> positions;
     positions.reserve(model.mesh.skinnedVertices.size());
-    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
+    for (size_t idx = 0; idx != model.mesh.skinnedVertices.size(); ++idx)
     {
+        gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
         glm::mat4 matrix(0.0f);
+        if (gfx::ClothInfluence const *cloth = model.cloth.influence(static_cast<uint32_t>(idx)))
+            for (glm::length_t component = 0; component < 4; ++component)
+                matrix += palette[cloth->joints[component]] * cloth->weights[component];
+        else
         for (glm::length_t component = 0; component < 4; ++component)
             matrix += palette[vertex.joints[component]] * vertex.weights[component];
         positions.emplace_back(model.rootFix * matrix * vertex.position);
@@ -325,6 +330,7 @@ class ClipRun
         Emote const *d_emote = nullptr; // the emote played, for its contacts
         std::vector<float> const &d_restEdges;
         SpringBones d_springs;
+    ClothSim                  d_cloth;
         std::vector<float> d_settledInside; // per spring joint, at the first measurement
 
     public:
@@ -444,23 +450,30 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
     d_emote = emote;
     float const dt = 1.0f / kSampleRate;
     d_springs.reset();
+    d_cloth.reset(d_model.cloth);
+    std::vector<glm::mat4> palette;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds * kSampleRate);
     for (size_t step = 0; step != settleSteps; ++step)
-        pose(clip, 0.0f, dt);
+    {
+        Pose const settled = pose(clip, 0.0f, dt);
+        computePalette(d_model, settled, palette);
+        d_cloth.update(d_model.cloth, d_model, palette, posedNodes(d_model, settled));
+    }
     // Idle plays long enough to see whether the hair comes to rest.
     float const length = idle ? std::max(clip.duration, 4.0f) : std::max(clip.duration, 0.5f);
     auto const steps = static_cast<size_t>(length * kSampleRate);
     std::vector<glm::vec3> previous;
-    std::vector<glm::mat4> palette;
     for (size_t step = 0; step <= steps; ++step)
     {
         float const time = static_cast<float>(step) * dt;
         float const clipTime = clip.duration > 0.0f ? std::fmod(time, clip.duration) : 0.0f;
         Pose const current = pose(clip, clipTime, dt);
+        computePalette(d_model, current, palette);
+        d_cloth.update(d_model.cloth, d_model, palette, posedNodes(d_model, current));
         measureSprings(current, previous, time, idle and time > 1.0f);
         if (step % kSkinEvery != 0)
             continue;
-        computePalette(d_model, current, palette);
+        d_cloth.writeJoints(d_model.cloth, d_model, palette, palette);
         measureMesh(palette, time);
     }
 }
@@ -635,6 +648,7 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
         sampleClip(mannequin.model.clips[static_cast<size_t>(idle)], 0.0f, source);
     std::vector<glm::mat4> palette;
     computePalette(model, retarget->apply(mannequin.model, model, source, 0.0f, 0.0f), palette);
+    model.cloth.writeRestJoints(model, palette);
     std::vector<float> const restEdges = edgeLengths(model, skin(model, palette));
 
     EmoteFit const fit(mannequin.model, model);

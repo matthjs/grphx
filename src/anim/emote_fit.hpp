@@ -124,6 +124,8 @@ class EmoteFit
     private:
         void kneel(
             Pose &pose, SkinnedModel const &target, std::span<ActiveContact const> contacts) const;
+        // Turns the upper arms away from the head when a deep pose crowds them together.
+        void separateHeadAndArms(Pose &pose, SkinnedModel const &target, float weight) const;
         void touch(
             Pose &pose,
             SkinnedModel const &target,

@@ -113,12 +113,28 @@ PackedMorph packMorph(SkinnedVertex const &vertex)
 
 } // namespace
 
-PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices)
+PackedSkinnedMesh
+packSkinnedVertices(std::span<SkinnedVertex const> vertices, std::span<ClothInfluence const> cloth)
 {
+    bool const useCloth = cloth.size() == vertices.size();
     PackedSkinnedMesh mesh;
     mesh.vertices.reserve(vertices.size());
-    for (SkinnedVertex const &vertex : vertices)
+    for (size_t vertexIndex = 0; vertexIndex != vertices.size(); ++vertexIndex)
     {
+        SkinnedVertex const &vertex = vertices[vertexIndex];
+        ClothInfluence const *influence = useCloth and
+                cloth[vertexIndex].weights.x + cloth[vertexIndex].weights.y +
+                        cloth[vertexIndex].weights.z + cloth[vertexIndex].weights.w >
+                    0.0f
+            ? &cloth[vertexIndex]
+            : nullptr;
+        glm::uvec4 const joints = influence ? glm::uvec4(
+                                                  influence->joints[0],
+                                                  influence->joints[1],
+                                                  influence->joints[2],
+                                                  influence->joints[3])
+                                            : vertex.joints;
+        glm::vec4 const weights = influence ? influence->weights : vertex.weights;
         glm::vec4 const color(
             toSrgb(vertex.color.r), toSrgb(vertex.color.g), toSrgb(vertex.color.b), vertex.color.a);
         auto const texture = static_cast<uint32_t>(vertex.texcoord.z);
@@ -137,9 +153,9 @@ PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices)
               std::bit_cast<uint32_t>(vertex.position.z),
               glm::packUnorm2x16(octahedral(glm::vec3(vertex.normal)))},
              {glm::packUnorm4x8(color),
-              packWeights(vertex.weights),
-              packJoints(vertex.joints.x, vertex.joints.y),
-              packJoints(vertex.joints.z, vertex.joints.w)},
+              packWeights(weights),
+              packJoints(joints.x, joints.y),
+              packJoints(joints.z, joints.w)},
              {std::bit_cast<uint32_t>(vertex.texcoord.x),
               std::bit_cast<uint32_t>(vertex.texcoord.y),
               texture | (cutoff << 16),

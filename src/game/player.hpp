@@ -198,6 +198,7 @@ class Player
     Pose                 d_poseD;
     Pose                 d_blended;
     SpringBones          d_springBones;
+    ClothSim             d_cloth;
     // emote contacts and tweaks for the shown character
     EmoteFit const         *d_emoteFit = nullptr;
     glm::vec2               d_tissueOffset{0.0f};

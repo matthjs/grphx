@@ -286,7 +286,8 @@ UploadState stepCharacterUpload(CharacterOption &character, gfx::Renderer &rende
             vertex.texcoord.z = static_cast<float>(
                 1 + character.pendingTextures[static_cast<size_t>(vertex.texcoord.z) - 1]);
     auto const uploadStart = std::chrono::steady_clock::now();
-    character.mesh = renderer.uploadMesh(character.pendingModel->mesh);
+    character.mesh = renderer.uploadMesh(
+        character.pendingModel->mesh, character.pendingModel->cloth.influences());
     // Retargeting and the emote fit already measured what they need from it.
     character.pendingModel->mesh = {};
     log::info(
@@ -608,6 +609,24 @@ int run(AppOptions const &options)
             settings.taaClipping = gfx::TaaClipping::Box;
         if (options.renderScale)
             settings.renderScale = std::clamp(*options.renderScale, 0.25f, 1.0f);
+#if defined(__APPLE__)
+        // On Apple GPUs MetalFX temporal is the default anti-aliasing, unless the command line
+        // asks for something else.
+        if (renderer.metalFx().available() and options.taa and not options.taaBoxClipping and
+            not options.renderScale and not options.dlssMode and not options.metalFxMode)
+        {
+            settings.antiAliasing = gfx::AntiAliasing::MetalFx;
+            settings.metalFxMode = gfx::MetalFxMode::Temporal;
+            settings.renderScale = 0.67f;
+        }
+#endif
+        if (options.metalFxMode)
+        {
+            settings.antiAliasing = gfx::AntiAliasing::MetalFx;
+            settings.metalFxMode = static_cast<gfx::MetalFxMode>(*options.metalFxMode);
+            if (options.metalFxScale and not options.renderScale)
+                settings.renderScale = *options.metalFxScale;
+        }
         if (options.dlssMode)
         {
             settings.antiAliasing = gfx::AntiAliasing::Dlss;
@@ -1267,6 +1286,8 @@ int run(AppOptions const &options)
             devState.windowExtent = renderer.swapchain().extent();
             devState.dlssAvailable = renderer.dlss().available();
             devState.dlssStatus = renderer.dlss().status().c_str();
+            devState.metalFxAvailable = renderer.metalFx().available();
+            devState.metalFxStatus = renderer.metalFx().status().c_str();
             cpuProfile.start();
             devUI.build(devState);
             cpuProfile.stop(CpuProfile::DevUi);

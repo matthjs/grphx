@@ -71,6 +71,8 @@ struct AppOptions
     std::optional<float> renderScale;            // share of the window's size the scene renders at
     std::optional<int>   dlssMode;               // DLSS in this gfx::DlssMode
     std::optional<int>   dlssPreset;             // gfx::DlssPreset
+    std::optional<int>   metalFxMode;            // MetalFX in this gfx::MetalFxMode
+    std::optional<float> metalFxScale;           // and the render scale its name implies
     // Every frame advances the game by exactly 1/60 s, so captures are reproducible.
     bool fixedTimestep = false;
     // Render graph switches (also in dev mode), for comparing and debugging.
