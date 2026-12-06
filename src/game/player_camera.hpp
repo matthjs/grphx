@@ -50,6 +50,7 @@ class PlayerCamera
         void resetPan();
         void setPan(glm::vec2 const &offset);
         void turn(float yawDegrees);
+        void setPitch(float degrees);
         // Scroll wheel: positive zooms in.
         void zoom(float notches);
         // Trackpad pinch: scale > 1 zooms in, by the same amount the fingers spread.

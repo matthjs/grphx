@@ -115,6 +115,7 @@ add_executable(grphx
     src/anim/character_pose.cpp
     src/anim/emote_fit.cpp
     src/anim/emote_manifest.cpp
+    src/anim/inertializer.cpp
     src/anim/limb_ik.cpp
     src/anim/pose_check.cpp
     src/anim/mannequin.cpp

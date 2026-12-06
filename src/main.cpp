@@ -7,6 +7,7 @@
 #include "core/log.hpp"
 
 #include <SDL3/SDL_main.h>
+#include <glm/glm.hpp>
 
 #include <charconv>
 #include <exception>
@@ -28,6 +29,8 @@ void printUsage()
         "  --sync-validation     also validate synchronization (barriers; slow)\n"
         "  --frames <n>          quit after n frames\n"
         "  --capture <file.png>  save the last frame as a PNG (implies --frames 60 if not set)\n"
+        "  --record <folder>     save every frame as a numbered PNG there (for a video; use\n"
+        "                        with --frames and --fixed-timestep)\n"
         "  --frame-log <file.csv> write every frame's timings (CPU steps and GPU)\n"
         "  --dev                 start with dev mode open\n"
         "  --autopilot           the player runs and jumps on its own (testing)\n"
@@ -58,6 +61,8 @@ void printUsage()
         "  --pose-compare <file.json>  show each measure's change from the saved one\n"
         "  --camera-distance <m> initial camera distance, 0 = first person\n"
         "  --camera-yaw <deg>    initial camera heading\n"
+        "  --camera-pitch <deg>  initial camera pitch (negative looks down)\n"
+        "  --camera-pan <x,y>    initial camera pan in metres: right, up (as Alt + mouse)\n"
         "  --debug-view <n>      1 normals, 2 distance, 3 shadows, 4 ambient occlusion,\n"
         "                        5 cloud shadows, 6 white furnace, 7 bounce light,\n"
         "                        8 motion vectors\n"
@@ -71,6 +76,7 @@ void printUsage()
         "  --shading <n>         0 soft, 1 toon, 2 Lambert, 3 PBR, 4 retro (90s)\n"
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
+        "  --no-grass            start without grass, so it hides nothing in recordings\n"
         "  --display <n>         open on display n (1 = first; default: the primary display)\n"
         "  --async-compute       run passes marked async on a second queue, if there is one\n"
         "  --no-async-compute    run every pass on the graphics queue\n"
@@ -87,6 +93,14 @@ void printUsage()
         "  --character <name>    start as this character (models in assets/, assets/private/)\n"
         "  --borderless          start in borderless fullscreen\n"
         "  --fullscreen          start in exclusive fullscreen");
+}
+
+// "x,y" (or just "x", with y = 0) as a vector.
+glm::vec2 parsePair(std::string const &text)
+{
+    size_t const comma = text.find(',');
+    float const second = comma == std::string::npos ? 0.0f : std::stof(text.substr(comma + 1));
+    return {std::stof(text), second};
 }
 
 // Position of `value` among `names`, for options that take one of a few words.
@@ -261,16 +275,24 @@ try
         }
         else if (arg == "--fixed-timestep")
             options.fixedTimestep = true;
+        else if (arg == "--no-grass")
+            options.noGrass = true;
         else if (arg == "--sun-elevation" and hasValue)
             options.sunElevation = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
             options.cameraDistance = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-yaw" and hasValue)
             options.cameraYaw = std::stof(std::string(argv[++idx]));
+        else if (arg == "--camera-pitch" and hasValue)
+            options.cameraPitch = std::stof(std::string(argv[++idx]));
+        else if (arg == "--camera-pan" and hasValue)
+            options.cameraPan = parsePair(argv[++idx]);
         else if (arg == "--character" and hasValue)
             options.character = argv[++idx];
         else if (arg == "--capture" and hasValue)
             options.capturePath = argv[++idx];
+        else if (arg == "--record" and hasValue)
+            options.recordFolder = argv[++idx];
         else if (arg == "--frame-log" and hasValue)
             options.frameLog = argv[++idx];
         else
@@ -281,6 +303,8 @@ try
     }
     if (options.capturePath and not options.frameLimit)
         options.frameLimit = 60;
+    if (options.recordFolder)
+        std::filesystem::create_directories(*options.recordFolder);
     if (checkModel) // needs no window: the models are posed and measured on the CPU
         return grphx::checkModels(*checkModel) == 0 ? 0 : 1;
     if (inspectModel) // needs no window: the files are read and described

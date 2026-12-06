@@ -21,8 +21,8 @@ namespace grphx
 // A contact of the emote playing now, with how strongly it holds (it fades in and out).
 struct ActiveContact
 {
-        EmoteContact const *contact = nullptr;
-        float weight = 0.0f;
+    EmoteContact const *contact = nullptr;
+    float               weight = 0.0f;
 };
 
 // The contacts of `emote` at `fraction` (0 to 1) of its length, each scaled by `weight`.
@@ -35,11 +35,11 @@ std::vector<glm::vec3> jointPositions(SkinnedModel const &model, Pose const &pos
 // every body, so coordinates in it carry over from one body to another.
 struct PartFrame
 {
-        glm::vec3 origin{0.0f};
-        glm::vec3 along{0.0f, 1.0f, 0.0f};
-        glm::vec3 side{1.0f, 0.0f, 0.0f};
-        glm::vec3 front{0.0f, 0.0f, 1.0f};
-        float length = 1.0f;
+    glm::vec3 origin{0.0f};
+    glm::vec3 along{0.0f, 1.0f, 0.0f};
+    glm::vec3 side{1.0f, 0.0f, 0.0f};
+    glm::vec3 front{0.0f, 0.0f, 1.0f};
+    float     length = 1.0f;
 };
 
 // The shape of a model's body at each contact target (kContactTargets): where the part runs and
@@ -48,18 +48,18 @@ struct PartFrame
 // NOLINTNEXTLINE(bugprone-exception-escape)
 class BodyShape
 {
-        struct Part
-        {
-                int node = -1;
-                int end = -1;        // the next bone; -1 for the head, which runs up to the crown
-                float length = 0.0f; // the head's
-                float side = 0.1f;   // half the thickness, metres
-                float front = 0.1f;
-        };
+    struct Part
+    {
+        int   node = -1;
+        int   end = -1;      // the next bone; -1 for the head, which runs up to the crown
+        float length = 0.0f; // the head's
+        float side = 0.1f;   // half the thickness, metres
+        float front = 0.1f;
+    };
 
-        std::map<std::string, Part, std::less<>> d_parts;
-        std::array<float, 2> d_ankles{}; // rest heights, left and right
-        float d_height = 1.0f;
+    std::map<std::string, Part, std::less<>> d_parts;
+    std::array<float, 2>                     d_ankles{}; // rest heights, left and right
+    float                                    d_height = 1.0f;
 
     public:
         BodyShape() = default;
@@ -102,9 +102,9 @@ class BodyShape
 // NOLINTNEXTLINE(bugprone-exception-escape)
 class EmoteFit
 {
-        BodyShape d_source;
-        BodyShape d_target;
-        LimbSurface d_surface; // the target's, for limbs resting on the ground
+    BodyShape   d_source;
+    BodyShape   d_target;
+    LimbSurface d_surface; // the target's, for limbs resting on the ground
 
     public:
         EmoteFit() = default;
@@ -124,8 +124,9 @@ class EmoteFit
     private:
         void kneel(
             Pose &pose, SkinnedModel const &target, std::span<ActiveContact const> contacts) const;
-        // Turns the upper arms away from the head when a deep pose crowds them together.
-        void separateHeadAndArms(Pose &pose, SkinnedModel const &target, float weight) const;
+        // Turns the upper arms away from the head when a deep pose crowds them together;
+        // true when it turned one.
+        bool separateHeadAndArms(Pose &pose, SkinnedModel const &target, float weight) const;
         void touch(
             Pose &pose,
             SkinnedModel const &target,

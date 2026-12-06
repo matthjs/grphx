@@ -2,6 +2,8 @@
 
 #include "world/level.hpp"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -26,6 +28,9 @@ struct AppOptions
     // last one.
     std::optional<uint64_t>              frameLimit;
     std::optional<std::filesystem::path> capturePath;
+    // Saves every frame as a numbered PNG in this folder, for making a video (with
+    // fixedTimestep, one frame is 1/60 s of game time).
+    std::optional<std::filesystem::path> recordFolder;
     // Profiling: one CSV line per frame with the frame time and where it went.
     std::optional<std::filesystem::path> frameLog;
     // Simulated input: the player runs, sprints and jumps on its own (for automated testing).
@@ -57,6 +62,9 @@ struct AppOptions
     // Initial player camera distance (0 = first person).
     std::optional<float> cameraDistance;
     std::optional<float> cameraYaw;
+    std::optional<float> cameraPitch; // negative looks down
+    // Initial camera pan in metres: x along the view's right, y up (as Alt + mouse).
+    std::optional<glm::vec2> cameraPan;
     // Initial character: the first whose name starts with this (see the dev panel's list).
     std::optional<std::string> character;
     // Initial debug view (see gfx::DebugView).
@@ -65,6 +73,8 @@ struct AppOptions
     std::optional<int> shadingStyle;
     // Initial sun height above the horizon in degrees (e.g. a few degrees for a sunset).
     std::optional<float> sunElevation;
+    // No grass, so it doesn't hide the character in recordings (also in dev mode).
+    bool noGrass = false;
     // Anti-aliasing (also in dev mode), for comparing.
     bool                 taa = true;
     bool                 taaBoxClipping = false; // the box instead of the k-DOP

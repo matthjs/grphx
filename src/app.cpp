@@ -586,6 +586,10 @@ int run(AppOptions const &options)
             playerCamera.setDistance(*options.cameraDistance);
         if (options.cameraYaw)
             playerCamera.turn(*options.cameraYaw - playerCamera.yawDegrees());
+        if (options.cameraPitch)
+            playerCamera.setPitch(*options.cameraPitch);
+        if (options.cameraPan)
+            playerCamera.setPan(*options.cameraPan);
 
         gfx::RenderSettings settings;
         // F4 compares the shading style against Lambert: the style to return to, while comparing.
@@ -598,6 +602,8 @@ int run(AppOptions const &options)
                 *options.shadingStyle, 0, static_cast<int>(gfx::ShadingStyle::Count) - 1));
         if (options.sunElevation)
             settings.sunElevationDegrees = std::clamp(*options.sunElevation, -10.0f, 90.0f);
+        if (options.noGrass)
+            settings.grass = false;
 // The Windows NGX backend reports support after renderer initialization.
 #ifdef _WIN32
         if (renderer.dlss().available() and not options.renderScale and not options.taaBoxClipping)
@@ -920,7 +926,8 @@ int run(AppOptions const &options)
                     travel(*chosen);
             },
             // Clean automated captures.
-            .controlsHint = options.capturePath or contactSheet ? "" : kControlsHint,
+            .controlsHint =
+                options.capturePath or options.recordFolder or contactSheet ? "" : kControlsHint,
         };
 
         uint64_t const startTicks = SDL_GetTicksNS();
@@ -1348,7 +1355,7 @@ int run(AppOptions const &options)
                     player.emoteDuration(),
                     player.emote().loop);
                 view = sheetShot->view;
-                if (emoteSheet and player.emoteWeight() < 0.99f)
+                if (emoteSheet and not player.emoteSettled())
                 {
                     sheetShot->capture = false;
                     sheetShot->label.clear();
@@ -1429,6 +1436,8 @@ int run(AppOptions const &options)
                 frameInput.capturePath = screenshotPath();
             else if (lastFrame and options.capturePath)
                 frameInput.capturePath = options.capturePath;
+            else if (options.recordFolder)
+                frameInput.capturePath = *options.recordFolder / std::format("{:05}.png", frame);
             screenshotRequested = false;
             if (sheetShot and sheetShot->capture)
                 frameInput.onCapture = [&](gfx::ImageData const &image) { sheetFrame = image; };
@@ -1437,7 +1446,7 @@ int run(AppOptions const &options)
             cpuProfile.start();
             renderer.render(frameInput);
             cpuProfile.stop(CpuProfile::Render);
-            if (sheetShot and (modelSheet or player.emoteWeight() >= 0.99f))
+            if (sheetShot and (modelSheet or player.emoteSettled()))
             {
                 contactSheet->advance(sheetFrame ? &*sheetFrame : nullptr);
                 if (contactSheet->done())

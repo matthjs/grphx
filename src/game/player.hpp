@@ -3,6 +3,7 @@
 #include "anim/animation.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/emote_manifest.hpp"
+#include "anim/inertializer.hpp"
 #include "anim/motion_matching.hpp"
 #include "anim/retarget.hpp"
 #include "anim/soft_tissue_shape.hpp"
@@ -198,7 +199,12 @@ class Player
     Pose                 d_poseD;
     Pose                 d_blended;
     SpringBones          d_springBones;
-    ClothSim             d_cloth;
+    Inertializer         d_inertializer;       // smooths switches into and out of emotes
+    int                  d_posedEmote = -1;    // the emote clip in last frame's pose
+    // Foot placement: each foot's ground height relative to the capsule's, and its normal.
+    std::array<float, 2>     d_footOffset{};
+    std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
+    ClothSim                 d_cloth;
     // emote contacts and tweaks for the shown character
     EmoteFit const         *d_emoteFit = nullptr;
     glm::vec2               d_tissueOffset{0.0f};
@@ -235,6 +241,8 @@ class Player
         // Length of the emote playing, 0 if none; and how far it has blended in (0..1).
         float emoteDuration() const;
         float emoteWeight() const { return d_emoteWeight; }
+        // The emote shows at full weight and the switch into it has settled.
+        bool emoteSettled() const;
         Emote const &emote() const { return d_emote; }
 
         glm::vec3 position() const;
@@ -274,6 +282,8 @@ class Player
         void updateLegTissue(Pose const &pose, float dt);
         // Blends the emote over d_blended and sets the face it shows.
         void blendEmote(float dt);
+        // Starts an inertialized switch when the emote in the pose changes, and applies it.
+        void inertialize(Pose &pose, float dt);
         // The ground velocity a gliding emote moves the player at (backwards), else zero.
         glm::vec3 glideVelocity() const;
         // Idle, walk, jog and run into d_blended, in step, each as fast as it covers ground.
@@ -313,6 +323,9 @@ class Player
         void animateLedge(float dt);
         // Puts the hands on the ledge using the visible character's arm lengths.
         void reachForLedge(Pose &pose, SkinnedModel const &model);
+        // Puts the feet on uneven ground (slopes, steps, rocks): the hips drop so the lower
+        // foot reaches, each leg bends to its ground and the planted foot tilts with it.
+        void plantFeet(Pose &pose, SkinnedModel const &model, float dt);
         void plantHands();
         // Shimmying moves one hand at a time: the leading hand reaches ahead, then the other
         // follows.

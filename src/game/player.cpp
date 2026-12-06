@@ -25,6 +25,11 @@ namespace
 constexpr float kCapsuleRadius = 0.35f;
 constexpr float kCapsuleHalfHeight =
     0.55f;                              // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
+constexpr float kEmoteHalfLife = 0.12f; // seconds: how fast a switch into or out of an emote
+                                        // settles (half of what is left, every this long)
+constexpr float kFootProbe = 0.5f;      // metres above and below the capsule's ground probed
+constexpr float kMaxFootOffset = 0.4f;  // the most a foot rises or the hips drop
+constexpr float kMaxFootTilt = 0.5f;    // radians a planted foot tilts towards the ground
 constexpr float kWallReach = 0.4f;      // beyond the capsule: how close a wall must be
 constexpr float kWallSteepness = 0.35f; // a wall's normal may tilt up or down at most this much
 constexpr float kWallLean = 0.35f;      // radians the model tilts away from a wall it runs along
@@ -773,6 +778,8 @@ void Player::animate(float dt)
 
     if (not d_shown or not d_retarget)
     {
+        inertialize(d_blended, dt);
+        plantFeet(d_blended, d_model, dt);
         reachForLedge(d_blended, d_model);
         computePalette(d_model, d_blended, d_palette);
         return;
@@ -788,6 +795,8 @@ void Player::animate(float dt)
     }
     Pose pose = poseCharacter(
         d_model, *d_shown, *d_retarget, d_emoteFit, d_blended, play, d_gazeYaw, clearance);
+    inertialize(pose, dt);
+    plantFeet(pose, *d_shown, dt);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
     d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
@@ -977,9 +986,10 @@ void Player::blendEmote(float dt)
     if (not grounded())
         d_emoting = false;
     float const target = d_emoting ? 1.0f : 0.0f;
-    d_emoteWeight = glm::mix(d_emoteWeight, target, smoothingFactor(d_emoting ? 6.0f : 10.0f, dt));
+    // Full weight at once: the inertializer smooths the switch (see inertialize).
+    d_emoteWeight = target;
     d_mouth = 0.0f;
-    if (not d_emoting and d_emoteWeight < 0.005f) // faded out
+    if (not d_emoting) // stopped
     {
         d_emoteClip = -1;
         d_emote = {};
@@ -1010,6 +1020,76 @@ void Player::blendEmote(float dt)
     float const phrase =
         glm::smoothstep(-0.2f, 0.4f, std::sin(0.37f * turn) + 0.5f * std::sin(0.83f * turn + 1.0f));
     d_mouth = 0.8f * syllable * phrase * d_emoteWeight;
+}
+
+void Player::inertialize(Pose &pose, float dt)
+{
+    int const posed = d_emoteWeight > 0.0f ? d_emoteClip : -1;
+    if (posed != d_posedEmote)
+        d_inertializer.transition(kEmoteHalfLife);
+    d_posedEmote = posed;
+    d_inertializer.apply(pose, dt);
+}
+
+void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
+{
+    // Only on the ground: jumps, slides, wall runs and ledge moves keep their own legs.
+    float const weight = d_wallRunning or d_ledgeMove != LedgeMove::None
+        ? 0.0f
+        : (1.0f - d_air) * (1.0f - d_slide) * (1.0f - d_reach);
+    glm::mat4 const world = modelMatrix();
+    glm::mat3 const toSkeleton = glm::inverse(glm::mat3(world));
+    glm::vec3 const up(0.0f, 1.0f, 0.0f);
+    float const ground = position().y;
+    std::array<std::array<int, 3>, 2> const legs{
+        limbChain(model, "leftFoot"), limbChain(model, "rightFoot")};
+    if (std::ranges::min(legs[0]) < 0 or std::ranges::min(legs[1]) < 0)
+        return;
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(model, pose, nodes);
+    std::array<float, 2> lift{}; // the animation's ankle height above the capsule's ground
+    for (size_t side = 0; side != 2; ++side)
+    {
+        glm::vec3 const ankle(world * nodes[static_cast<size_t>(legs[side][2])][3]);
+        lift[side] = ankle.y - ground;
+        std::optional<RayHit> const hit = d_physics.raycastStatic(
+            {ankle.x, ground + kFootProbe, ankle.z}, {ankle.x, ground - kFootProbe, ankle.z});
+        float const offset =
+            hit ? std::clamp(hit->point.y - ground, -kMaxFootOffset, kMaxFootOffset) : 0.0f;
+        float const follow = smoothingFactor(16.0f, dt);
+        d_footOffset[side] = glm::mix(d_footOffset[side], offset * weight, follow);
+        d_footNormal[side] =
+            glm::normalize(glm::mix(d_footNormal[side], hit ? hit->normal : up, follow));
+    }
+    if (std::abs(d_footOffset[0]) + std::abs(d_footOffset[1]) < 1e-3f and weight <= 0.0f)
+        return;
+    // The hips drop for the lower foot; the higher one bends its knee to its ground.
+    float const drop = std::min({d_footOffset[0], d_footOffset[1], 0.0f});
+    lowerHips(pose, model, -drop);
+    for (size_t side = 0; side != 2; ++side)
+    {
+        computeNodeTransforms(model, pose, nodes);
+        int const foot = legs[side][2];
+        glm::vec3 const ankle(nodes[static_cast<size_t>(foot)][3]);
+        glm::vec3 const raise = toSkeleton * glm::vec3(0.0f, d_footOffset[side] - drop, 0.0f);
+        reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f);
+        // A foot on the ground lies along it; a lifted one keeps the animation's angle.
+        float const planted = weight * (1.0f - glm::smoothstep(0.05f, 0.2f, lift[side]));
+        if (planted <= 0.0f)
+            continue;
+        glm::quat turn =
+            arc(glm::normalize(toSkeleton * up), glm::normalize(toSkeleton * d_footNormal[side]));
+        float const angle = glm::angle(turn);
+        if (angle > kMaxFootTilt)
+            turn = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), turn, kMaxFootTilt / angle);
+        computeNodeTransforms(model, pose, nodes);
+        turnNode(pose, nodes, foot, turn, planted);
+    }
+}
+
+bool Player::emoteSettled() const
+{
+    return d_emoteWeight >= 1.0f and d_inertializer.settled();
 }
 
 void Player::blendGaits(float speed, float dt)

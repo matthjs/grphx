@@ -39,6 +39,11 @@ void PlayerCamera::turn(float yawDegrees)
     d_yawDegrees += yawDegrees;
 }
 
+void PlayerCamera::setPitch(float degrees)
+{
+    d_pitchDegrees = std::clamp(degrees, -80.0f, 70.0f); // the same range as look()
+}
+
 namespace
 {
 
