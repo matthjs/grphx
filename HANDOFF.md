@@ -182,6 +182,11 @@ the ground in Slide/Sitting, hair-in-collider and the texture budget.
 - Do not offset gravity in the cloth's drive and keep the drive weak beyond the root: either
   holds a coat in the body's shape when the body tips over. Across the strands keep the fabric
   soft against compression and bending; a ring of stiff links stands like a tube.
+- `AnimationMethods` (in `PlayerTuning`) switches each newer method back to the simpler one it
+  replaced: bone cloth to VRM spring bones, inertialization to a crossfade, foot placement and
+  locking off, body reach to limbs alone. Dev UI "Animation methods" (Advanced / Simple /
+  Custom) or `--simple-animation`. A change resets the springs, cloth and inertializer. The
+  checks (`--check-model`, `--check-pose`) always use the advanced methods.
 - Key commands:
   - Windows build: `cmd /c build\bind-build.private.bat`
   - macOS/Linux build: `cmake --build --preset macos-debug` (or `linux-debug`)

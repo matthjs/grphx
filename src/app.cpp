@@ -524,6 +524,8 @@ int run(AppOptions const &options)
         Mannequin mannequin = buildMannequin(kCharacterHeight);
         gfx::MeshId const characterMesh = renderer.uploadMesh(mannequin.model.mesh);
         Player player(physics, mannequin.model, world.spawnPoint());
+        if (options.simpleAnimation)
+            player.tuning().methods = AnimationMethods::simple();
         // Every emote baked into the mannequin; the wheel offers those not marked hidden.
         std::vector<Emote> const &emotes = mannequin.emotes;
         std::vector<Emote> wheelEmotes;
@@ -764,6 +766,22 @@ int run(AppOptions const &options)
                     if (characters.size() == 1)
                         ImGui::TextDisabled("Add .vrm / .glb models to assets/private/");
                     PlayerTuning &t = player.tuning();
+                    if (ImGui::TreeNode("Animation methods"))
+                    {
+                        AnimationMethods &methods = t.methods;
+                        int preset = methods == AnimationMethods{}  ? 0
+                            : methods == AnimationMethods::simple() ? 1
+                                                                    : 2;
+                        if (ImGui::Combo("Methods", &preset, "Advanced\0Simple\0Custom\0") and
+                            preset != 2)
+                            methods = preset == 0 ? AnimationMethods{} : AnimationMethods::simple();
+                        ImGui::Checkbox("Bone cloth (off: spring bones)", &methods.boneCloth);
+                        ImGui::Checkbox(
+                            "Inertialization (off: crossfade)", &methods.inertialization);
+                        ImGui::Checkbox("Foot placement and locking", &methods.footPlacement);
+                        ImGui::Checkbox("Body reach for emote contacts", &methods.bodyReach);
+                        ImGui::TreePop();
+                    }
                     if (ImGui::TreeNode("Secondary motion"))
                     {
                         auto const slider =

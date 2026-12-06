@@ -33,9 +33,23 @@ struct PlayerInput
     bool      jumpHeld = false;    // still held: releasing early makes a shorter jump
 };
 
+// The newer animation methods, each switchable back to the simpler one it replaced, to compare
+// them or where the newer one looks worse on a model.
+struct AnimationMethods
+{
+    bool boneCloth = true;       // garments as cloth; off: VRM spring bones swing them
+    bool inertialization = true; // emote switches; off: a crossfade
+    bool footPlacement = true;   // feet on uneven ground, held where they landed
+    bool bodyReach = true;       // hips and spine move for emote contacts a limb cannot reach
+
+    static AnimationMethods simple() { return {false, false, false, false}; }
+    bool operator==(AnimationMethods const &) const = default;
+};
+
 // Gameplay feel. All of it is tweakable live in dev mode.
 struct PlayerTuning
 {
+    AnimationMethods        methods;
     SecondaryMotionStrength secondaryMotion;
     SoftTissueSettings      softTissue;
     float                   runSpeed = 8.0f;
@@ -217,6 +231,7 @@ class Player
     std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
     std::array<FootLock, 2>  d_footLock{};
     BoneCloth                d_cloth;
+    AnimationMethods         d_methodsShown;        // last frame's: a change is a cut
     bool                     d_settleCloth = false; // a cut: let the garment hang first
     // emote contacts and tweaks for the shown character
     EmoteFit const         *d_emoteFit = nullptr;

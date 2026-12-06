@@ -111,7 +111,8 @@ class EmoteFit
         EmoteFit(SkinnedModel const &source, SkinnedModel const &target);
 
         // Changes the target's `pose`, retargeted from `sourcePose`, for `emote` played at
-        // `weight` with its `contacts` active now.
+        // `weight` with its `contacts` active now. With `bodyReach` the hips and spine move for
+        // contacts a limb cannot reach; without, only the limbs bend to them.
         void apply(
             Pose &pose,
             SkinnedModel const &target,
@@ -119,7 +120,8 @@ class EmoteFit
             Pose const &sourcePose,
             Emote const &emote,
             std::span<ActiveContact const> contacts,
-            float weight) const;
+            float weight,
+            bool bodyReach = true) const;
 
     private:
         void kneel(

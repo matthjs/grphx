@@ -782,6 +782,13 @@ void Player::animate(float dt)
     if (d_emote.talks) // a friendlier face while talking
         d_relaxed = glm::mix(d_relaxed, 0.45f, d_emoteWeight);
 
+    if (d_tuning.methods != d_methodsShown) // another method takes over: a cut
+    {
+        d_methodsShown = d_tuning.methods;
+        d_springBones.reset();
+        d_cloth.reset();
+        d_inertializer.reset();
+    }
     if (not d_shown or not d_retarget)
     {
         inertialize(d_blended, dt);
@@ -797,7 +804,10 @@ void Player::animate(float dt)
     {
         float const time = d_emote.loop ? std::fmod(d_emoteTime, length) : d_emoteTime;
         play = {
-            .emote = &d_emote, .fraction = std::min(time / length, 1.0f), .weight = d_emoteWeight};
+            .emote = &d_emote,
+            .fraction = std::min(time / length, 1.0f),
+            .weight = d_emoteWeight,
+            .bodyReach = d_tuning.methods.bodyReach};
     }
     Pose pose = poseCharacter(
         d_model, *d_shown, *d_retarget, d_emoteFit, d_blended, play, d_gazeYaw, clearance);
@@ -805,13 +815,13 @@ void Player::animate(float dt)
     plantFeet(pose, *d_shown, dt);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
-    d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion);
-    if (d_settleCloth)
-    {
+    bool const cloth = d_tuning.methods.boneCloth;
+    d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion, not cloth);
+    if (cloth and d_settleCloth)
         d_cloth.settle(pose, *d_shown, modelMatrix(), kClothSettle);
-        d_settleCloth = false;
-    }
-    d_cloth.update(pose, *d_shown, modelMatrix(), dt);
+    d_settleCloth = false;
+    if (cloth)
+        d_cloth.update(pose, *d_shown, modelMatrix(), dt);
     computePalette(*d_shown, pose, d_palette);
 }
 
@@ -992,10 +1002,13 @@ void Player::blendEmote(float dt)
     if (not grounded())
         d_emoting = false;
     float const target = d_emoting ? 1.0f : 0.0f;
-    // Full weight at once: the inertializer smooths the switch (see inertialize).
-    d_emoteWeight = target;
+    // Full weight at once: the inertializer smooths the switch (see inertialize). Without it,
+    // a crossfade.
+    d_emoteWeight = d_tuning.methods.inertialization
+        ? target
+        : glm::mix(d_emoteWeight, target, smoothingFactor(d_emoting ? 6.0f : 10.0f, dt));
     d_mouth = 0.0f;
-    if (not d_emoting) // stopped
+    if (not d_emoting and d_emoteWeight < 0.005f) // stopped, or faded out
     {
         d_emoteClip = -1;
         d_emote = {};
@@ -1031,6 +1044,12 @@ void Player::blendEmote(float dt)
 void Player::inertialize(Pose &pose, float dt)
 {
     int const posed = d_emoteWeight > 0.0f ? d_emoteClip : -1;
+    if (not d_tuning.methods.inertialization)
+    {
+        d_inertializer.reset();
+        d_posedEmote = posed;
+        return;
+    }
     if (posed != d_posedEmote)
         d_inertializer.transition(kEmoteHalfLife);
     d_posedEmote = posed;
@@ -1076,6 +1095,13 @@ glm::vec3 Player::lockFoot(size_t side, glm::vec3 const &ankle, float lift, floa
 
 void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
 {
+    if (not d_tuning.methods.footPlacement)
+    {
+        d_footOffset = {};
+        d_footNormal = {glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
+        d_footLock = {};
+        return;
+    }
     // Only on the ground: jumps, slides, wall runs and ledge moves keep their own legs.
     float const weight = d_wallRunning or d_ledgeMove != LedgeMove::None
         ? 0.0f
@@ -1146,7 +1172,7 @@ void Player::freezeEmote(std::optional<float> seconds)
 
 bool Player::emoteSettled() const
 {
-    return d_emoteWeight >= 1.0f and d_inertializer.settled();
+    return d_emoteWeight >= 0.999f and d_inertializer.settled(); // a crossfade only nears 1
 }
 
 void Player::blendGaits(float speed, float dt)

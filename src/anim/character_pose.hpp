@@ -15,6 +15,7 @@ struct EmotePlay
     Emote const *emote = nullptr;
     float        fraction = 0.0f;
     float        weight = 0.0f;
+    bool         bodyReach = true; // see EmoteFit::apply
 };
 
 // The pose a character shows for a pose of the mannequin: retargeted to its proportions, then

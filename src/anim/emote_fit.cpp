@@ -326,7 +326,8 @@ void EmoteFit::apply(
     Pose const &sourcePose,
     Emote const &emote,
     std::span<ActiveContact const> contacts,
-    float weight) const
+    float weight,
+    bool bodyReach) const
 {
     auto const tweak = target.emoteTweaks.find(emote.name);
     if (tweak != target.emoteTweaks.end())
@@ -346,7 +347,14 @@ void EmoteFit::apply(
     // placed hand off the body or push it into the floor (the head lies between the hands in
     // a floor pose). The hand contacts then bend the elbow from the separated upper arm.
     separateHeadAndArms(pose, target, weight);
-    reachWithBody(pose, target, source, sourcePose, contacts);
+    if (bodyReach)
+    {
+        reachWithBody(pose, target, source, sourcePose, contacts);
+        return;
+    }
+    for (ActiveContact const &active : contacts)
+        if (not isLeg(active))
+            touch(pose, target, source, sourcePose, active);
 }
 
 void EmoteFit::reachWithBody(

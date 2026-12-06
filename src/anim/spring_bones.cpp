@@ -325,10 +325,14 @@ void SpringBones::update(
     SkinnedModel const &model,
     glm::mat4 const &toWorld,
     float dt,
-    SecondaryMotionStrength const &strength)
+    SecondaryMotionStrength const &strength,
+    bool garments)
 {
     if (model.vrm.springs.empty() or dt <= 0.0f)
         return;
+    if (garments != d_garments)
+        reset(); // the garment chains start over from the animation
+    d_garments = garments;
     if (dt > 0.1f)
         reset(); // A suspended frame is a discontinuity, like switching characters.
 
@@ -365,7 +369,7 @@ void SpringBones::update(
     for (size_t chain = 0; chain != model.vrm.springs.size(); ++chain)
         for (SpringJoint const &joint : model.vrm.springs[chain].joints)
         {
-            if (model.cloth.covers(chain)) // the garment's cloth turns these
+            if (model.cloth.covers(chain) and not d_garments) // the garment's cloth turns these
                 continue;
             auto const idx = static_cast<size_t>(joint.node);
             pose[idx].rotation = glm::normalize(
@@ -406,8 +410,8 @@ void SpringBones::simulate(
     std::vector<SpringChain> const &springs = model.vrm.springs;
     std::vector<DrivenJoint> driven(base.size());
     for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
-        for (size_t jointIndex = 0;
-             jointIndex < springs[chainIndex].joints.size() and not model.cloth.covers(chainIndex);
+        for (size_t jointIndex = 0; jointIndex < springs[chainIndex].joints.size() and
+             (d_garments or not model.cloth.covers(chainIndex));
              ++jointIndex)
         {
             SpringJoint const &joint = springs[chainIndex].joints[jointIndex];

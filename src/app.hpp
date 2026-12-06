@@ -75,6 +75,9 @@ struct AppOptions
     std::optional<float> sunElevation;
     // No grass, so it doesn't hide the character in recordings (also in dev mode).
     bool noGrass = false;
+    // The simpler animation methods (see AnimationMethods): spring bones, crossfades, feet as
+    // animated, limbs alone for emote contacts.
+    bool simpleAnimation = false;
     // Anti-aliasing (also in dev mode), for comparing.
     bool                 taa = true;
     bool                 taaBoxClipping = false; // the box instead of the k-DOP

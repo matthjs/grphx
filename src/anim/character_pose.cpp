@@ -23,7 +23,7 @@ Pose poseCharacter(
         return pose;
     std::vector<ActiveContact> const contacts =
         activeContacts(*play.emote, play.fraction, play.weight);
-    fit->apply(pose, model, mannequin, source, *play.emote, contacts, play.weight);
+    fit->apply(pose, model, mannequin, source, *play.emote, contacts, play.weight, play.bodyReach);
     return pose;
 }
 

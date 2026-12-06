@@ -77,6 +77,7 @@ void printUsage()
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
         "  --no-grass            start without grass, so it hides nothing in recordings\n"
+        "  --simple-animation    spring bones, crossfades, no foot placement or body reach\n"
         "  --display <n>         open on display n (1 = first; default: the primary display)\n"
         "  --async-compute       run passes marked async on a second queue, if there is one\n"
         "  --no-async-compute    run every pass on the graphics queue\n"
@@ -277,6 +278,8 @@ try
             options.fixedTimestep = true;
         else if (arg == "--no-grass")
             options.noGrass = true;
+        else if (arg == "--simple-animation")
+            options.simpleAnimation = true;
         else if (arg == "--sun-elevation" and hasValue)
             options.sunElevation = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
