@@ -17,8 +17,7 @@ calculus and some probability; graphics concepts are introduced as needed.
 | 10 | [Rendering modes](10-rendering-modes.md) | Shading styles, debug views |
 | 11 | [Gameplay systems](11-gameplay.md) | Game loop, terrain, physics, movement, animation |
 | 12 | [Anti-aliasing and upscaling](12-anti-aliasing.md) | Jitter, motion vectors, render size, TAA with k-DOP clipping, DLSS and MetalFX |
-| 13 | [Making emotes](13-making-emotes.md) | Emote manifest, motion sources, contact sheets, motion checks |
-| 14 | [Editing models](14-editing-models.md) | Model report, model sheets, override files and variants, Blender editing |
+| 13 | [Emotes and models](13-emotes-and-models.md) | Emote manifest, motion sources, contact and model sheets, checks, override files, variants, Blender |
 
 Also: [glossary](glossary.md), [reference](reference.md) (constants, resources, shader list, how to
 extend, sources).

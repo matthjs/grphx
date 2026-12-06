@@ -14,14 +14,14 @@ controls.
 - Platforms: Windows (primary), macOS (MoltenVK), Linux. Never break the other platforms.
 - Libraries: SDL3, GLM, VMA, vk-bootstrap, Dear ImGui, Tracy, Jolt Physics, fastgltf, stb
 
-**Animations and emotes:** read `docs/engine/13-making-emotes.md` first. Emotes are data
+**Animations and emotes:** read `docs/engine/13-emotes-and-models.md` first. Emotes are data
 (`assets/motion/emotes.json`), not code. Check them with `grphx --emote <name> --contact-sheet
 <file.png>` (an image to look at) and `grphx --check-emote <name>` (a report). Add the contacts
 the check suggests (hands on the body, feet on the ground) so the emote fits every character's
 build, then run `grphx --check-model all` to see it on every character. Don't hand-write poses
 in C++.
 
-**Character models:** read `docs/engine/14-editing-models.md` first. Inspect a model with `grphx
+**Character models:** read `docs/engine/13-emotes-and-models.md` first. Inspect a model with `grphx
 --inspect-model <name>`, look at it with `grphx --character <name> --model-sheet <file.png>`,
 check it with `grphx --check-model <name>`, and change it with an override file (`<model>.json`,
 no code) or `tools/blender_vrm.py` (edits the file in Blender, headless).

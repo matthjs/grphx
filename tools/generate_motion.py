@@ -6,7 +6,7 @@ r"""Generate an emote from a text description with a local text-to-motion model 
 Each sample is written to assets/motion/<name>[ <n>].private.glb, and every clip of a .private.
 motion file is an emote in the game (no manifest entry needed while trying them out). Look at it
 with --contact-sheet, check it with --check-emote, and keep the best (see
-docs/engine/13-making-emotes.md).
+docs/engine/13-emotes-and-models.md).
 
 The model is MoMask (MIT licence, https://github.com/EricGuo5513/momask-codes), installed outside
 this repository by tools/setup_momask.sh (or point --momask at a checkout). It writes
@@ -55,7 +55,7 @@ def momask_python(momask):
         if candidate.exists():
             return candidate
     raise SystemExit(f"No Python environment in {momask / '.venv'}: set up MoMask first "
-                     "(docs/engine/13-making-emotes.md)")
+                     "(docs/engine/13-emotes-and-models.md)")
 
 
 def main():

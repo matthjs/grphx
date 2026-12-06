@@ -1,7 +1,7 @@
 # 11. Gameplay systems
 
-The non-rendering systems that produce what the renderer draws. Covers the game loop and its
-timing, terrain generation, levels, physics, player movement, and character animation.
+The non-rendering systems that produce what the renderer draws: the game loop and its timing,
+terrain and levels, physics, player movement, and character animation.
 
 ## 11.1 Game loop (`app.cpp`)
 
@@ -10,16 +10,15 @@ input → Player::update → World::applyWaterForces → Physics::step → Playe
       → camera → shader hot-reload check → FrameInput → Renderer::render
 ```
 
-**Frame pacing.** With vsync (waiting for the display's refresh before showing a frame), frames are
-displayed for whole refresh intervals $T$, but CPU wake-up times jitter. `FramePacer` rounds
-$\Delta t$ to multiples of $T$ and carries the rounding error into the next frame, which removes
-judder (uneven motion).
+**Frame pacing.** With vsync, frames are displayed for whole refresh intervals $T$, but CPU
+wake-up times jitter. `FramePacer` rounds the step to a multiple of $T$ and carries the rounding
+error into the next frame, which removes judder.
 
 **Smoothing** (`core/smoothing.hpp`). Easing towards a target uses
-$x \leftarrow \operatorname{mix}(x, x^*, 1 - e^{-k\Delta t})$, which is frame-rate independent: the
-exact solution of $\dot x = k(x^* - x)$ over $\Delta t$.
+$x \leftarrow \operatorname{mix}(x, x^*, 1 - e^{-k\Delta t})$, the exact solution of
+$\dot x = k(x^* - x)$ over $\Delta t$, so it is frame-rate independent.
 
-## 11.2 Terrain (`world/terrain.cpp`)
+## 11.2 Terrain and levels
 
 A 256² heightmap at 2 m spacing, generated in parallel:
 
@@ -28,107 +27,84 @@ h = h_{\text{tea hill}} + \big(18\cdot\text{fBm}_4(\mathbf{x}/260) + 0.4\cdot\te
 ```
 
 - **fBm** (fractal Brownian motion): $\sum_i g^i\,\text{noise}(\lambda^i\mathbf{x})$ with
-  $\lambda = 2$, $g = 0.5$, over Perlin noise (smooth gradient noise).
+  $\lambda = 2$, $g = 0.5$, over Perlin noise.
 - The tea hill is a Gaussian bump with a flat plateau; $s$ lowers nearby hills; the rim encloses
   the map.
-- The lake is a bowl with a noisy shoreline. The water level is set below the lowest surrounding
-  ground (it can't spill), and the bowl is blended into the hills with a smooth minimum (a min that
-  rounds the crease where the two surfaces meet).
+- The lake is a bowl with a noisy shoreline. Its water level is below the lowest surrounding
+  ground, and the bowl meets the hills with a smooth minimum that rounds the crease.
 
 The same heights feed rendering, physics, grass and water.
 
 **Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow and a
-parkour arena. Both are built at startup in one physics world, the arena 600 m east of the
-meadow and high above it, beyond its terrain, so travelling is a teleport, not a reload. Only the current level's
-objects are drawn, and the meadow's grass and lake are switched off elsewhere. The arena floats
-150 m up with nothing below: falling off the course (40 m down) starts it over. It is a course of
-plain blocks, one colour per move: steps 0.6 m higher each (jumps), platforms with 3, 5 and 7 m gaps (running and sprinting
-jumps), a block 3 m up (a vault, or a double jump), an 18 m gap beside a wall (wall run), a shaft
-between two walls up to a high block (wall jumps), a 15° ramp down (a slide that speeds up
-downhill), a lane of 1 m boxes, pillars over the void each 0.6 m higher (running jumps; a
-sprinting one overshoots), a two-tier climbing wall (ledges), two walls over the void, the second
-across from the end of the first (a wall run, a wall jump across, a second wall run), and a 10 m
-slide down to a finish arch. Off the start platform's right a very hard course runs over the
-void: beams 0.5 m wide, a sidestep apart; 1 m pillars 3.5 m apart (a running jump overshoots, so
-they take standing jumps); a 15 m gap (a sprinting jump covers about 11.5 m, a double jump near
-its top about 18); two walls to wall run along with a wall jump between them, then off the end into
-a tower's ledge; a shaft 2.6 m wide climbed by quick wall jumps to a ledge 6.5 m up; and a 10 m
-leap down to its finish. A fall starts over at the start; respawning on request (R) goes to the
-last gold pad (checkpoint) reached, until the level is left. Pillars, a practice wall along a gap and a two-tier climbing wall (ledges) branch
-off the start platform. The distances follow from the
-movement: a running jump covers about 6.5 m, a sprinting one about 10.5 m, so a platform after
-a sprinting jump is long enough to land and slow down.
+parkour arena. Both are built at startup in one physics world, the arena 600 m east and 150 m up,
+so travelling is a teleport, not a reload. Only the current level's objects are drawn, and the
+meadow's grass and lake are off elsewhere. The arena is a course of plain blocks, one colour per
+move: 0.6 m steps (jumps), 3/5/7 m platform gaps (running and sprinting jumps), a 3 m block
+(vault or double jump), an 18 m gap beside a wall (wall run), a shaft climbed by wall jumps, a
+15° ramp down (slide), a lane of 1 m boxes, pillars over the void, a two-tier climbing wall
+(ledges), two walls (wall run, wall jump across, wall run), and a 10 m slide to the finish. Off
+the start platform's right, a harder branch runs over the void: 0.5 m beams, 1 m pillars 3.5 m
+apart for standing jumps, a 15 m gap, wall-run walls with a wall jump between them, a 2.6 m shaft
+climbed by quick wall jumps, and a leap down. A fall 40 m restarts the course; R respawns at the
+last gold pad reached. A running jump covers about 6.5 m, a sprinting one about 10.5 m, a
+sprinting double jump about 18 m.
 
 ## 11.3 Physics
 
-Jolt Physics, a rigid-body physics library, with static and moving object layers. Bodies in the lake
-get Jolt's buoyancy impulse (Archimedes: upward force = weight of displaced water) plus linear and
+Jolt Physics, a rigid-body library, with static and moving object layers. Bodies in the lake get
+Jolt's buoyancy impulse (Archimedes: upward force = weight of displaced water) plus linear and
 angular drag.
 
 ## 11.4 Player (`game/player.*`)
 
-A Jolt `CharacterVirtual`: a kinematic capsule (a cylinder with rounded ends, moved by code rather
-than by forces), for precise control of feel. All parameters are tunable in dev mode.
+A Jolt `CharacterVirtual`: a kinematic capsule (a cylinder with rounded ends, moved by code
+rather than forces) for precise control of feel. All parameters are tunable in dev mode.
 
 - **Ground:** speed and direction are smoothed separately, so turning preserves speed; excess
   speed decays slowly.
-- **Slide:** gravity projected onto the slope accelerates the slide, with low friction; steering
-  only rotates the velocity.
+- **Slide:** gravity projected onto the slope accelerates it with low friction; steering only
+  rotates the velocity.
 - **Air:** steering never reduces speed.
-- **Jump:** higher gravity when falling, lower near the apex while held, early release cuts the
-  jump, coyote time (jumping is still allowed briefly after leaving a ledge), jump
-  buffering (a jump pressed just before landing still happens), double jump.
-- **Walls:** wall run (reduced gravity), wall jump, wall slide, detected by ray casts (finding where
-  a line first hits geometry).
-- **Ledges:** in the air, moving towards a wall, a ray cast down just beyond the capsule finds a
-  top within the hands' reach, a horizontal one just below it finds the wall's face (the edge
-  and the way it faces), and an upward one checks there is room to stand. A top up to 1.2 m above
-  the feet is vaulted onto (mantled); a higher one is hung from, with the feet 92% of the shown
-  character's overhead reach (shoulder height plus arm length) below the top. Climbing
-  moves the capsule along a scripted path, up first and then over the edge, without collision.
-  Shimmying probes for the ledge a body's width ahead, so it stops where the ledge ends. The
-  hands move hand over hand: each grips a fixed point on the edge until it lags too far behind
-  its place, then lifts and moves there in an arc, the leading hand first and never both at once.
-  The body moves faster while both hands hold and swings under the holding hand. No clip
-  has hands on a ledge, so two-bone IK (inverse kinematics: the elbow placed by the law of
-  cosines, bent towards a pole) puts them on the edge over the jump pose. The IK runs on the
-  shown character itself, with its own arm lengths and the grips' positions in its skeleton
-  space, so a shorter-armed character reaches the same grips without straightening; the elbows
-  hang down close to the body and tuck in as the shoulders come over the hands to climb.
+- **Jump:** stronger gravity while falling, weaker near the apex while held; early release cuts
+  the jump; coyote time, jump buffering, double jump.
+- **Walls:** wall run (reduced gravity), wall jump, wall slide, found by ray casts.
+- **Ledges:** in the air, moving towards a wall, a downward ray just past the capsule finds a top
+  within the hands' reach, a horizontal ray below it finds the wall's face, and an upward ray
+  checks room to stand. A top up to 1.2 m above the feet is vaulted onto; a higher one is hung
+  from, feet 92% of the character's overhead reach below the top. Climbing follows a scripted
+  path, up and then over, without collision. Shimmying probes a body's width ahead, so it stops
+  where the ledge ends. Hands move one at a time to fixed grips; the body swings under the
+  holding hand. Two-bone IK puts the hands on the edge over the jump pose, using the shown
+  character's own arm lengths and the grips in its skeleton space.
 
-**Camera:** an orbit camera (circling the player at a distance) with collision (ray cast); full
-zoom-in becomes first person. The field of view (FOV) widens with speed. Its height follows
-smoothly, so after a respawn or travelling to a level it starts 12 m above the player and comes
-down onto them rather than rising from where it was.
+**Camera:** an orbit camera with collision (ray cast); full zoom-in becomes first person. The
+field of view widens with speed, and its height follows smoothly, so after a respawn or level
+change it descends onto the player instead of rising from where it was.
 
-**Emotes** (`anim/emote_manifest.*`, `game/emote_wheel.*`): holding B opens a wheel of 8 emotes
-a page (the scroll wheel turns pages); the mouse aims at one (it steers the wheel, not the camera,
-while open) and releasing B or clicking plays it; number keys pick one directly, Esc cancels. The
-emotes are listed in `assets/motion/emotes.json` (see [chapter 13](13-making-emotes.md) for how to
-add one). Each is a clip baked onto the mannequin at startup and blended over the motion-matched
-pose with its own weight, fading in and out; moving, jumping or sliding ends it. One-shot emotes
-end, hold their last pose, or continue with another emote. The talking emote also drives the
-mouth: the VRM's "aa" expression, baked like blink and relaxed as a per-vertex offset, opens with
-a syllable rhythm (a cosine with a wobbling phase) gated by slower phrase pauses, and the face
-relaxes into a slight smile.
+**Emotes** (`anim/emote_manifest.*`, `game/emote_wheel.*`): holding B opens a wheel of eight
+emotes a page (the scroll wheel turns pages). The mouse aims at one (it steers the wheel, not the
+camera, while open), and releasing B or clicking plays it; number keys pick one directly, Esc
+cancels. The emotes are listed in `assets/motion/emotes.json` (see
+[chapter 13](13-emotes-and-models.md) for how to add one). Each is a clip baked onto the mannequin
+at startup and blended over the locomotion pose with its own weight, fading in and out; moving,
+jumping or sliding ends it. One-shots end, hold their last pose, or continue with another emote.
+The talking emote drives the mouth: the VRM "aa" expression opens with a syllable rhythm gated by
+slower phrase pauses, and the face relaxes into a slight smile.
 
-The moonwalk is made procedurally (`moonwalkPose` in `anim/mannequin.cpp`), as the motion
-library has none. Each foot spends half the cycle flat, sliding back under the body, and half on
-its toes; the heel pops up and drops at the switches. The toe foot's ball stays planted while the
-body glides back over it, so relative to the hips it moves forward at the glide speed, and the
-flat foot slides back at the same speed relative to the hips (twice that over the ground): with a
-reach of ±r per foot and a cycle of T seconds, the glide is v = 4r / T. The clip stores v as its
-speed and the player moves backwards at it while the emote plays, without turning to face that
-way.
+The moonwalk is procedural (`moonwalkPose` in `anim/mannequin.cpp`), as the motion library has
+none. Each foot spends half the cycle flat, sliding back under the body, and half on its toes;
+the heel pops up and drops at the switches. The toe foot's ball stays planted while the body
+glides back over it, so with a reach of ±r per foot and a cycle of T seconds the glide is
+v = 4r / T. The clip stores v as its speed, and the player moves backwards at it while the emote
+plays without turning to face that way.
 
 ## 11.5 Animation (`anim/`)
 
 **Skeleton:** a joint hierarchy; global transforms are products of local ones down the tree.
-Rotations are **quaternions**, interpolated with **slerp** (constant angular velocity).
+Rotations are quaternions, interpolated with slerp.
 
-**Linear blend skinning:** each vertex has up to 4 joints with weights summing to 1. With skinning
-matrices $S_j = G_j B_j^{-1}$ (current global transform times the inverse
-bind pose, the pose the mesh was modelled in):
+**Linear blend skinning:** each vertex has up to 4 joints with weights summing to 1. With
+skinning matrices $S_j = G_j B_j^{-1}$ (current global times inverse bind):
 
 ```math
 \mathbf{p}' = \Big(\sum_{i=1}^4 w_i S_{j_i}\Big)\mathbf{p}
@@ -136,75 +112,65 @@ bind pose, the pose the mesh was modelled in):
 
 The CPU computes the $S_j$; the vertex shader applies them (`skinned.slang`).
 
-**Gaits:** the walk, jog and run come from motion capture-style clips with root motion. When
-they are baked onto the mannequin, the travel per second of each loop is kept as the clip's
-speed $v_i$ and the root motion itself is removed, so the clip plays in place. All gaits start
-at the same foot event and share one phase $\phi \in [0, 1)$. At ground speed $v$ the two gaits
-around it are blended with $t = (v - v_i)/(v_{i+1} - v_i)$. One cycle covers a stride
-$s = \operatorname{mix}(v_i T_i, v_{i+1} T_{i+1}, t)$ ($T$ the clip duration), so the phase
-advances by
+**Gaits:** walk, jog and run come from mocap-style clips with root motion. Baking onto the
+mannequin keeps each loop's travel per second as the clip's speed $v_i$ and removes the root
+motion, so the clip plays in place. All gaits share one phase $\phi \in [0, 1)$. At ground speed
+$v$ the two gaits around it blend with $t = (v - v_i)/(v_{i+1} - v_i)$; one cycle covers a stride
+$s = \operatorname{mix}(v_i T_i, v_{i+1} T_{i+1}, t)$, so
 
 ```math
 \Delta\phi = \frac{v\,\Delta t}{s}
 ```
 
 and a planted foot moves back exactly as fast as the ground passes: no foot sliding. The $v_i$
-are measured on the character shown (its legs differ from the mannequin's), from its planted
-feet. Below the slowest gait the steps also shorten, then the blend fades into the idle. Beyond
-the fastest, stride warping makes the strides up to 1.4 times longer, $s' = s \cdot
-\min((v/v_n)^{0.6}, 1.4)$, so the legs don't cycle ever faster. The source idle stands in a wide,
-staggered ready stance; the bake turns each leg at the hip to bring the feet closer under the
-body.
+are measured on the shown character from its planted feet. Below the slowest gait the steps also
+shorten, then the gait fades into the idle. In Experimental, stride warping above the fastest gait
+lengthens strides up to 1.4 times, $s' = s \cdot \min((v/v_n)^{0.6}, 1.4)$, so the legs do not
+cycle ever faster. The source idle stands in a wide ready stance; the bake brings the feet closer
+under the body.
 
-**Blending:** the gaits by speed, then towards jump and slide poses; slerp per joint. In first
-person, moving sideways or backwards switches to motion matching over the gait cycles.
+**Blending:** gaits by speed, then towards jump and slide poses, slerp per joint. In first person,
+moving sideways or backwards switches to motion matching over the gait cycles.
+
+**Pose methods** (`AnimationMethods`, Player panel): **Simple** crossfades between poses.
+**Experimental** replaces the crossfades with inertialization (switching at full weight and
+decaying the difference with a critically damped spring), lets the hips and spine reach emote
+contacts, and adds stride warping. Terrain foot placement and locking (ground raycasts, two-bone
+IK, world-space foot pinning) are implemented but off by default; enable them under *Customize
+animation methods*.
 
 **Retargeting** (`retarget.cpp`): the procedural mannequin's animations drive any humanoid
-(glTF/VRM: 3D model formats; VRM is glTF for avatars) character. Each bone copies the source bone's
-rotation relative to its rest pose, in model space. This handles different proportions, rest poses
-(A- vs T-pose) and bone orientations; hip translation is scaled by the ratio of hip heights.
-Copied rotations don't know the body's build: relaxed arms that clear a broad torso stick out
-from a slim one. So each target arm is measured once: the smallest sideways angle at which it
-hangs clear of its own torso, hips and clothes. The difference with the source's relaxed arm is
-added while the arm hangs, fading out as it is raised. Some motion sets also keep the relaxed
-upper arm pulled back behind the torso; the source's idle arm angle measures by how much, and
-the whole arm swing is turned forward by that amount, about the torso's sideways axis.
+character. Each bone copies the source bone's rotation relative to its rest pose, in model space,
+which handles different proportions, A- versus T-pose and bone orientations; hip translation
+scales with the ratio of hip heights. Relaxed arms are measured once: the smallest sideways angle
+at which each target arm hangs clear of its own torso, hips and clothes, then the difference from
+the source's relaxed arm is added while the arm hangs and fades as it rises. Source-idle arms
+pulled back behind the torso are turned forward by the measured amount.
 
-**Spring bones** (`spring_bones.cpp`): VRM hair and garments are chains of bones whose tails
-follow Verlet integration and are pushed out of sphere and capsule colliders. Garments are often
-modelled overlapping their colliders, which would push them outward even standing still. Each
-joint therefore keeps the overlap it has in the rest pose, and is only pushed beyond it. Leg
-colliders are the exception: a leg stepping into the garment must still push it aside.
-Garments test only the tail, as the VRM spec does; hair also tests along the bone, so strands
-can't slip between colliders. Long hair often has only head colliders, so capsules are fitted to the
-upper body over the clothes (bust, collar, sleeves) and added to the hair; the same rest-pose
-calibration lets hair that was authored lying against the back stay there. A fast arm would push a
-strand it sweeps through out within one step, a visible snap; as in a physics engine's
-depenetration speed limit, hair is pushed aside at most 1 m/s and the rest follows over the
-next steps.
+**Spring bones** (`spring_bones.cpp`): VRM hair and garment chains have tails that follow Verlet
+integration and are pushed out of sphere and capsule colliders. A garment modelled overlapping
+its colliders keeps that overlap in the rest pose and is only pushed beyond it; legs still push
+it aside when they step into it. Garments test only the tail, as the VRM spec does; hair also
+tests along the bone, so strands cannot slip between colliders. Hair colliders are fitted to the
+upper body over the clothes, and the same rest-pose calibration lets hair lying against the back
+stay there. Hair is depenetrated at most 1 m/s, so a fast arm does not snap a strand out in one
+step.
 
-**Garment layers** (`anim/garment_layers.cpp`): a garment modelled in layers, such as a robe over a
-dress, often weights each layer to different spring chains. The chains swing on their own, so the
-inner layer passes through the outer one when running. At load, each simulated vertex of an inner
-layer that lies behind another layer of the same mesh takes the skin weights of the nearest vertex
-over it: fully within 8 cm, blending back to its own weights by 15 cm.
-
-**Garment motion** (`anim/spring_bones.*`): the Player panel uses the VRM springs in both
-animation presets. The bone- and mesh-cloth simulation methods were removed; the Garments
-menu and `--garments` option remain so a replacement can be added later, and they all fall
-back to the springs.
+**Garment layers** (`anim/garment_layers.cpp`): layers of one mesh often weight to different
+spring chains, which then swing independently and pass through each other. At load, a simulated
+vertex of an inner layer that lies behind another layer takes the nearest outer vertex's skin
+weights: fully within 8 cm, blending back to its own by 15 cm. Garments are animated by the VRM
+springs; the bone- and mesh-cloth solvers were removed, and the Garments menu and `--garments`
+option remain for a future method but only offer the springs.
 [Animation module notes](../../src/anim/README.md#garment-animation)
 
-Clothing over soft tissue the spring bones move (chest, hips) also takes the skin's weights for
-those bones, from the skin triangle under each garment vertex (barycentric, fully within 6 cm,
-fading out by 15 cm). Tight clothing then jiggles with the body instead of the body passing
-through it.
+Clothing over soft tissue the springs move (chest, hips) also takes the skin's weights for those
+bones, from the skin triangle under each vertex (barycentric, fully within 6 cm, fading out by
+15 cm), so tight clothing jiggles with the body instead of the body passing through it.
 
-**Soft tissue size** (`anim/soft_tissue_shape.cpp`): the Player panel’s **Upper** and
-**Lower** sliders weigh the size morph by `s - 1`. The bones still handle secondary motion.
-Morphs follow smoothed tissue weights and use the weighted outfit surface if the body geometry
-under it was removed. Models without tissue weights use a local skin shape fitted around the
-humanoid joints when there is enough surface on both sides. Nearby layers follow that change
-and are fitted at the slider endpoints.
-The shader applies the bind-space offsets in colour, shadows and motion vectors. Use
-`--upper-size` and `--lower-size` to reproduce a setting in a model sheet.
+**Soft tissue size** (`anim/soft_tissue_shape.cpp`): the Player panel's **Upper** and **Lower**
+sliders weigh the size morph by `s - 1`. Morphs follow smoothed tissue weights and use the
+weighted outfit surface when covered body geometry is absent; models without tissue weights use
+a local skin shape fitted around the humanoid joints. Nearby layers follow the change and are
+fitted at the slider endpoints. The shader applies the bind-space offsets in colour, shadows and
+motion vectors. Use `--upper-size` and `--lower-size` to reproduce a setting in a sheet.

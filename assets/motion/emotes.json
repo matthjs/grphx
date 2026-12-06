@@ -1,5 +1,5 @@
 {
-    "comment": "The emotes in the emote wheel, in order. See docs/engine/13-making-emotes.md for every key.",
+    "comment": "The emotes in the emote wheel, in order. See docs/engine/13-emotes-and-models.md for every key.",
     "emotes": [
         {
             "name": "Talk",

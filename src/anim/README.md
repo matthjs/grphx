@@ -5,8 +5,8 @@ any build, loads and fits character models, and provides the command-line checks
 result. It owns model loading, retargeting, emote fitting, skin and garment binding, soft tissue,
 spring bones, motion matching and the reports.
 
-Before changing emote data or motion, read `docs/engine/13-making-emotes.md`; before changing a
-model or its overrides, read `docs/engine/14-editing-models.md`. `AGENTS.md` has the code style.
+Before changing emote data, motion, a model or its overrides, read
+`docs/engine/13-emotes-and-models.md`. `AGENTS.md` has the code style.
 
 ## The one rule
 

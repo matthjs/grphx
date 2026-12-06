@@ -28,7 +28,7 @@ prints the chains it kept. A .glb export drops the VRM data, including them.
 Needs Blender 4.2 or later with the VRM add-on ("VRM format" on extensions.blender.org, MIT). The
 tool looks for Blender in BLENDER, on PATH, and in the usual install folders. For a change that
 only needs to happen in the game (hide a mesh, recolour, swap a texture, scale a bone, tune hair),
-prefer the model's override file, which leaves the model untouched (docs/engine/14-editing-models.md).
+prefer the model's override file, which leaves the model untouched (docs/engine/13-emotes-and-models.md).
 """
 
 import argparse
