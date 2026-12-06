@@ -74,23 +74,31 @@ target `Pose` comes out.
 
 1. Sample `d_model` (the mannequin) and blend the gaits by horizontal speed.
 2. Overlay motion matching when the character faces the camera and moves sideways or backwards.
-3. Blend the emote in and out (`playEmote`, `blendEmote`).
+3. Switch the emote in or out at full weight (`playEmote`, `blendEmote`).
 4. Overlay jump, landing and slide.
 5. Add turn lean and gaze.
 6. `poseCharacter(...)`.
-7. `reachForLedge` and `updateLegTissue`.
-8. `SpringBones::update`.
-9. `computePalette` into the GPU joint buffer.
-10. `ClothSim::update` and `writeJoints`: the proxy matrices are appended after the model's
-    joints, and the mesh's loose garment vertices reference them.
+7. `inertialize`: when the emote in the pose changed, the `Inertializer` decays the difference
+   from the last shown pose (see Inertialization below).
+8. `plantFeet`: foot placement on uneven ground.
+9. `reachForLedge` and `updateLegTissue`.
+10. `SpringBones::update`.
+11. `computePalette` into the GPU joint buffer.
+12. `ClothSim::update` (with the character's placement and the frame time, for swing) and
+    `writeJoints`: the proxy matrices are appended after the model's joints, and the mesh's loose
+    garment vertices reference them.
+
+All of it runs on the CPU: a few dozen bones per character cost microseconds, and the GPU only
+skins with the palette.
 
 The order inside `poseCharacter` matters:
 
 - `Retarget::apply` builds the target pose starting from the target's rest pose.
 - Outfit clearance (`clearOutfit`) runs **here**, before the emote contacts.
 - If an emote is playing, `activeContacts` selects the contacts and their faded weights.
-  `EmoteFit::apply` applies the character's tweak, kneels the hips for shin contacts, then fits
-  legs before hands (a hand may rest on a leg).
+  `EmoteFit::apply` applies the character's tweak, kneels the hips for shin contacts, fits the
+  legs, separates the arms from the head, then places the hands with `reachWithBody` (a hand may
+  rest on a leg).
 - The mannequin itself is posed with a null `EmoteFit`. It needs no fitting because the emote was
   authored on it.
 
@@ -158,9 +166,36 @@ use `restOnGround`, which raises the actual lowest surface point (sampled past t
 ground in six passes. A shin contact first lowers or raises the hips so the knees reach, bending
 the spine so the shoulders stay put. `Player::reachForLedge` uses the same IK for ledges.
 
-After the contacts, `separateHeadAndArms` turns an upper arm away from the head when the pose
+Before the hands, `separateHeadAndArms` turns an upper arm away from the head when the pose
 crowds them, using the head and arm parts from `BodyShape` as a sphere and a capsule. It only acts
-on overlap, so ordinary emotes are unchanged.
+on overlap, so ordinary emotes are unchanged. It must run before the hands: turning an arm moves
+its hand, and in a floor pose (the head between the hands) that pushed a placed hand into the
+ground.
+
+`reachWithBody` is the full-body step: it places the hands, measures how far each hand and foot
+fell short of its goal, then moves the hips by the feet's average shortfall and turns the spine
+bones so each shoulder moves towards its hand's goal, and places the limbs again (three rounds,
+each capped at 10 cm of hips and 10 degrees per spine bone). A build whose arms are too short for
+the source pose bends towards the floor instead of leaving its hands in the air. A hand resting
+on the ground is re-measured after the arm bends, and `turnToGround` turns it so the fingers stay
+out of the floor (a bent elbow pitches the hand).
+
+## Inertialization (`inertializer.*`)
+
+Switching between animations blends nothing: the new pose plays at full weight from its first
+frame, and the `Inertializer` adds the difference from the last shown pose per node (rotation as
+a scaled angle-axis, and translation), with that pose's rate of change, and decays it with a
+critically damped spring (Holden's exact form, so a long frame cannot overshoot). Emote switches
+use a 0.12 s half-life; motion matching uses one for its switches between gait cycles.
+`Player::emoteSettled` waits for both the emote and the switch, for the contact sheet.
+
+## Foot placement (`Player::plantFeet`)
+
+Each frame a ray finds the static ground under each ankle, relative to the capsule's ground. The
+hips drop by the lower foot's offset, each leg reaches its own ground with two-bone IK, and a
+planted foot (the animation puts its ankle near the ground) tilts towards the ground's normal,
+up to about 30 degrees. Offsets and normals are smoothed, and the whole step fades out in the
+air, sliding, wall runs and ledge moves.
 
 Adding a contact target means adding its name to `kContactTargets` (`emote_manifest.hpp`) and its
 next bone to `nextBone` (`emote_fit.cpp`); `BodyShape` measures it from the bone names
@@ -216,10 +251,17 @@ collision displacement. It therefore turns with the body like the authored garme
 correction is only what a leg or the floor added. `--check-pose` prints the proxy and binding
 counts, binding error and any proxies left in the body.
 
-The cloth is correction, not free simulation: there is no gravity or inertia. A free PBD sheet
-with a pinned waist collapses into a puddle when nothing gives it bending stiffness, and it also
-loses the outfit's authored silhouette. Keeping the skinned shape as the goal is stable and shows
-no change at rest.
+With time passing (`dt` above zero) the points also swing: each keeps its world position from the
+last two steps (Verlet), keeps its momentum and falls, and a spring pulls it back to its skinned
+goal, stiff at the garment's top and soft at the hem (`Proxy::freedom`, 0 at the waist to 1 at
+0.6 m below it), with a tether of 10 cm at the hem. Momentum lives in world space, so turning and
+stopping swing the hem. With `dt` zero the points take the skinned shape exactly, as before. The
+game passes its frame time and the character's placement; the checks pass their step with the
+character in place, so they see the same solve.
+
+The skinned goal is what keeps it stable: a free PBD sheet with a pinned waist collapses into a
+puddle when nothing gives it bending stiffness, and it also loses the outfit's authored
+silhouette. Do not remove the goal spring or the tether.
 
 The upper garment keeps its own weights: a coarse proxy pinned at the shoulders moves worse than
 the authored bodice, which follows the arms. Fitted clothing (within 3 cm of the skin) is left to
@@ -227,8 +269,13 @@ the skin weight transfer.
 
 ## Motion matching and checks
 
-- `motion_matching.*` searches the shared gait cycles for a frame matching the feet and the
-  requested travel when the character faces the camera. It owns its transition blend and history.
+- `motion_matching.*` searches the gait cycles and standing every 0.1 s for the frame whose
+  features best continue the motion when the character faces the camera: the feet's positions
+  and velocities and the path (the velocity now, in 0.25 s and in 0.5 s, from the current travel
+  towards the input). Each feature group is divided by its spread over the frames and weighted,
+  as in Clavet's and Holden's motion matching. Switches to another clip are inertialized. The
+  database is small (six cycles and standing, no starts, stops or turns), which is why it only
+  drives sideways and backwards movement; more capture is what would let it drive everything.
 - `motion_check.*`: `--check-emote`. `checkMotion` judges baked clips for sliding feet, ground and
   body penetration, backwards knees, balance, snaps and loop pops. `suggestContacts` proposes
   manifest contacts from the motion.
@@ -293,8 +340,9 @@ grphx --validation --autopilot --frames 600 --display 2
   A contact outside its interval must not move the pose.
 - `LimbSurface::keepExtremes` must keep the lowest surface point. A stride-based reduction
   dropped it and made limbs float.
-- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth is a
-  position correction solved once per rendered frame from the pose, so it has no rate to pump.
+- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth swings
+  with the frame time (capped at 1/30 s); it is held to its skinned goal, so a long frame cannot
+  throw it far.
 - `ClothSim::update` and `ClothRig::writeJoints` must not read `model.mesh` at runtime: the game
   releases the CPU mesh after upload. `ClothRig` copies each proxy's representative joints,
   weights and bind position while the model loads for exactly this reason. A pin or goal built

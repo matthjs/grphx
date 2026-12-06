@@ -129,22 +129,44 @@ regression is visible in numbers.
   clearance, coat splay) were **not** re-run here. The cloth proxy and corrections are built for
   it but need that emote to confirm.
 
+## Added on 2026-12-06 (macOS)
+
+- **Inertialization** (`anim/inertializer.*`): emotes switch at full weight; the difference from
+  the last shown pose decays with a critically damped spring. Motion matching uses it too.
+- **Foot placement** (`Player::plantFeet`): feet on slopes and steps, hips drop for the lower foot.
+- **Full-body reach** (`EmoteFit::reachWithBody`): hips and spine move for contacts a limb cannot
+  reach. Head/arm separation now runs before the hands (it pushed a floor-pose hand into the
+  ground), and hands on the ground are turned so the fingers stay out of it (`turnToGround`).
+- **Swinging cloth**: the proxy keeps momentum and falls, held by a goal spring (stiff at the
+  waist, soft at the hem) and a 10 cm tether. `dt = 0` gives the old static solve.
+- **Motion matching**: normalized feet, foot-velocity and trajectory features over the gait
+  cycles plus standing, inertialized switches.
+- **A private floor-pose test emote** on this machine (`assets/motion/puppy_pose.private.*`,
+  `emotes.private.json`): extended puppy pose, generated from keyframes by the `.py` next to it.
+  On the private clothed test model, both hands rest within 1 cm of the floor through the whole pose.
+- Recording: `--record <folder>`, `--no-grass`, `--camera-pitch`, `--camera-pan x,y`.
+
+Verified: no warnings, clang-tidy clean on the changed files, `--validation --autopilot --frames
+900` exit 0; Sit/Sitting on the clothed test model unchanged (`--pose-compare`); `--check-emote all` unchanged
+(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 17
+problems, the same kinds as before plus the puppy pose's skirt seam, skirt in the ground and two
+hair-in-collider findings.
+
 ## Still to do, in priority order
 
-1. **Re-run the floor pose** with the private emote and overrides on the Windows machine, and
-   re-baseline the ground clearance and coat/dress numbers. That is the missing validation for
-   the cloth proxy and the head/arm correction.
-2. **Pose-driven corrective shapes** for deep hip and knee bends on the body and fitted clothing.
-   They are the remaining fix for hip-crease vertices, coat/dress creases and body-on-body
-   crowds; the cloth proxy only covers loose lower garments.
-3. **Extend cloth above the waist** only with a weight fade at the boundary. Today the bodice
-   keeps its authored weights because a hard proxy/skinning boundary tears the mesh.
-4. **Reduce the remaining skirt seam stretch and ground hem.** `--check-model` now flags a few
-   seam edges at 7–10 cm and 8–9 cm of skirt below the ground in Slide/Sitting, limited by the
-   3 cm proxy. More or better-linked proxies, a render-vertex smoothing pass, or a ground
-   projection of the bound render vertices are the options.
-5. Keep running `grphx --check-model all` and `--check-emote all`; the model check is now the
-   cloth regression net too (the checks run the same solve).
+1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
+   the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
+2. **Floor poses and the coat**: in the puppy pose the test model's coat flaps spread 36 cm on the floor,
+   because the skinned goal itself is spread; the 10 cm tether cannot pull it in. Options: a
+   gravity-dominated mode (longer tether, more bending links) when the hips are low, or a
+   per-emote cloth override.
+3. **Reduce skirt seam stretch and ground hem** (3 cm proxy limit; up to 14 cm stretch in the
+   puppy pose, 8 cm below the ground in the hold).
+4. **Extend cloth above the waist** only with a weight fade at the boundary.
+5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
+   drives all locomotion; today it only handles sideways and backwards in first person.
+6. Re-run the original private floor pose on the Windows machine.
+7. Keep running `--check-model all` and `--check-emote all`.
 
 ## Notes and gotchas
 
