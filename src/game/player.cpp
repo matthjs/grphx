@@ -17,7 +17,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 namespace grphx
 {
@@ -1195,15 +1194,29 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         return;
     std::vector<glm::mat4> nodes;
     computeNodeTransforms(model, pose, nodes);
-    std::array<float, 2> lift{};      // the animation's ankle height above the capsule's ground
-    std::array<glm::vec3, 2> slide{}; // in the world: from the animated ankle to its lock
+    // The ground under a point, in the world (the capsule's own ground when nothing is hit).
+    auto const groundAt = [&](glm::vec3 point)
+    {
+        std::optional<RayHit> const hit = d_physics.raycastStatic(
+            {point.x, ground + kFootProbe, point.z}, {point.x, ground - kFootProbe, point.z});
+        return hit ? hit->point.y : ground;
+    };
+    std::array<float, 2> lift{};          // the animation's ankle height above the ground under it
+    std::array<glm::vec3, 2> slide{};     // in the world: from the animated ankle to its lock
+    std::array<glm::vec3, 2> ballWorld{}; // the animated ball, in the world, before the IK
+    std::array<int, 2> ballNodes{-1, -1};
     for (size_t side = 0; side != 2; ++side)
     {
         glm::vec3 const ankle(world * nodes[static_cast<size_t>(legs[side][2])][3]);
-        lift[side] = ankle.y - ground;
         int const ballNode = d_balls[side] >= 0 ? d_balls[side] : legs[side][2];
         glm::vec3 const ball(world * nodes[static_cast<size_t>(ballNode)][3]);
-        slide[side] = lockFoot(side, ball, ball.y - ground, weight, gaitPlanted(side), dt);
+        ballWorld[side] = ball;
+        ballNodes[side] = ballNode;
+        // The foot's own ground, not the capsule's: a foot standing on a step is not lifted
+        // above its ground, so its lock and tilt must still engage there.
+        float const footGround = std::max(groundAt(ankle), groundAt(ball));
+        lift[side] = ankle.y - footGround;
+        slide[side] = lockFoot(side, ball, ball.y - footGround, weight, gaitPlanted(side), dt);
         // The ground under the heel and under the ball, where the foot is shown (its lock): the
         // foot rests on the higher, so on a step's edge it stands on the step instead of in it,
         // and lies along both.
@@ -1225,8 +1238,14 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
     if (std::abs(d_footOffset[0]) + std::abs(d_footOffset[1]) < 1e-3f and weight <= 0.0f and
         d_footLock[0].weight <= 0.0f and d_footLock[1].weight <= 0.0f)
         return;
-    // The hips drop for the lower foot; the higher one bends its knee to its ground.
-    float const drop = std::min({d_footOffset[0], d_footOffset[1], 0.0f});
+    // The hips drop for the lower foot; the higher one bends its knee to its ground. Only a
+    // foot that is on its ground sets the body's height: a swinging foot over a dip would
+    // otherwise pull the whole body down with it.
+    std::array<float, 2> grounded{};
+    for (size_t side = 0; side != 2; ++side)
+        grounded[side] = 1.0f - glm::smoothstep(0.1f, 0.35f, lift[side]);
+    float const drop =
+        std::min({d_footOffset[0] * grounded[0], d_footOffset[1] * grounded[1], 0.0f});
     lowerHips(pose, model, -drop);
     for (size_t side = 0; side != 2; ++side)
     {
@@ -1238,7 +1257,7 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         if (glm::dot(raise, raise) > 1e-10f)
             reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f, kLegSoftness);
         // A foot on the ground lies along it; a lifted one keeps the animation's angle.
-        float const planted = weight * (1.0f - glm::smoothstep(0.05f, 0.2f, lift[side]));
+        float const planted = weight * grounded[side];
         if (planted <= 0.0f)
             continue;
         glm::quat turn =
@@ -1248,6 +1267,22 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
             turn = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), turn, kMaxFootTilt / angle);
         computeNodeTransforms(model, pose, nodes);
         turnNode(pose, nodes, foot, turn, planted);
+        // The tilt turns the foot about the ankle, which moves a locked ball. The lock is on
+        // the ball, so solve the leg once more for the ball rather than the ankle.
+        computeNodeTransforms(model, pose, nodes);
+        glm::vec3 const shownBall(world * nodes[static_cast<size_t>(ballNodes[side])][3]);
+        glm::vec3 const wantedBall =
+            ballWorld[side] + glm::vec3(0.0f, d_footOffset[side], 0.0f) + slide[side];
+        glm::vec3 const error = toSkeleton * (wantedBall - shownBall);
+        if (glm::dot(error, error) > 1e-6f)
+            reachLimb(
+                pose,
+                model,
+                legs[side],
+                glm::vec3(nodes[static_cast<size_t>(foot)][3]) + error,
+                std::nullopt,
+                planted,
+                kLegSoftness);
     }
 }
 

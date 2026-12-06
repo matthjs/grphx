@@ -36,9 +36,10 @@ struct PlayerInput
 struct AnimationMethods
 {
     bool inertialization = true; // emote switches; off: a crossfade
-    bool footPlacement = true;   // feet on uneven ground, held where they landed
-    bool bodyReach = true;       // hips and spine move for emote contacts a limb cannot reach
-    bool strideWarping = true;   // longer or shorter steps for the speed; off: faster legs
+    bool footPlacement = false;  // feet on uneven ground, held where they landed (still a little
+                                // unsteady on slopes; switch on under Customize)
+    bool bodyReach = true;     // hips and spine move for emote contacts a limb cannot reach
+    bool strideWarping = true; // longer or shorter steps for the speed; off: faster legs
 
     static AnimationMethods simple() { return {false, false, false, false}; }
     bool operator==(AnimationMethods const &) const = default;

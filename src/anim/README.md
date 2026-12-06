@@ -195,7 +195,8 @@ for the contact sheet.
 
 ## Foot placement (`Player::plantFeet`)
 
-Each frame rays find the static ground under each heel (ankle) and ball (toes joint), where the
+Off by default; on when Foot placement is checked under Customize animation methods. Each frame
+rays find the static ground under each heel (ankle) and ball (toes joint), where the
 foot is shown (its lock), relative to the capsule's ground; the foot rests on the higher, so on a
 step's edge it stands on the step. The hips drop by the lower foot's offset, each leg reaches its
 own ground with two-bone IK (soft near full extension, so the knee doesn't snap straight), and a
@@ -262,8 +263,9 @@ point mass instead. Call `reset()` on teleport or an appearance change.
 ## Garment animation
 
 **Simple** uses crossfades and the mannequin's gait speeds. **Experimental** enables
-inertialized transitions, terrain foot placement and locking, body reach for emote contacts,
-and stride warping. Both default to VRM garment springs.
+inertialized transitions, body reach for emote contacts and stride warping. Terrain foot
+placement and locking are off by default (they are still a little unsteady on slopes) and can
+be switched on under Customize animation methods. Both default to VRM garment springs.
 
 The Player panel's **Garments** control and `--garments` option still select a method, but the
 bone- and mesh-cloth simulations were removed: every choice uses the VRM springs. The enum and
