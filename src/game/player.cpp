@@ -38,7 +38,7 @@ constexpr float kEmoteHalfLife = 0.12f;   // seconds: how fast a switch into or 
 constexpr float kFootProbe = 0.5f;        // metres above and below the capsule's ground probed
 constexpr float kMaxFootOffset = 0.4f;    // the most a foot rises or the hips drop
 constexpr float kMaxFootTilt = 0.5f;      // radians a planted foot tilts towards the ground
-constexpr float kClothSettle = 1.5f;      // seconds a cut lets the garment hang before it is shown
+constexpr float kSecondarySettle = 1.5f;  // seconds a cut lets hair and garments settle
 constexpr float kLockHeight = 0.14f;      // metres: an ankle lower than this may be planted
 constexpr float kLockSpeed = 0.7f;        // metres per second: a planted ankle moves slower
 constexpr float kMaxLockSlide = 0.22f;    // metres a lock may hold a foot from the animation's
@@ -854,18 +854,16 @@ void Player::animate(float dt)
     plantFeet(pose, *d_shown, dt);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
-    GarmentMotion const garments = d_tuning.garments;
     glm::mat4 const toWorld = modelMatrix();
     // A contact sheet freezes time while the crossfade finishes. Settle the garment from
     // the finished pose so the first tile gets the same treatment as the following tiles.
-    bool const settle = d_settleCloth and emoteSettled();
+    bool const settle = d_settleSecondary and emoteSettled();
     if (settle)
-        d_settleCloth = false;
-    float const settleSeconds = settle ? kClothSettle : 0.0f;
-    d_secondary.advance(
-        pose, *d_shown, toWorld, dt, garments, d_tuning.secondaryMotion, settleSeconds);
+        d_settleSecondary = false;
+    float const settleSeconds = settle ? kSecondarySettle : 0.0f;
+    d_secondary.advance(pose, *d_shown, toWorld, dt, d_tuning.secondaryMotion, settleSeconds);
 
-    d_secondary.skin(d_palette, *d_shown, pose, toWorld, dt, garments);
+    d_secondary.skin(d_palette, *d_shown, pose);
 }
 
 void Player::animateLedge(float dt)
@@ -1304,7 +1302,7 @@ void Player::warpStride(Pose &pose, SkinnedModel const &model)
 void Player::freezeEmote(std::optional<float> seconds)
 {
     if (seconds != d_emoteFrozen)
-        d_settleCloth = seconds.has_value() and d_shown != nullptr;
+        d_settleSecondary = seconds.has_value() and d_shown != nullptr;
     d_emoteFrozen = seconds;
 }
 

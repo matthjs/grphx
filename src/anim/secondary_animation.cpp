@@ -15,12 +15,10 @@ void SecondaryAnimation::advance(
     SkinnedModel const &model,
     glm::mat4 const &toWorld,
     float dt,
-    GarmentMotion,
     SecondaryMotionStrength const &strength,
     float settleSeconds)
 {
-    // Settling holds the pose still while the springs come to rest; the cloth methods that
-    // used to hook in here were removed, so the garment modes all use the springs.
+    // Settling holds the pose still while the springs come to rest.
     if (settleSeconds > 0.0f)
     {
         Pose const held = pose;
@@ -38,14 +36,7 @@ void SecondaryAnimation::advance(
 }
 
 void SecondaryAnimation::skin(
-    std::vector<glm::mat4> &palette,
-    SkinnedModel const &model,
-    Pose const &pose,
-    glm::mat4 const &,
-    float,
-    GarmentMotion,
-    float,
-    float)
+    std::vector<glm::mat4> &palette, SkinnedModel const &model, Pose const &pose)
 {
     computeNodeTransforms(model, pose, d_nodes);
     paletteFromNodes(palette, model, d_nodes);

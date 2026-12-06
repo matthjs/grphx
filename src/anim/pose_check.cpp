@@ -134,10 +134,9 @@ PlayedPose playEmote(
             .weight = 1.0f};
         result.pose =
             poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
-        secondary.advance(result.pose, model, model.rootFix, kStep, GarmentMotion::Springs);
+        secondary.advance(result.pose, model, model.rootFix, kStep);
         if (step == settleSteps + steps)
-            secondary.skin(
-                result.palette, model, result.pose, model.rootFix, kStep, GarmentMotion::Springs);
+            secondary.skin(result.palette, model, result.pose);
     }
     result.nodes = posedNodes(model, result.pose);
     return result;

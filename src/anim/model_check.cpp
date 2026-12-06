@@ -319,7 +319,7 @@ Pose ClipRun::pose(AnimationClip const &clip, float time, float dt)
     if (d_emote and clip.duration > 0.0f)
         play = {.emote = d_emote, .fraction = time / clip.duration, .weight = 1.0f};
     Pose pose = poseCharacter(d_mannequin, d_model, d_retarget, &d_fit, source, play, 0.0f, 1.0f);
-    d_secondary.advance(pose, d_model, d_model.rootFix, dt, GarmentMotion::Springs);
+    d_secondary.advance(pose, d_model, d_model.rootFix, dt);
     return pose;
 }
 
@@ -416,7 +416,7 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
         measureSprings(current, previous, time, idle and time > 1.0f);
         if (step % kSkinEvery != 0)
             continue;
-        d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, GarmentMotion::Springs);
+        d_secondary.skin(palette, d_model, current);
         measureMesh(palette, time);
     }
 }
@@ -646,7 +646,7 @@ void printGrid(std::vector<std::pair<std::string, ModelReport>> const &reports)
     log::info("Clips: {}", legend);
 }
 
-int checkModels(std::string const &name, GarmentMotion)
+int checkModels(std::string const &name)
 {
     std::vector<std::filesystem::path> const models = findModels(name == "all" ? "" : name);
     if (models.empty())

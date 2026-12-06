@@ -775,22 +775,15 @@ int run(AppOptions const &options)
                     AnimationMethods &methods = t.methods;
                     ImGui::TextUnformatted("Animation mode");
                     if (ImGui::RadioButton("Simple", methods == AnimationMethods::simple()))
-                    {
                         methods = AnimationMethods::simple();
-                        t.garments = GarmentMotion::Springs;
-                    }
                     ImGui::SameLine();
                     if (ImGui::RadioButton("Experimental", methods == AnimationMethods{}))
                         methods = AnimationMethods{};
+                    // The list keeps its shape for a future cloth method; only the springs
+                    // exist now.
                     int garmentMode = static_cast<int>(t.garments);
-                    if (ImGui::Combo(
-                            "Garments",
-                            &garmentMode,
-                            "VRM springs\0Bone cloth\0Mesh cloth (test)\0"))
+                    if (ImGui::Combo("Garments", &garmentMode, "VRM springs\0"))
                         t.garments = static_cast<GarmentMotion>(garmentMode);
-                    if (t.garments != GarmentMotion::Springs)
-                        ImGui::TextDisabled(
-                            "Cloth simulation is removed; the VRM springs carry the garment.");
                     if (ImGui::TreeNode("Customize animation methods"))
                     {
                         ImGui::Checkbox(

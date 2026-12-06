@@ -85,8 +85,7 @@ class SpringBones
             SkinnedModel const &model,
             glm::mat4 const &toWorld,
             float dt,
-            SecondaryMotionStrength const &strength = {},
-            GarmentMotion garments = GarmentMotion::Springs);
+            SecondaryMotionStrength const &strength = {});
 
     private:
         Tilt tiltOf(

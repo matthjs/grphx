@@ -80,8 +80,7 @@ void printUsage()
         "  --no-grass            start without grass, so it hides nothing in recordings\n"
         "  --hidden              render into a hidden window (captures and sheets only)\n"
         "  --simple-animation    crossfades, no foot placement, body reach or stride warping\n"
-        "  --garments <mode>     springs (default); bone-cloth and mesh-cloth switch the\n"
-        "                        same way but currently use the springs\n"
+        "  --garments <mode>     springs (the only method; kept for future methods)\n"
         "  --upper-size <size>   initial upper soft tissue size (0.5 to 3, default 1)\n"
         "  --lower-size <size>   initial lower soft tissue size (0.5 to 3, default 1)\n"
         "  --display <n>         open on display n (1 = first; default: the primary display)\n"
@@ -291,14 +290,12 @@ try
             options.simpleAnimation = true;
         else if (arg == "--garments" and hasValue)
         {
-            std::optional<int> const mode =
-                indexOf(argv[++idx], {"springs", "bone-cloth", "mesh-cloth"});
-            if (not mode)
+            if (std::string_view(argv[++idx]) != "springs")
             {
-                grphx::log::error("--garments expects springs, bone-cloth or mesh-cloth");
+                grphx::log::error("--garments expects springs (the other methods were removed)");
                 return 1;
             }
-            options.garments = static_cast<grphx::GarmentMotion>(*mode);
+            options.garments = grphx::GarmentMotion::Springs;
         }
         else if ((arg == "--upper-size" or arg == "--lower-size") and hasValue)
         {
@@ -344,7 +341,7 @@ try
     if (options.recordFolder)
         std::filesystem::create_directories(*options.recordFolder);
     if (checkModel) // needs no window: the models are posed and measured on the CPU
-        return grphx::checkModels(*checkModel, options.garments) == 0 ? 0 : 1;
+        return grphx::checkModels(*checkModel) == 0 ? 0 : 1;
     if (inspectModel) // needs no window: the files are read and described
     {
         std::vector<std::filesystem::path> const models = grphx::findModels(*inspectModel);
@@ -363,7 +360,6 @@ try
             return 1;
         }
         checkPose->character = *options.character;
-        checkPose->garments = options.garments;
         checkPose->time = poseTime;
         checkPose->save = std::move(poseSave);
         checkPose->compare = std::move(poseCompare);

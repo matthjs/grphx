@@ -329,8 +329,7 @@ void SpringBones::update(
     SkinnedModel const &model,
     glm::mat4 const &toWorld,
     float dt,
-    SecondaryMotionStrength const &strength,
-    GarmentMotion)
+    SecondaryMotionStrength const &strength)
 {
     if (model.vrm.springs.empty() or dt <= 0.0f)
         return;

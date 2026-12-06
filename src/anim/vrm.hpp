@@ -12,6 +12,8 @@ namespace grphx
 
 struct SkinnedModel;
 
+// Only the springs animate garments. The other values keep the menu and option plumbing for a
+// future cloth method; nothing selects them now.
 enum class GarmentMotion
 {
     Springs,

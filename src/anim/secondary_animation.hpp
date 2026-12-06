@@ -24,18 +24,9 @@ class SecondaryAnimation
             SkinnedModel const &model,
             glm::mat4 const &toWorld,
             float dt,
-            GarmentMotion garments,
             SecondaryMotionStrength const &strength = {},
             float settleSeconds = 0.0f);
-        void skin(
-            std::vector<glm::mat4> &palette,
-            SkinnedModel const &model,
-            Pose const &pose,
-            glm::mat4 const &toWorld,
-            float dt,
-            GarmentMotion garments,
-            float clothBlend = 1.0f,
-            float settleSeconds = 0.0f);
+        void skin(std::vector<glm::mat4> &palette, SkinnedModel const &model, Pose const &pose);
 };
 
 } // namespace grphx
