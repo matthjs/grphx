@@ -1,8 +1,9 @@
 // Grass, GPU-driven. Blades live on a grid of cells around the camera, one ring of cells per
 // draw. Each frame `cullMain` (compute) tests every cell and appends the visible blades to a list,
-// counting them in an indirect draw command; `vertexMain` then builds only those blades. A cell's
-// world coordinates seed a hash for position, rotation, height and color, so blades stay put as
-// the camera moves.
+// counting them in an indirect draw command, together with everything about the blade that is the
+// same for all its corners (shape, wind, colour); `vertexMain` then only places the corners. A
+// cell's world coordinates seed a hash for position, rotation, height and color, so blades stay
+// put as the camera moves.
 import common;
 import atmosphere;
 import lighting;
@@ -10,11 +11,17 @@ import shadows;
 import meadow;
 import retro;
 
-// One visible blade, written by cullMain.
+// One visible blade, written by cullMain (48 bytes: kBladeSize in renderer.cpp).
 struct Blade
 {
     float3 root;
-    uint packed; // bits 0-23: random seed, bits 24-31: ring fade (0..255)
+    uint packed;       // bits 0-23: random seed, bits 24-31: ring fade (0..255)
+    float2 bend;       // where the wind, the player and the blade's lean push its tip, now
+    float2 lastBend;   // the same last frame, for the motion vector
+    float height;      // metres, ring fade included
+    float gust;        // how strongly a gust bends the blade now (it lightens the tips)
+    uint color;        // meadow colour, 10 bits per channel; bit 31: the blade flowers
+    uint normal;       // the terrain's normal below it: x and z, snorm16 each
 };
 
 struct DrawCommand // VkDrawIndirectCommand
@@ -43,13 +50,11 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
-    float4 currentClip : POSITION1;  // without jitter, for the motion vector
-    float4 previousClip : POSITION2; // where this point of the blade was last frame
-    float3 normal : NORMAL0;
+    float3 currentClip : POSITION1;  // x, y, w without jitter, for the motion vector
+    float3 previousClip : POSITION2; // x, y, w of where this point of the blade was last frame
+    float2 normal : NORMAL0;         // x and z of the normal (its y is positive)
     float3 color : COLOR0;
-    float height : TEXCOORD0; // 0 at the root, 1 at the tip
-    float flower : TEXCOORD1; // 1 on flower heads
-    float4 retro : COLOR1;    // Retro shading: rgb Gouraud lighting, a fog (retro.slang)
+    float2 shape : TEXCOORD0;        // x: 0 at the root, 1 at the tip; y: 1 on flower heads
 };
 
 uint hash(uint x)
@@ -97,27 +102,11 @@ float3 terrainNormal(float2 xz)
 }
 
 // Which blade corner this vertex is: level 0..segments (segments = tip), side -1 / +1 (0 at tip).
+// A blade is one triangle strip: left and right corner of each level, then the tip.
 void bladeCorner(uint vertexId, uint segments, out uint level, out float side)
 {
-    uint triangle = vertexId / 3;
-    uint corner = vertexId % 3;
-    if (triangle >= 2 * (segments - 1))
-    {
-        level = corner == 2 ? segments : segments - 1;
-        side = corner == 0 ? -1.0 : (corner == 1 ? 1.0 : 0.0);
-        return;
-    }
-    uint segment = triangle / 2;
-    bool second = (triangle & 1) != 0;
-    // First triangle: (s, L) (s, R) (s+1, L). Second: (s+1, L) (s, R) (s+1, R).
-    if (second)
-    {
-        level = corner == 1 ? segment : segment + 1;
-        side = corner == 0 ? -1.0 : 1.0;
-        return;
-    }
-    level = corner == 2 ? segment + 1 : segment;
-    side = corner == 1 ? 1.0 : -1.0;
+    level = min(vertexId / 2, segments);
+    side = vertexId == 2 * segments ? 0.0 : ((vertexId & 1) != 0 ? 1.0 : -1.0);
 }
 
 // Tests one grid cell: is there a blade, is it inside this ring and inside the camera's view?
@@ -160,39 +149,14 @@ void cullMain(uint3 id : SV_DispatchThreadID)
 
     uint slot;
     InterlockedAdd(push.command[0].instanceCount, 1u, slot);
-    push.blades[slot] = Blade(root, seed | (uint(saturate(ringScale) * 255.0) << 24));
+    push.blades[slot] = makeBlade(root, seed, ringScale, scene);
 }
 
-// One corner of a blade at a moment in time: where it is, and what its colour depends on.
-struct BladeVertex
+// How far the wind and the player bend a blade's tip at `time`, on top of its own lean.
+float2 windBend(float2 rootXZ, float rootY, uint seed, float time, float4 player, out float gust)
 {
-    float3 position;
-    float gust;   // how strongly a gust bends the blade now
-    float t;      // 0 at the root, 1 at the tip
-    bool flower;  // on a flower head
-};
-
-// Builds a blade's corner as the wind, the player and the camera have it at `time`. Called for
-// this frame and for the last one: the difference is the blade's motion vector.
-BladeVertex bladeVertex(Blade blade, uint vertexId, float time, float4 player, float3 cameraPos)
-{
-    float3 root = blade.root;
-    float2 rootXZ = root.xz;
-    uint seed = blade.packed & 0xFFFFFFu;
-    float ringScale = float(blade.packed >> 24) / 255.0;
-
-    // --- Blade shape ---
-    // Clumps: blades grow in tufts, tallest in the middle and leaning outwards.
-    float2 clumpPos = rootXZ / 0.8;
-    float clump = valueNoise(clumpPos);
-    float2 clumpSlope = float2(valueNoise(clumpPos + float2(0.2, 0.0)), valueNoise(clumpPos + float2(0.0, 0.2))) - clump;
-    float height = push.blade.y * lerp(0.55, 1.35, clump) * lerp(0.85, 1.15, random(seed, 3)) * ringScale;
-    float yaw = random(seed, 4) * 6.2831853;
-    float3 across = float3(cos(yaw), 0.0, sin(yaw));
-    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.2, random(seed, 5)) - clumpSlope * 2.5;
-
-    // Wind: gusts travel across the meadow as waves, plus a little per-blade flutter.
-    float gust = windGust(rootXZ, time) * push.blade.w;
+    // Gusts travel across the meadow as waves, plus a little per-blade flutter.
+    gust = windGust(rootXZ, time) * push.blade.w;
     float flutter = sin(time * 4.0 + random(seed, 6) * 6.2831853) * 0.08;
     float2 wind = windDirection() * push.blade.w * (0.12 + flutter) + windDirection() * gust * 0.75;
 
@@ -200,21 +164,97 @@ BladeVertex bladeVertex(Blade blade, uint vertexId, float time, float4 player, f
     float2 away = rootXZ - player.xz;
     float playerDistance = length(away);
     float pushed = 0.0;
-    if (player.w > 0.0 && abs(player.y - root.y) < 1.5)
+    if (player.w > 0.0 && abs(player.y - rootY) < 1.5)
         pushed = saturate(1.0 - playerDistance / player.w);
-    float2 bend = lean + wind
-        + (playerDistance > 1e-3 ? away / playerDistance : 0.0) * pushed * pushed * 1.8;
+    return wind + (playerDistance > 1e-3 ? away / playerDistance : 0.0) * pushed * pushed * 1.8;
+}
 
-    // --- This vertex ---
+// Direction of a blade's flat side.
+float3 bladeAcross(uint seed)
+{
+    float yaw = random(seed, 4) * 6.2831853;
+    return float3(cos(yaw), 0.0, sin(yaw));
+}
+
+uint packUnorm10(float3 color)
+{
+    uint3 bits = uint3(round(saturate(color) * 1023.0));
+    return bits.x | (bits.y << 10) | (bits.z << 20);
+}
+
+float3 unpackUnorm10(uint bits)
+{
+    return float3(bits & 1023u, (bits >> 10) & 1023u, (bits >> 20) & 1023u) / 1023.0;
+}
+
+// Everything about a blade that is the same for all its corners, worked out once per blade.
+Blade makeBlade(float3 root, uint seed, float ringScale, SceneData scene)
+{
+    float2 rootXZ = root.xz;
+    Blade blade;
+    blade.root = root;
+    blade.packed = seed | (uint(saturate(ringScale) * 255.0) << 24);
+    float fade = float(blade.packed >> 24) / 255.0; // as the vertex shader reads it back
+
+    // Clumps: blades grow in tufts, tallest in the middle and leaning outwards.
+    float2 clumpPos = rootXZ / 0.8;
+    float clump = valueNoise(clumpPos);
+    float2 clumpSlope = float2(
+        valueNoise(clumpPos + float2(0.2, 0.0)), valueNoise(clumpPos + float2(0.0, 0.2))) - clump;
+    blade.height =
+        push.blade.y * lerp(0.55, 1.35, clump) * lerp(0.85, 1.15, random(seed, 3)) * fade;
+    float3 across = bladeAcross(seed);
+    float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.2, random(seed, 5)) - clumpSlope * 2.5;
+
+    float lastGust;
+    blade.bend = lean + windBend(rootXZ, root.y, seed, scene.time, scene.player, blade.gust);
+    blade.lastBend = lean
+        + windBend(rootXZ, root.y, seed, scene.previousCamera.w, scene.previousPlayer, lastGust);
+
+    // Some blades flower, mostly in patches: a stem with a small round head facing the camera.
+    float flowerPatch = saturate(valueNoise(rootXZ / 9.0 + 40.0) * 3.0 - 1.6);
+    bool flower = uint(push.blade.z) >= 4 && random(seed, 8) < push.flowers.x * flowerPatch * 4.0;
+    blade.color = packUnorm10(meadowColor(rootXZ)) | (flower ? 0x80000000u : 0u);
+
+    float3 normal = terrainNormal(rootXZ);
+    int2 snorm = int2(round(clamp(normal.xz, -1.0, 1.0) * 32767.0));
+    blade.normal = (uint(snorm.x) & 0xFFFFu) | (uint(snorm.y) << 16);
+    return blade;
+}
+
+// A normal pointing upwards, from its x and z.
+float3 upwardNormal(float2 xz)
+{
+    return float3(xz.x, sqrt(saturate(1.0 - dot(xz, xz))), xz.y);
+}
+
+float3 unpackNormal(uint bits)
+{
+    return upwardNormal(float2(int2(int(bits << 16) >> 16, int(bits) >> 16)) / 32767.0);
+}
+
+// One corner of a blade, bent by `bend`: where it is, how far up the blade, on a flower head?
+struct BladeVertex
+{
+    float3 position;
+    float t;      // 0 at the root, 1 at the tip
+    bool flower;  // on a flower head
+};
+
+BladeVertex bladeVertex(Blade blade, uint vertexId, float2 bend, float3 cameraPos)
+{
+    float3 root = blade.root;
+    uint seed = blade.packed & 0xFFFFFFu;
+    float ringScale = float(blade.packed >> 24) / 255.0;
+    float height = blade.height;
+    float3 across = bladeAcross(seed);
+
     uint segments = uint(push.blade.z);
     uint level;
     float side;
     bladeCorner(vertexId, segments, level, side);
     float t = float(level) / float(segments);
 
-    // Some blades flower, mostly in patches: a stem with a small round head facing the camera.
-    float flowerPatch = saturate(valueNoise(rootXZ / 9.0 + 40.0) * 3.0 - 1.6);
-    bool flower = segments >= 4 && random(seed, 8) < push.flowers.x * flowerPatch * 4.0;
     // Curve: the tip moves along `bend` quadratically; bent blades get shorter.
     float bendLength = saturate(length(bend));
     float3 offset = float3(bend.x, 0.0, bend.y) * height * t * t;
@@ -223,23 +263,25 @@ BladeVertex bladeVertex(Blade blade, uint vertexId, float time, float4 player, f
     float halfWidth = push.blade.x * 0.5 * (1.0 - t * t) * lerp(1.0, 1.25, sin(t * 3.14159));
     BladeVertex result;
     result.position = center + across * side * halfWidth;
-    result.gust = gust;
     result.t = t;
     result.flower = false;
-    if (flower)
+    if ((blade.color & 0x80000000u) != 0)
     {
         // The stem ends two levels below the tip; the last two levels form the head, a small
         // diamond facing the camera.
         float stemT = float(segments - 2) / float(segments);
         float stemHeight = height * 1.15;
-        float3 stemTop = root + float3(0.0, stemHeight * stemT, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * stemT * stemT * 0.6;
+        float3 bend3 = float3(bend.x, 0.0, bend.y);
+        float3 stemTop = root + float3(0.0, stemHeight * stemT, 0.0)
+            + bend3 * stemHeight * stemT * stemT * 0.6;
         float3 toCamera = normalize(cameraPos - stemTop);
         float3 right = normalize(cross(float3(0.0, 1.0, 0.0), toCamera));
         float radius = 0.032 * ringScale;
         if (level + 2 <= segments)
         {
             float stemFraction = t / stemT;
-            float3 stem = root + float3(0.0, stemHeight * t, 0.0) + float3(bend.x, 0.0, bend.y) * stemHeight * t * t * 0.6;
+            float3 stem =
+                root + float3(0.0, stemHeight * t, 0.0) + bend3 * stemHeight * t * t * 0.6;
             result.position =
                 stem + across * side * push.blade.x * 0.12 * (1.0 - stemFraction * 0.5);
             if (level + 2 == segments)
@@ -248,7 +290,8 @@ BladeVertex bladeVertex(Blade blade, uint vertexId, float time, float4 player, f
         else
         {
             float up = level == segments ? 2.0 : 1.0;
-            result.position = stemTop + float3(0.0, radius * up, 0.0) + right * side * (level == segments ? 0.0 : radius);
+            result.position = stemTop + float3(0.0, radius * up, 0.0)
+                + right * side * (level == segments ? 0.0 : radius);
             result.flower = true;
         }
     }
@@ -260,24 +303,23 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
     SceneData scene = push.scene[0];
     Blade blade = push.blades[instanceId];
-    float2 rootXZ = blade.root.xz;
     uint seed = blade.packed & 0xFFFFFFu;
-    BladeVertex now = bladeVertex(blade, vertexId, scene.time, scene.player, scene.cameraPos.xyz);
-    BladeVertex before = bladeVertex(
-        blade, vertexId, scene.previousCamera.w, scene.previousPlayer, scene.previousCamera.xyz);
+    BladeVertex now = bladeVertex(blade, vertexId, blade.bend, scene.cameraPos.xyz);
+    BladeVertex before = bladeVertex(blade, vertexId, blade.lastBend, scene.previousCamera.xyz);
     float3 position = now.position;
     float t = now.t;
 
     VSOut output;
-    output.flower = now.flower ? 1.0 : 0.0;
+    float flower = now.flower ? 1.0 : 0.0;
     // Colour: the meadow's colour field at the tip, darker and bluer towards the dense roots.
     // Gusts flatten the blades and show their lighter side: bright waves across the field.
-    float3 tip = meadowColor(rootXZ) * lerp(0.96, 1.04, random(seed, 7));
-    tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(now.gust) * t);
+    float3 meadow = unpackUnorm10(blade.color);
+    float3 tip = meadow * lerp(0.96, 1.04, random(seed, 7));
+    tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(blade.gust) * t);
     float3 rootColor = tip * float3(0.42, 0.48, 0.52);
     output.color = lerp(rootColor, tip, pow(t, 0.8));
-    float3 normal = terrainNormal(rootXZ);
-    if (output.flower > 0.0)
+    float3 normal = unpackNormal(blade.normal);
+    if (now.flower)
     {
         float3 colors[4] = {
             float3(0.95, 0.93, 0.86), // white
@@ -286,22 +328,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
             float3(0.70, 0.62, 0.98), // lavender
         };
         uint pick = random(seed, 9) < 0.4 ? 0 : 1 + uint(random(seed, 10) * 2.99);
-        output.color = lerp(colors[pick], meadowColor(rootXZ), 0.2) * 0.8;
+        output.color = lerp(colors[pick], meadow, 0.2) * 0.8;
         normal = float3(0.0, 1.0, 0.0);
     }
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
-    output.currentClip = mul(scene.viewProjNoJitter, float4(position, 1.0));
-    output.previousClip = mul(scene.previousViewProj, float4(before.position, 1.0));
+    output.currentClip = mul(scene.viewProjNoJitter, float4(position, 1.0)).xyw;
+    output.previousClip = mul(scene.previousViewProj, float4(before.position, 1.0)).xyw;
     output.worldPos = position;
-    output.normal = normal;
-    output.height = t;
-    output.retro = float4(0.0);
-    if (retroFrame(scene)) // lit like the ground below it, without highlights
-    {
-        RetroLight light = retroLight(scene, position, normal, float3(0.0), 1.0);
-        output.retro = float4(light.diffuse, light.fog);
-    }
+    output.normal = normal.xz;
+    output.shape = float2(t, flower);
     return output;
 }
 
@@ -310,19 +346,25 @@ SceneOutput fragmentMain(VSOut input)
 {
     SceneOutput output = shade(input);
     // Blades keep the normal AO rebuilds from depth: their shading normals lean towards the sky.
-    output.motion = float4(motionVector(input.currentClip, input.previousClip), kNoNormal, kNoNormal);
+    float4 current = float4(input.currentClip.xy, 0.0, input.currentClip.z);
+    float4 previous = float4(input.previousClip.xy, 0.0, input.previousClip.z);
+    output.motion = float4(motionVector(current, previous), kNoNormal, kNoNormal);
     return output;
 }
 
 SceneOutput shade(VSOut input)
 {
     SceneData scene = push.scene[0];
-    if (retroFrame(scene))
-        return unlitOutput(
-            retroShade(scene, input.color, input.retro.rgb, float3(0.0), input.retro.a));
+    float3 n = upwardNormal(input.normal); // the terrain's below the blade, up on flower heads
+    float height = input.shape.x;
+    float flower = input.shape.y;
+    if (retroFrame(scene)) // lit like the ground below it, without highlights
+    {
+        RetroLight light = retroLight(scene, input.worldPos, n, float3(0.0), 1.0);
+        return unlitOutput(retroShade(scene, input.color, light.diffuse, float3(0.0), light.fog));
+    }
     if (scene.debugView == 6) // white furnace: grass has no BRDF to test; blend into the sky
         return unlitOutput(float3(1.0));
-    float3 n = normalize(input.normal);
     float3 l = normalize(scene.sunDir.xyz);
     float shadow = sunShadow(scene, input.worldPos, float3(0.0, 1.0, 0.0));
     if (scene.debugView == 3)
@@ -334,7 +376,7 @@ SceneOutput shade(VSOut input)
     // towards the sun. The root-to-tip gradient is in the colour already.
     float3 toCamera = normalize(scene.cameraPos.xyz - input.worldPos);
     float diffuse = saturate((dot(n, l) + 0.3) / 1.3);
-    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * input.height * 0.35 * (1.0 - input.flower);
+    float translucency = pow(saturate(dot(-toCamera, l)), 4.0) * height * 0.35 * (1.0 - flower);
     float3 direct = sunLight(scene) * (diffuse + translucency) * shadow;
     float fog = fogAmount(scene, input.worldPos);
     LitSurface lit;

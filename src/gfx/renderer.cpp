@@ -350,7 +350,7 @@ constexpr std::array<char const *, 6> kWaterReflectionNames{
     "Water reflection unused 3",
     "Water reflection unused motion"};
 
-constexpr VkDeviceSize kBladeSize = 16; // float3 root + packed seed/fade, see grass.slang
+constexpr VkDeviceSize kBladeSize = 48; // struct Blade in grass.slang
 
 // Grid layout of one grass ring at the current density.
 struct GrassRingLayout
@@ -1471,7 +1471,9 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     desc.vertex = &(*grass)[0];
     desc.fragment = &(*grass)[1];
     desc.polygonMode = VK_POLYGON_MODE_FILL;
+    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; // one strip per blade (instance)
     fresh.grass = createGraphicsPipeline(device, layout, desc);
+    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     // Shadow maps: depth only, standard depth (0 = near the sun), biased against shadow acne.
     GraphicsPipelineDesc shadowDesc{};
@@ -2862,7 +2864,7 @@ void Renderer::recordGrassCulling(
     // Reset the draws: blade shape per ring, no blades yet.
     std::array<VkDrawIndirectCommand, kGrassRings.size()> commands{};
     for (size_t idx = 0; idx != kGrassRings.size(); ++idx)
-        commands[idx] = {6 * layouts[idx].segments - 3, 0, 0, 0}; // quads per segment + tip
+        commands[idx] = {2 * layouts[idx].segments + 1, 0, 0, 0}; // two per level + tip
     vkCmdUpdateBuffer(cmd, frame.grassCommands.buffer, 0, sizeof(commands), commands.data());
     // Culling counts the blades up from the reset (inside this pass: the graph only orders
     // passes).

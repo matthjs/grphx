@@ -30,10 +30,18 @@ counter update that is safe when thousands of threads do it at once, so each get
 atomic counter is the `instanceCount` of an **indirect draw command** in GPU memory;
 `vkCmdDrawIndirect` reads it on the GPU, so the count never goes back to the CPU.
 
+The same thread also works out everything about the blade that is the same for all its corners:
+height, lean, wind and player push (for this frame and the last, see 7.3), meadow colour, terrain
+normal and whether it flowers. It writes them into the list entry (48 bytes per blade). Doing this
+once per blade instead of once per vertex removes most of the vertex shader's work: it used to
+evaluate a dozen value noises and four terrain lookups at every vertex, twice.
+
 ## 7.3 Blade geometry (vertex shader)
 
-Each blade is a strip of $6s - 3$ vertices for $s$ segments, generated from `SV_VertexID` and the
-seed.
+Each blade is one **triangle strip** of $2s + 1$ vertices for $s$ segments: the left and right
+corner of each level, then the tip. A strip shares each vertex between up to three triangles, so the
+vertex shader runs $2s + 1$ times per blade instead of $3(2s - 1)$ for a list of separate triangles
+(13 instead of 33 for the nearest ring). Each instance of an instanced draw starts a new strip.
 
 - Height from the seed and a clumping noise.
 - Bending: lean, wind and player push sum to a horizontal offset $\mathbf{b}$, applied as
@@ -42,6 +50,14 @@ seed.
   along the wind direction (`meadow.slang`), plus per-blade flutter.
 - Blades within 1.2 m of the player are pushed away with strength $(1 - d/r)^2$.
 - Some blades become flowers with a camera-facing head.
+
+The vertex shader places each corner twice, bent by this frame's offset and by last frame's, so the
+difference is the blade's motion vector for TAA.
+
+On Apple GPUs, which sort triangles into screen tiles before shading, every vertex's outputs are
+written to memory and read back. So grass keeps them small: clip positions as x, y, w and only the
+normal's x and z (its y is positive). Retro shading lights grass per pixel instead of per vertex; the
+normal is constant over a blade, so this looks the same.
 
 ## 7.4 Shading
 

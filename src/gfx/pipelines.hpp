@@ -30,9 +30,10 @@ struct GraphicsPipelineDesc
     float depthBiasConstant = 0.0f;
     float depthBiasSlope = 0.0f;
 
-    VkCullModeFlags cullMode = VK_CULL_MODE_NONE;
-    VkPolygonMode   polygonMode = VK_POLYGON_MODE_FILL;
-    bool            alphaBlend = false;
+    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkCullModeFlags     cullMode = VK_CULL_MODE_NONE;
+    VkPolygonMode       polygonMode = VK_POLYGON_MODE_FILL;
+    bool                alphaBlend = false;
 };
 
 // Creates a compute pipeline from one SPIR-V entry point.
