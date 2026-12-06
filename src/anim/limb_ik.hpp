@@ -108,7 +108,19 @@ std::optional<float> jointGap(
     std::array<int, 3> const &chain,
     float ground);
 
+// Turns a hand or foot (`node`) about its joint until its skin out to `tip` (fingers, toes)
+// no longer goes below `ground`; one that is above it is left alone.
+void turnToGround(
+    Pose &pose,
+    SkinnedModel const &model,
+    LimbSurface const &surface,
+    int node,
+    int tip,
+    float ground);
+
 // Moves the hips down by `drop` metres (up below 0), keeping everything else's pose.
 void lowerHips(Pose &pose, SkinnedModel const &model, float drop);
+// Moves the hips by `offset` metres (after the root fix), keeping everything else's pose.
+void moveHips(Pose &pose, SkinnedModel const &model, glm::vec3 const &offset);
 
 } // namespace grphx

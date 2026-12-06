@@ -127,12 +127,22 @@ class EmoteFit
         // Turns the upper arms away from the head when a deep pose crowds them together;
         // true when it turned one.
         bool separateHeadAndArms(Pose &pose, SkinnedModel const &target, float weight) const;
-        void touch(
+        // Bends a limb to its contact; returns the goal its hand or foot was sent to (metres after
+        // the root fix), or nothing for a limb rested on the ground by its own surface.
+        std::optional<glm::vec3> touch(
             Pose &pose,
             SkinnedModel const &target,
             SkinnedModel const &source,
             Pose const &sourcePose,
             ActiveContact const &active) const;
+        // Moves the hips and bends the spine towards the contacts the limbs fell short of,
+        // then places the limbs again: the body helps a limb reach (full-body IK).
+        void reachWithBody(
+            Pose &pose,
+            SkinnedModel const &target,
+            SkinnedModel const &source,
+            Pose const &sourcePose,
+            std::span<ActiveContact const> contacts) const;
         glm::vec3 handsTogether(
             SkinnedModel const &target,
             std::vector<glm::vec3> const &targetJoints,

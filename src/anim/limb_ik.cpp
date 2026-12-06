@@ -408,19 +408,47 @@ void restOnGround(
     }
 }
 
+void turnToGround(
+    Pose &pose,
+    SkinnedModel const &model,
+    LimbSurface const &surface,
+    int node,
+    int tip,
+    float ground)
+{
+    if (node < 0 or tip < 0)
+        return;
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(model, pose, nodes);
+    for (int pass = 0; pass != kRestPasses; ++pass)
+    {
+        // Beyond the joint: the joint itself is placed by the limb, the rest by turning.
+        std::optional<glm::vec3> const end =
+            surface.lowestPoint(model, nodes, node, tip, 0.3f, 3.0f);
+        if (not end or end->y >= ground - 0.002f)
+            return;
+        raise(pose, model, nodes, node, *end, ground - end->y);
+    }
+}
+
 void lowerHips(Pose &pose, SkinnedModel const &model, float drop)
 {
+    moveHips(pose, model, glm::vec3(0.0f, -drop, 0.0f));
+}
+
+void moveHips(Pose &pose, SkinnedModel const &model, glm::vec3 const &offset)
+{
     int const hips = boneNode(model, "hips");
-    if (hips < 0 or drop == 0.0f)
+    if (hips < 0 or offset == glm::vec3(0.0f))
         return;
     std::vector<glm::mat4> nodes;
     computeNodeTransforms(model, pose, nodes);
     float const scale = glm::length(glm::vec3(model.rootFix[1]));
-    glm::vec3 const down(0.0f, -drop / scale, 0.0f); // in the skeleton's space
+    glm::vec3 const moved = offset / scale; // in the skeleton's space
     int const parent = model.parents[static_cast<size_t>(hips)];
     glm::mat3 const toParent =
         parent >= 0 ? glm::inverse(glm::mat3(nodes[static_cast<size_t>(parent)])) : glm::mat3(1.0f);
-    pose[static_cast<size_t>(hips)].translation += toParent * down;
+    pose[static_cast<size_t>(hips)].translation += toParent * moved;
 }
 
 } // namespace grphx
