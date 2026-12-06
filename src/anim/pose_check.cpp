@@ -90,7 +90,6 @@ struct PlayedPose
     Pose                   pose;
     std::vector<glm::mat4> nodes; // metres after the root fix
     std::vector<glm::mat4> palette;
-    ClothPenetration       cloth; // garment cloth points inside the body
 };
 
 float degrees(glm::vec3 from, glm::vec3 to)
@@ -114,8 +113,7 @@ PlayedPose playEmote(
     EmoteFit const &fit,
     Emote const &emote,
     AnimationClip const &clip,
-    float time,
-    GarmentMotion garments)
+    float time)
 {
     SecondaryAnimation secondary;
     PlayedPose result;
@@ -136,12 +134,12 @@ PlayedPose playEmote(
             .weight = 1.0f};
         result.pose =
             poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
-        secondary.advance(result.pose, model, model.rootFix, kStep, garments);
-        if (garments == GarmentMotion::MeshCloth or step == settleSteps + steps)
-            secondary.skin(result.palette, model, result.pose, model.rootFix, kStep, garments);
+        secondary.advance(result.pose, model, model.rootFix, kStep, GarmentMotion::Springs);
+        if (step == settleSteps + steps)
+            secondary.skin(
+                result.palette, model, result.pose, model.rootFix, kStep, GarmentMotion::Springs);
     }
     result.nodes = posedNodes(model, result.pose);
-    result.cloth = secondary.penetration(model);
     return result;
 }
 
@@ -543,8 +541,7 @@ int checkPose(PoseCheckOptions const &options)
         return -1;
     }
     float const time = std::min(requested, clip.duration);
-    PlayedPose const played =
-        playEmote(mannequin, *model, *retarget, fit, *emote, clip, time, options.garments);
+    PlayedPose const played = playEmote(mannequin, *model, *retarget, fit, *emote, clip, time);
 
     std::vector<glm::vec3> const posed = skinVertices(*model, played.palette);
     auto const finite = [](glm::vec3 const &p)
@@ -569,13 +566,6 @@ int checkPose(PoseCheckOptions const &options)
         measureSkin(
             *model, metres, joints, model->primitives[*model->skinPrimitive], measures, problems);
     measureClothing(*model, posed, metres, measures, problems);
-    if (options.garments == GarmentMotion::BoneCloth and not model->cloth.empty())
-    {
-        measures["cloth points"] = {static_cast<float>(model->cloth.size()), ""};
-        measures["cloth strands"] = {static_cast<float>(model->cloth.strands().size()), ""};
-        measures["cloth points in the body"] = {static_cast<float>(played.cloth.points), ""};
-        measures["cloth point deepest in the body"] = {100.0f * played.cloth.deepest, "cm"};
-    }
 
     std::optional<std::map<std::string, float, std::less<>>> before;
     if (options.compare)

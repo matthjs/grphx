@@ -330,13 +330,10 @@ void SpringBones::update(
     glm::mat4 const &toWorld,
     float dt,
     SecondaryMotionStrength const &strength,
-    GarmentMotion garments)
+    GarmentMotion)
 {
     if (model.vrm.springs.empty() or dt <= 0.0f)
         return;
-    if (garments != d_garments)
-        reset(); // the garment chains start over from the animation
-    d_garments = garments;
     if (dt > 0.1f)
         reset(); // A suspended frame is a discontinuity, like switching characters.
 
@@ -370,33 +367,14 @@ void SpringBones::update(
     d_lastPose = pose;
     d_lastWorld = toWorld;
     float const fraction = d_remainder / kSpringStep;
-    for (size_t chain = 0; chain != model.vrm.springs.size(); ++chain)
-    {
-        if (not drives(model, chain))
-            continue;
-        for (SpringJoint const &joint : model.vrm.springs[chain].joints)
+    for (SpringChain const &chain : model.vrm.springs)
+        for (SpringJoint const &joint : chain.joints)
         {
             auto const idx = static_cast<size_t>(joint.node);
             pose[idx].rotation = glm::normalize(
                 glm::slerp(d_previousDelta[idx], d_currentDelta[idx], fraction) *
                 pose[idx].rotation);
         }
-    }
-}
-
-bool SpringBones::drives(SkinnedModel const &model, size_t chain) const
-{
-    switch (d_garments)
-    {
-        case GarmentMotion::Springs:
-            return true;
-        case GarmentMotion::BoneCloth:
-            return not model.cloth.covers(chain);
-        case GarmentMotion::MeshCloth:
-            // The springs carry the garment; the mesh adds surface folds to their drape.
-            return true;
-    }
-    return true;
 }
 
 void SpringBones::simulate(
@@ -414,8 +392,6 @@ void SpringBones::simulate(
     driven.assign(base.size(), {});
     for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
     {
-        if (not drives(model, chainIndex))
-            continue;
         for (size_t jointIndex = 0; jointIndex < springs[chainIndex].joints.size(); ++jointIndex)
         {
             SpringJoint const &joint = springs[chainIndex].joints[jointIndex];

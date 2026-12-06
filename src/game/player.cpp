@@ -826,12 +826,6 @@ void Player::animate(float dt)
         d_methodsShown = d_tuning.methods;
         d_inertializer.reset();
     }
-    if (d_tuning.garments != d_garmentsShown)
-    {
-        d_garmentsShown = d_tuning.garments;
-        d_secondary.resetCloth();
-        d_clothBlend = 0.0f;
-    }
     if (not d_shown or not d_retarget)
     {
         inertialize(d_blended, dt);
@@ -871,16 +865,7 @@ void Player::animate(float dt)
     d_secondary.advance(
         pose, *d_shown, toWorld, dt, garments, d_tuning.secondaryMotion, settleSeconds);
 
-    bool const supported = grounded() and not sliding();
-    float const meshSettle = supported ? settleSeconds : 0.0f;
-    if (garments == GarmentMotion::MeshCloth and not d_shown->meshCloth.empty())
-    {
-        constexpr float kClothFade = 0.15f;
-        d_clothBlend = meshSettle > 0.0f
-            ? 1.0f
-            : std::clamp(d_clothBlend + (supported ? dt : -dt) / kClothFade, 0.0f, 1.0f);
-    }
-    d_secondary.skin(d_palette, *d_shown, pose, toWorld, dt, garments, d_clothBlend, meshSettle);
+    d_secondary.skin(d_palette, *d_shown, pose, toWorld, dt, garments);
 }
 
 void Player::animateLedge(float dt)
@@ -1459,7 +1444,6 @@ void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget, 
     d_retarget = retarget;
     d_emoteFit = fit;
     d_secondary.reset();
-    d_clothBlend = 0.0f;
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);
@@ -1626,7 +1610,6 @@ void Player::teleport(glm::vec3 position)
     d_ledgeMove = LedgeMove::None;
     d_reach = 0.0f;
     d_secondary.reset();
-    d_clothBlend = 0.0f;
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);

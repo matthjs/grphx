@@ -63,7 +63,6 @@ target `Pose` comes out.
     `skinRegion`; `skinPrimitive` is the body surface chosen by `SkinSurface`.
   - `tissueShapes`: whether the upper and lower soft-tissue size shapes exist.
   - `emoteTweaks`: per-emote `armSpread`, `legSpread` and `contacts` from the override file.
-  - `cloth`: the cloth of the garment's bone chains (see Cloth below).
 - `SkinnedVertex` (`gfx/mesh.hpp`) carries four joints and weights, facial offsets
   (`blinkPosition`, `relaxedPosition`, `mouthPosition`) and the two tissue shape offsets.
 
@@ -81,14 +80,13 @@ target `Pose` comes out.
    from the last shown pose (see Inertialization below).
 8. `plantFeet`: terrain foot placement during locomotion. The emote fitter owns held contacts.
 9. `reachForLedge` and `updateLegTissue`.
-10. `SecondaryAnimation::advance` simulates the spring bones (hair and soft tissue) and, in
-    bone-cloth mode, the garment chains, turning their bones in the pose.
-11. `SecondaryAnimation::skin` computes the palette and, in mesh-cloth mode, overwrites the
-    cloth-bound entries with the simulated garment.
+10. `SecondaryAnimation::advance` simulates the spring bones (hair, soft tissue and garment
+    springs), turning their bones in the pose.
+11. `SecondaryAnimation::skin` computes the palette.
 
-`SecondaryAnimation` owns the spring, bone-cloth and mesh-cloth state, so `Player::animate`, the
-pose check and the model check all simulate the same secondary motion. A diagnostic can advance
-the pose without skinning when it samples the rendered mesh less often.
+`SecondaryAnimation` owns the spring state, so `Player::animate`, the pose check and the model
+check all simulate the same secondary motion. A diagnostic can advance the pose without skinning
+when it samples the rendered mesh less often.
 
 All of it runs on the CPU: a few dozen bones per character cost microseconds, and the GPU only
 skins with the palette.
@@ -140,7 +138,6 @@ reads the VRM rig and expressions, applies `ModelOverrides`, then:
    geometry is absent, use the outfit primitive carrying the tissue weights. With no tissue
    weights, build a small shape where the skin has suitable anatomy around the humanoid joints.
 5. Configure leg tissue, fit hair colliders and measure the VRM chains' rest clearance.
-6. Build mesh cloth for qualifying skirt chains and bone cloth for the other garment chains.
 
 `EmoteFit` for a character is built in the background load (`requestCharacter` in `app.cpp`),
 **before** the CPU mesh is released, because `BodyShape` and `LimbSurface` measure it. A
@@ -268,40 +265,13 @@ point mass instead. Call `reset()` on teleport or an appearance change.
 inertialized transitions, terrain foot placement and locking, body reach for emote contacts,
 and stride warping. Both default to VRM garment springs.
 
-The Player panel's **Garments** control selects a single method. **Bone cloth** runs the
-existing sewn-strand solver on garment chains. **Mesh cloth (test)** adds surface simulation
-on detected skirts and long coats on top of the VRM springs, which keep carrying those chains.
-Each mode uses the same uploaded mesh. Use `--simple-animation` for the older motion and
-`--garments springs`, `bone-cloth` or `mesh-cloth` for captures and CPU garment checks.
+The Player panel's **Garments** control and `--garments` option still select a method, but the
+bone- and mesh-cloth simulations were removed: every choice uses the VRM springs. The enum and
+the switch remain so a cloth method can be added back later.
 
-- `mesh_cloth.*` detects skirts by several strands mounted to the pelvis or upper legs. It welds
-  the garment's rendered surface, pins the waistband, builds stretch and bending links and
-  tethers the free particles. The solver starts from the spring-driven garment and uses an
-  animation drive and a distance limit in the model's fitted scale. The solver fits pelvis and
-  thigh capsules from skin, and shares one capsule contact calculation between particles and
-  triangle contacts. An under-layer (a dress under a robe) keeps its animation and is not
-  simulated: the simulated outer layer keeps a rest offset from it through a fixed one-way
-  contact, so a coat cannot cut through a dress and a dress cannot move around on its own.
-- Each cloth-bound render vertex stores its original four influences, including the GPU's
-  weight quantization. `computePalette` uses that original blend. `ClothSimulation` overwrites
-  the reserved entries with the simulated skinning and displacement after the ordinary
-  palette is computed. Mesh, shadow and motion-vector passes consume the same palette.
-- `bone_cloth_rig.*` and `bone_cloth.*` use the existing spring chains as sewn strands. The
-  solver turns their bones in the pose before skinning. The spring solver skips the chains bone
-  cloth drives; mesh cloth keeps them.
-- Contact sheets settle a held pose. The CPU pose and model reports use the requested garment method
-  while playing each clip. During live jumps and slides, mesh displacement fades toward the
-  skinned pose over 0.15 seconds.
-
-See [Magica Cloth 2's movement limits](https://magicasoft.jp/en/mc2_magicacloth_movementlimit/),
-[its collision setup](https://magicasoft.jp/en/mc2_collision_setup/),
-[Magica Cloth 2's cloth types](https://magicasoft.jp/en/mc2_magicacloth_basic/),
-[XPBD](https://matthias-research.github.io/pages/publications/XPBD.pdf),
-[Small Steps in Physics Simulation](https://mmacklin.com/smallsteps.pdf), and
-[Bridson et al. on cloth collision](https://graphics.stanford.edu/papers/cloth-sig02/).
-Continuous collision and untangling are separate problems from the local contact used here.
-[Bolt's limitations](https://arxiv.org/html/2504.17614v1#S9.SS1) describe the same distinction for
-offline draping.
+Garments are animated by the VRM spring chains (`spring_bones.*`): a garment modelled in layers
+stays together through `garment_layers.*`, which gives covered inner vertices the outer layer's
+weights. Contact sheets settle a held pose first.
 
 ## Motion matching and checks
 
@@ -379,20 +349,14 @@ grphx --validation --autopilot --frames 600 --display 2
   A contact outside its interval must not move the pose.
 - `LimbSurface::keepExtremes` must keep the lowest surface point. A stride-based reduction
   dropped it and made limbs float.
-- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth substeps
-  the frame time (capped at 1/20 s).
-- `BoneClothRig::build` reads the CPU mesh (sewing and body capsules); it runs while the model
-  loads, before `app.cpp` releases the mesh. `BoneCloth` never reads `model.mesh`.
-- A spring chain the cloth covers (`BoneClothRig::covers`) is skipped by `SpringBones`; do not
-  simulate a garment bone in both.
+- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it.
 - The checks use the game's heights (characters 1.6 m, mannequin clips at 1.8 m). Clothing
   penetration is compared against the rest pose, so a garment modelled inside the body is not
   blamed on the animation.
 - Names in overrides are exactly what `--inspect-model` prints; mistakes are warnings.
 - Follow `AGENTS.md`: East const, `not`/`and`/`or`, 100 columns, Allman braces, the class layout,
   and run `tools/format.sh`/`.bat` and `tools/tidy.sh`/`.bat` before finishing.
-- Open problems: hip and knee correctives, and inner layers showing where the mesh cloth crosses
-  itself in fast motion.
+- Open problems: hip and knee correctives, and inner garment layers crossing in fast motion.
 
 ## Where to look first
 
@@ -401,7 +365,7 @@ grphx --validation --autopilot --frames 600 --display 2
 | Pose is wrong in the game and the checks | `character_pose.cpp`, then `retarget.cpp` |
 | A hand misses the body on another build | `emote_fit.cpp`, `limb_ik.cpp` |
 | Garment sinks into the body | `skin_surface.cpp`, `garment_layers.cpp` |
-| Skirt or coat hangs wrong | `mesh_cloth.cpp` |
+| Skirt or coat hangs wrong | `spring_bones.cpp`, `garment_layers.cpp` |
 | Hair or cloth jitters or sinks | `spring_bones.cpp`, `body_colliders.cpp` |
 | A hand floats above or sinks into the body | `emote_fit.cpp` (`touch`) |
 | Model name or override question | `model_overrides.cpp`, `model_report.cpp`, doc 14 |

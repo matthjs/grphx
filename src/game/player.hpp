@@ -249,8 +249,6 @@ class Player
     std::array<float, 2>     d_footOffset{};
     std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
     std::array<FootLock, 2>  d_footLock{};
-    float                    d_clothBlend = 0.0f;
-    GarmentMotion            d_garmentsShown = GarmentMotion::Springs;
     AnimationMethods         d_methodsShown;        // last frame's: a change is a cut
     bool                     d_settleCloth = false; // a cut: let the garment hang first
     // emote contacts and tweaks for the shown character

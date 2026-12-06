@@ -8,13 +8,6 @@ namespace grphx
 void SecondaryAnimation::reset()
 {
     d_springs.reset();
-    resetCloth();
-}
-
-void SecondaryAnimation::resetCloth()
-{
-    d_boneCloth.reset();
-    d_meshCloth.reset();
 }
 
 void SecondaryAnimation::advance(
@@ -22,10 +15,12 @@ void SecondaryAnimation::advance(
     SkinnedModel const &model,
     glm::mat4 const &toWorld,
     float dt,
-    GarmentMotion garments,
+    GarmentMotion,
     SecondaryMotionStrength const &strength,
     float settleSeconds)
 {
+    // Settling holds the pose still while the springs come to rest; the cloth methods that
+    // used to hook in here were removed, so the garment modes all use the springs.
     if (settleSeconds > 0.0f)
     {
         Pose const held = pose;
@@ -35,42 +30,25 @@ void SecondaryAnimation::advance(
         for (size_t step = 0; step < steps; ++step)
         {
             pose = held;
-            d_springs.update(pose, model, toWorld, kStep, strength, garments);
+            d_springs.update(pose, model, toWorld, kStep, strength);
         }
     }
     else
-        d_springs.update(pose, model, toWorld, dt, strength, garments);
-
-    if (garments != GarmentMotion::BoneCloth)
-        return;
-    if (settleSeconds > 0.0f)
-        d_boneCloth.settle(pose, model, toWorld, settleSeconds);
-    d_boneCloth.update(pose, model, toWorld, dt);
+        d_springs.update(pose, model, toWorld, dt, strength);
 }
 
 void SecondaryAnimation::skin(
     std::vector<glm::mat4> &palette,
     SkinnedModel const &model,
     Pose const &pose,
-    glm::mat4 const &toWorld,
-    float dt,
-    GarmentMotion garments,
-    float clothBlend,
-    float settleSeconds)
+    glm::mat4 const &,
+    float,
+    GarmentMotion,
+    float,
+    float)
 {
     computeNodeTransforms(model, pose, d_nodes);
     paletteFromNodes(palette, model, d_nodes);
-    if (garments != GarmentMotion::MeshCloth or model.meshCloth.empty())
-        return;
-    if (clothBlend > 0.0f)
-        d_meshCloth.update(palette, model, d_nodes, toWorld, dt, clothBlend, settleSeconds);
-    else
-        d_meshCloth.reset();
-}
-
-ClothPenetration SecondaryAnimation::penetration(SkinnedModel const &model) const
-{
-    return d_boneCloth.penetration(model);
 }
 
 } // namespace grphx

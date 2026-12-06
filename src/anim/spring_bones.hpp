@@ -70,7 +70,6 @@ class SpringBones
     glm::vec3               d_airVelocity{0.0f};
     std::vector<glm::quat>  d_previousDelta;
     std::vector<glm::quat>  d_currentDelta;
-    GarmentMotion           d_garments = GarmentMotion::Springs;
     // Scratch the step reuses, so simulating does not allocate every frame.
     std::vector<glm::mat4>   d_animated;
     std::vector<glm::mat4>   d_world;
@@ -90,7 +89,6 @@ class SpringBones
             GarmentMotion garments = GarmentMotion::Springs);
 
     private:
-        bool drives(SkinnedModel const &model, size_t chain) const;
         Tilt tiltOf(
             SkinnedModel const &model,
             std::vector<glm::mat4> const &animated,

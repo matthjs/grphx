@@ -788,6 +788,9 @@ int run(AppOptions const &options)
                             &garmentMode,
                             "VRM springs\0Bone cloth\0Mesh cloth (test)\0"))
                         t.garments = static_cast<GarmentMotion>(garmentMode);
+                    if (t.garments != GarmentMotion::Springs)
+                        ImGui::TextDisabled(
+                            "Cloth simulation is removed; the VRM springs carry the garment.");
                     if (ImGui::TreeNode("Customize animation methods"))
                     {
                         ImGui::Checkbox(

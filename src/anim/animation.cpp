@@ -851,8 +851,6 @@ std::expected<SkinnedModel, std::string> loadRig(
     fitHairColliders(model);
     addHairArmColliders(model);
     measureRestClearance(model);
-    model.cloth = BoneClothRig::build(model, skin);
-    buildMeshCloth(model);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",
@@ -1013,17 +1011,10 @@ void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm
 void paletteFromNodes(
     std::vector<glm::mat4> &out, SkinnedModel const &model, std::span<glm::mat4 const> nodes)
 {
-    ClothMesh const &cloth = model.meshCloth;
     out.resize(model.palette.size());
-    size_t const skeletonEntries = cloth.empty() ? model.palette.size() : cloth.paletteBase;
-    for (size_t idx = 0; idx < skeletonEntries; ++idx)
+    for (size_t idx = 0; idx < model.palette.size(); ++idx)
         out[idx] =
             nodes[static_cast<size_t>(model.palette[idx].node)] * model.palette[idx].inverseBind;
-    for (size_t idx = 0; idx < cloth.bindings.size(); ++idx)
-    {
-        ClothBinding const &binding = cloth.bindings[idx];
-        out[cloth.paletteBase + idx] = blendedMatrix(out, binding.joints, binding.weights);
-    }
 }
 
 } // namespace grphx

@@ -276,7 +276,6 @@ class ClipRun
     std::vector<float> const &d_restEdges;
     std::vector<bool> const  &d_drawn;           // per vertex: some triangle uses it
     SecondaryAnimation        d_secondary;
-    GarmentMotion             d_garments;
     std::vector<float>        d_settledInside;   // per spring joint, at the first measurement
 
     public:
@@ -293,15 +292,13 @@ class ClipRun
             Retarget const &retarget,
             EmoteFit const &fit,
             std::vector<float> const &restEdges,
-            std::vector<bool> const &drawn,
-            GarmentMotion garments) :
+            std::vector<bool> const &drawn) :
             d_mannequin(mannequin),
             d_model(model),
             d_retarget(retarget),
             d_fit(fit),
             d_restEdges(restEdges),
-            d_drawn(drawn),
-            d_garments(garments)
+            d_drawn(drawn)
         {
         }
 
@@ -322,7 +319,7 @@ Pose ClipRun::pose(AnimationClip const &clip, float time, float dt)
     if (d_emote and clip.duration > 0.0f)
         play = {.emote = d_emote, .fraction = time / clip.duration, .weight = 1.0f};
     Pose pose = poseCharacter(d_mannequin, d_model, d_retarget, &d_fit, source, play, 0.0f, 1.0f);
-    d_secondary.advance(pose, d_model, d_model.rootFix, dt, d_garments);
+    d_secondary.advance(pose, d_model, d_model.rootFix, dt, GarmentMotion::Springs);
     return pose;
 }
 
@@ -404,11 +401,7 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
     std::vector<glm::mat4> palette;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds * kSampleRate);
     for (size_t step = 0; step != settleSteps; ++step)
-    {
         Pose const current = pose(clip, 0.0f, dt);
-        if (d_garments == GarmentMotion::MeshCloth)
-            d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, d_garments);
-    }
     // Idle plays long enough to see whether the hair comes to rest.
     float const length = idle ? std::max(clip.duration, 4.0f) : std::max(clip.duration, 0.5f);
     auto const steps = static_cast<size_t>(length * kSampleRate);
@@ -421,11 +414,10 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
             : std::min(time, clip.duration);
         Pose const current = pose(clip, clipTime, dt);
         measureSprings(current, previous, time, idle and time > 1.0f);
-        if (d_garments != GarmentMotion::MeshCloth and step % kSkinEvery != 0)
+        if (step % kSkinEvery != 0)
             continue;
-        d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, d_garments);
-        if (step % kSkinEvery == 0)
-            measureMesh(palette, time);
+        d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, GarmentMotion::Springs);
+        measureMesh(palette, time);
     }
 }
 
@@ -576,8 +568,7 @@ void noteProportions(
             "bone table");
 }
 
-ModelReport
-checkModel(SkinnedModel const &model, Mannequin const &mannequin, GarmentMotion garments)
+ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
 {
     ModelReport report;
     checkWeights(model, report);
@@ -616,7 +607,7 @@ checkModel(SkinnedModel const &model, Mannequin const &mannequin, GarmentMotion 
         AnimationClip const &played = mannequin.model.clips[static_cast<size_t>(clip)];
         auto const emote = std::ranges::find(
             mannequin.emotes, name, [](Emote const &entry) { return entry.name; });
-        ClipRun run(mannequin.model, model, *retarget, fit, restEdges, drawn, garments);
+        ClipRun run(mannequin.model, model, *retarget, fit, restEdges, drawn);
         run.play(played, name == "Idle", emote == mannequin.emotes.end() ? nullptr : &*emote);
         size_t const before = report.problems.size();
         reportRun(model, name, run, clipGroundDepth(mannequin.model, played), report);
@@ -655,7 +646,7 @@ void printGrid(std::vector<std::pair<std::string, ModelReport>> const &reports)
     log::info("Clips: {}", legend);
 }
 
-int checkModels(std::string const &name, GarmentMotion garments)
+int checkModels(std::string const &name, GarmentMotion)
 {
     std::vector<std::filesystem::path> const models = findModels(name == "all" ? "" : name);
     if (models.empty())
@@ -683,7 +674,7 @@ int checkModels(std::string const &name, GarmentMotion garments)
                 ++problems;
                 continue;
             }
-            ModelReport const report = checkModel(*model, mannequin, garments);
+            ModelReport const report = checkModel(*model, mannequin);
             log::info(
                 "Model {}: {}",
                 title,

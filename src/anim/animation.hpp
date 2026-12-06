@@ -1,9 +1,7 @@
 #pragma once
 
-#include "anim/bone_cloth_rig.hpp"
 #include "anim/emote_manifest.hpp"
 #include "anim/garment_layers.hpp"
-#include "anim/mesh_cloth.hpp"
 #include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
@@ -108,10 +106,6 @@ struct SkinnedModel
     std::array<bool, 2> tissueShapes{};
     // How this character plays emotes differently (its override file's "emotes").
     std::map<std::string, EmoteTweak, std::less<>> emoteTweaks;
-    // The cloth of the garment's bone chains (a skirt, a coat); empty without them.
-    BoneClothRig cloth;
-    // The skirt/coat mesh simulated as cloth (what BoneCloth cannot fold); empty without one.
-    ClothMesh meshCloth;
 
     int findClip(std::string_view name) const;
     std::optional<int> humanBone(std::string_view name) const;

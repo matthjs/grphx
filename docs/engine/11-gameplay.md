@@ -189,10 +189,10 @@ inner layer passes through the outer one when running. At load, each simulated v
 layer that lies behind another layer of the same mesh takes the skin weights of the nearest vertex
 over it: fully within 8 cm, blending back to its own weights by 15 cm.
 
-**Garment motion** (`anim/spring_bones.*`, `anim/bone_cloth.*`, `anim/mesh_cloth.*`):
-the Player panel defaults to VRM springs in both animation presets. Choose Bone cloth for
-the sewn bone strands or Mesh cloth (test) for long hems. The menu switches methods on the
-existing model. The same choice is available for captures and checks through `--garments`.
+**Garment motion** (`anim/spring_bones.*`): the Player panel uses the VRM springs in both
+animation presets. The bone- and mesh-cloth simulation methods were removed; the Garments
+menu and `--garments` option remain so a replacement can be added later, and they all fall
+back to the springs.
 [Animation module notes](../../src/anim/README.md#garment-animation)
 
 Clothing over soft tissue the spring bones move (chest, hips) also takes the skin's weights for

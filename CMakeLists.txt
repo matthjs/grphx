@@ -69,9 +69,6 @@ add_library(grphx_simulation OBJECT
     src/anim/limb_ik.cpp
     src/anim/emote_fit.cpp
     src/anim/body_colliders.cpp
-    src/anim/bone_cloth.cpp
-    src/anim/bone_cloth_rig.cpp
-    src/anim/mesh_cloth.cpp
     src/anim/soft_tissue_shape.cpp
     src/anim/garment_layers.cpp
     src/anim/secondary_animation.cpp

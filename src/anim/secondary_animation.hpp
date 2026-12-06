@@ -1,8 +1,6 @@
 #pragma once
 
 #include "anim/animation.hpp"
-#include "anim/bone_cloth.hpp"
-#include "anim/mesh_cloth.hpp"
 #include "anim/spring_bones.hpp"
 
 #include <glm/glm.hpp>
@@ -17,13 +15,10 @@ namespace grphx
 class SecondaryAnimation
 {
     SpringBones            d_springs;
-    BoneCloth              d_boneCloth;
-    ClothSimulation        d_meshCloth;
     std::vector<glm::mat4> d_nodes;
 
     public:
         void reset();
-        void resetCloth();
         void advance(
             Pose &pose,
             SkinnedModel const &model,
@@ -41,7 +36,6 @@ class SecondaryAnimation
             GarmentMotion garments,
             float clothBlend = 1.0f,
             float settleSeconds = 0.0f);
-        ClothPenetration penetration(SkinnedModel const &model) const;
 };
 
 } // namespace grphx
