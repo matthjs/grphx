@@ -76,6 +76,8 @@ MotionMatching::MotionMatching(SkinnedModel const &model)
         if (idx < 0)
             continue;
         AnimationClip const &clip = model.clips[static_cast<size_t>(idx)];
+        if (clip.duration <= 0.0f)
+            continue;
         glm::vec2 const travel = direction * clip.speed * scale;
         float const step = clip.duration / kSamples;
         Pose pose = model.restPose;
@@ -133,7 +135,8 @@ void MotionMatching::update(
     glm::vec2 travel,
     glm::vec2 intent,
     float dt,
-    bool active)
+    bool active,
+    bool inertialized)
 {
     if (d_frames.empty() or previous.empty() or dt <= 0.0f)
         return;
@@ -148,6 +151,7 @@ void MotionMatching::update(
         d_clip = -1;
         d_searchTime = 0.0f;
         d_inertializer.reset();
+        d_crossfade = 1.0f;
         return;
     }
     d_searchTime -= dt;
@@ -177,8 +181,13 @@ void MotionMatching::update(
         // A jump within the playing clip is not worth a transition; another clip is.
         if (choice and choice->clip != d_clip)
         {
-            if (d_clip >= 0)
+            if (inertialized and d_clip >= 0)
                 d_inertializer.transition(kSwitchHalfLife);
+            if (not inertialized)
+            {
+                d_outgoing = previous;
+                d_crossfade = 0.0f;
+            }
             d_clip = choice->clip;
             d_time = choice->time;
             d_clipSpeed = glm::length(choice->travel);
@@ -189,7 +198,19 @@ void MotionMatching::update(
     AnimationClip const &clip = model.clips[static_cast<size_t>(d_clip)];
     gait = model.restPose;
     sampleClip(clip, d_time, gait);
-    d_inertializer.apply(gait, dt);
+    if (inertialized)
+    {
+        d_crossfade = 1.0f;
+        d_inertializer.apply(gait, dt);
+    }
+    else
+    {
+        d_inertializer.reset();
+        constexpr float kCrossfadeSeconds = 0.13f;
+        d_crossfade = std::min(1.0f, d_crossfade + dt / kCrossfadeSeconds);
+        if (d_crossfade < 1.0f)
+            blendPoses(d_outgoing, gait, glm::smoothstep(0.0f, 1.0f, d_crossfade), gait);
+    }
     // Play the gait as fast as the character moves, within what still reads as that gait.
     float const rate =
         d_clipSpeed > 0.1f ? std::clamp(glm::length(travel) / d_clipSpeed, 0.5f, 2.0f) : 1.0f;

@@ -72,24 +72,14 @@ float jointShare(gfx::SkinnedVertex const &vertex, std::vector<bool> const &join
     return share;
 }
 
-glm::mat4 blendedMatrix(std::span<glm::mat4 const> palette, glm::uvec4 joints, glm::vec4 weights)
-{
-    glm::mat4 skin(0.0f);
-    for (glm::length_t component = 0; component < 4; ++component)
-        skin += palette[joints[component]] * weights[component];
-    return skin;
-}
-
 SkinSurface::SkinSurface(
     SkinnedModel const &model,
     std::span<PrimitiveRange const> primitives,
     std::optional<size_t> skinPrimitive) :
-    d_drawn(model.mesh.skinnedVertices.size(), false),
+    d_drawn(drawnVertices(model)),
     d_metre(1.0f / maxScale(model.rootFix)),
     d_cell(kReach / maxScale(model.rootFix))
 {
-    for (uint32_t const index : model.mesh.indices)
-        d_drawn[index] = true;
     std::vector<glm::mat4> palette;
     computePalette(model, model.restPose, palette);
     d_positions.reserve(model.mesh.skinnedVertices.size());
@@ -220,12 +210,7 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
     std::vector<int> regions(model.parents.size(), -1);
     for (auto const &bone : model.humanBones)
         regions[static_cast<size_t>(bone.second)] = bone.second;
-    for (int const node : model.order)
-    {
-        auto const idx = static_cast<size_t>(node);
-        if (regions[idx] < 0 and model.parents[idx] >= 0)
-            regions[idx] = regions[static_cast<size_t>(model.parents[idx])];
-    }
+    inheritNodeLabels(regions, model);
     // Each tissue chain's own palette entries: the skin carries all the body's tissue (chest and
     // hips), a garment only what it covers.
     std::vector<int> chainOf(model.palette.size(), -1);
@@ -260,12 +245,7 @@ void SkinSurface::findSkin(SkinnedModel const &model, std::span<PrimitiveRange c
         for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
         {
             gfx::SkinnedVertex const &skinned = model.mesh.skinnedVertices[vertex];
-            glm::length_t main = 0;
-            for (glm::length_t component = 1; component < 4; ++component)
-                if (skinned.weights[component] > skinned.weights[main])
-                    main = component;
-            int const region =
-                regions[static_cast<size_t>(model.palette[skinned.joints[main]].node)];
+            int const region = regions[static_cast<size_t>(mainBone(model, skinned))];
             if (region >= 0)
                 reached[static_cast<size_t>(region)] = true;
             for (glm::length_t component = 0; component < 4; ++component)
@@ -308,21 +288,12 @@ void SkinSurface::indexRegions(
     std::vector<int> regions(model.parents.size(), -1);
     for (auto const &bone : model.humanBones)
         regions[static_cast<size_t>(bone.second)] = bone.second;
-    for (int const node : model.order)
-    {
-        auto const idx = static_cast<size_t>(node);
-        if (regions[idx] < 0 and model.parents[idx] >= 0)
-            regions[idx] = regions[static_cast<size_t>(model.parents[idx])];
-    }
+    inheritNodeLabels(regions, model);
     d_skinRegions.reserve(d_range.count);
     for (uint32_t vertex = d_range.first; vertex < d_range.first + d_range.count; ++vertex)
     {
         gfx::SkinnedVertex const &skinned = model.mesh.skinnedVertices[vertex];
-        glm::length_t main = 0;
-        for (glm::length_t component = 1; component < 4; ++component)
-            if (skinned.weights[component] > skinned.weights[main])
-                main = component;
-        int const node = model.palette[skinned.joints[main]].node;
+        int const node = mainBone(model, skinned);
         d_skinRegions.push_back(regions[static_cast<size_t>(node)]);
     }
     d_targetRegions.resize(d_positions.size());

@@ -148,14 +148,6 @@ Candidate const *nearestOnOtherLayer(
     return nearest;
 }
 
-std::vector<bool> drawnVertices(SkinnedModel const &model)
-{
-    std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
-    for (uint32_t const index : model.mesh.indices)
-        drawn[index] = true;
-    return drawn;
-}
-
 void applyInfluences(std::vector<gfx::SkinnedVertex> &vertices, std::span<Influences const> changes)
 {
     for (Influences const &change : changes)
@@ -524,11 +516,7 @@ void followSkinTissue(SkinnedModel &model, SkinSurface const &skin)
     for (Influences &change : changes)
     {
         gfx::SkinnedVertex &vertex = vertices[change.vertex];
-        glm::length_t strongest = 0;
-        for (glm::length_t component = 1; component < 4; ++component)
-            if (vertex.weights[component] > vertex.weights[strongest])
-                strongest = component;
-        glm::mat4 const space = palette[vertex.joints[strongest]];
+        glm::mat4 const space = palette[dominantJoint(vertex)];
         for (glm::length_t component = 0; component < 4; ++component)
             if (change.weights[component] > 0.0f)
                 change.joints[component] =

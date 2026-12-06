@@ -187,27 +187,24 @@ next steps.
 dress, often weights each layer to different spring chains. The chains swing on their own, so the
 inner layer passes through the outer one when running. At load, each simulated vertex of an inner
 layer that lies behind another layer of the same mesh takes the skin weights of the nearest vertex
-over it: fully within 8 cm, blending back to its own weights by 15 cm. Covered layers then move as
-one, as with the weight transfer clothing tools use. A spatial grid finds the nearest vertex, so
-large meshes load quickly. On a long robe over a dress, the time the dress spends in front of the
-robe while running fell from about 7% to 1%.
+over it: fully within 8 cm, blending back to its own weights by 15 cm.
+
+**Garment motion** (`anim/spring_bones.*`, `anim/bone_cloth.*`, `anim/mesh_cloth.*`):
+the Player panel defaults to VRM springs in both animation presets. Choose Bone cloth for
+the sewn bone strands or Mesh cloth (test) for long hems. The menu switches methods on the
+existing model. The same choice is available for captures and checks through `--garments`.
+[Animation module notes](../../src/anim/README.md#garment-animation)
 
 Clothing over soft tissue the spring bones move (chest, hips) also takes the skin's weights for
 those bones, from the skin triangle under each garment vertex (barycentric, fully within 6 cm,
 fading out by 15 cm). Tight clothing then jiggles with the body instead of the body passing
 through it.
 
-**Soft tissue size** (`anim/soft_tissue_shape.cpp`, `anim/skin_surface.cpp`): the Player panel's
-upper- and lower-body sliders (0.5× to 3× the model's volume) use morph targets (blend shapes),
-as body sliders in games and character creators do; the bones keep only the jiggle. At load, the
-skin is found as the primitive that the most tissue chains move. For each kind of tissue the
-engine builds two shapes: a fuller one, which swells the skin along its smoothed normals by as
-much as the tissue stands out from its outline (where its weights fade), with upper-body tissue
-sinking a little under its weight; and a slimmer one, which flattens it towards the outline along
-the chain's outward direction, so the surface never folds. Clothing takes the offset of the skin
-triangle under each vertex, as outfit tools conform clothes to a body, and is then pushed out
-wherever the skin at the fullest or slimmest size would still pass through it. Offsets are linear
-in the shape weight, so clear at both ends means clear in between. A slider at size `s` weighs
-the shape by `cbrt(s) - 1`: scaling volume by `s` scales lengths by its cube root. The vertex
-shader adds the shapes in bind space before skinning, also for the previous frame (motion
-vectors) and the shadow pass.
+**Soft tissue size** (`anim/soft_tissue_shape.cpp`): the Player panel’s **Upper** and
+**Lower** sliders weigh the size morph by `s - 1`. The bones still handle secondary motion.
+Morphs follow smoothed tissue weights and use the weighted outfit surface if the body geometry
+under it was removed. Models without tissue weights use a local skin shape fitted around the
+humanoid joints when there is enough surface on both sides. Nearby layers follow that change
+and are fitted at the slider endpoints.
+The shader applies the bind-space offsets in colour, shadows and motion vectors. Use
+`--upper-size` and `--lower-size` to reproduce a setting in a model sheet.

@@ -45,6 +45,9 @@ struct PackedSkinnedMesh
     std::vector<PackedMorph>         morphs;
 };
 
+// The same weights as the shader reads from a packed vertex.
+glm::vec4 quantizedSkinWeights(glm::vec4 weights);
+
 PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices);
 
 } // namespace grphx::gfx

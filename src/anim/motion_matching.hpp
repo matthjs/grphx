@@ -11,7 +11,7 @@ namespace grphx
 
 // Motion matching over the gait cycles (and standing): every tenth of a second it searches all
 // their frames for the one whose feet and desired path best continue the current motion, and
-// switches to it with an inertialized transition. Velocities are in world units per second:
+// switches to it with a short transition. Velocities are in world units per second:
 // x to the character's left, y forward.
 class MotionMatching
 {
@@ -36,6 +36,8 @@ class MotionMatching
     std::vector<glm::mat4> d_transforms;
     Feet                   d_previousFeet{};
     Inertializer           d_inertializer;
+    Pose                   d_outgoing;
+    float                  d_crossfade = 1.0f;
     int                    d_clip = -1;
     float                  d_time = 0.0f;
     float                  d_searchTime = 0.0f;
@@ -51,7 +53,8 @@ class MotionMatching
             glm::vec2 travel,
             glm::vec2 intent,
             float dt,
-            bool active);
+            bool active,
+            bool inertialized);
 
     private:
         Feet feet(SkinnedModel const &model, Pose const &pose);

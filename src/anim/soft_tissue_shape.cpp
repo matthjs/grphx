@@ -8,7 +8,9 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -19,6 +21,7 @@ namespace
 {
 
 constexpr float kSmoothing = 0.05f;      // metres: the outline and normals are softened over this
+constexpr float kMaxGrowth = 0.035f;     // metres per slider unit, including clothing-only rigs
 constexpr float kDroop = 0.3f;           // how far fuller upper-body tissue sinks, per its swelling
 constexpr float kSimulatedShare = 0.05f; // vertices this much moved by hair bones are left alone
 constexpr float kRim = 0.25f;            // softened weights below this mark a tissue's outline
@@ -100,6 +103,33 @@ TissuePart findPart(SkinnedModel const &model, SoftTissue part)
         found.chains.push_back(std::move(tissue));
     }
     return found;
+}
+
+// Some outfits omit covered body geometry. Pick the surface that carries the tissue there,
+// so an outfit with authored breast weights still has a size shape.
+std::optional<size_t>
+tissueSurface(SkinnedModel const &model, SkinSurface const &skin, TissuePart const &part)
+{
+    std::optional<size_t> best;
+    float most = 0.0f;
+    for (size_t idx = 0; idx < model.primitives.size(); ++idx)
+    {
+        PrimitiveRange const &range = model.primitives[idx];
+        float share = 0.0f;
+        for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
+            if (skin.drawn(vertex))
+                share += jointShare(model.mesh.skinnedVertices[vertex], part.joints);
+        if (share <= 0.0f)
+            continue;
+        if (idx == skin.primitive())
+            return idx;
+        if (share > most)
+        {
+            most = share;
+            best = idx;
+        }
+    }
+    return best;
 }
 
 // How much of each skin vertex the part's bones carry, softened over a few centimetres (weights
@@ -200,19 +230,103 @@ SizeOffsets skinOffsets(
             continue;
         TissueChain const &chain = part.chains[owner[vertex]];
         float const rim = rims[owner[vertex]];
-        float const depth = std::max(apexes[owner[vertex]] - rim, 0.0f);
+        float const depth =
+            std::clamp(apexes[owner[vertex]] - rim, 0.0f, kMaxGrowth * skin.metre());
         // Out along the skin and the chain together: the skin's normals alone turn towards the
         // other side between paired tissue (the cleavage), and the two would swell into each other.
-        glm::vec3 const out = glm::normalize(normals[vertex] + chain.outward);
+        glm::vec3 const direction = normals[vertex] + chain.outward;
+        glm::vec3 const out =
+            glm::dot(direction, direction) > 1e-8f ? glm::normalize(direction) : chain.outward;
         offsets.fuller[vertex] = depth * amount * out;
         if (kind == SoftTissue::Upper) // models stand with +y up at rest
             offsets.fuller[vertex].y -= kDroop * depth * amount * amount;
-        offsets.slimmer[vertex] = -amount * std::max(heights[vertex] - rim, 0.0f) * chain.outward;
+        offsets.slimmer[vertex] = -amount *
+            std::clamp(heights[vertex] - rim, 0.0f, 2.0f * kMaxGrowth * skin.metre()) *
+            chain.outward;
     }
     return offsets;
 }
 
-// Garment vertices take the offset of the skin under them.
+// A compact bilateral patch on the skin is enough for rigs with humanoid joints but no
+// dedicated tissue weights. The skeleton sets the scale and the skin's region, normal and
+// depth keep the patch off the arms, abdomen and the other side of the torso.
+SizeOffsets unriggedOffsets(SkinnedModel const &model, SkinSurface const &skin, SoftTissue kind)
+{
+    size_t const count = model.mesh.skinnedVertices.size();
+    SizeOffsets offsets{
+        .fuller = std::vector<glm::vec3>(count, glm::vec3(0)),
+        .slimmer = std::vector<glm::vec3>(count, glm::vec3(0))};
+    constexpr std::array<char const *, 5> kLandmarks{
+        "hips", "leftUpperLeg", "rightUpperLeg", "leftUpperArm", "rightUpperArm"};
+    std::array<glm::vec3, kLandmarks.size()> landmarks{};
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(model, model.restPose, nodes);
+    for (size_t idx = 0; idx < kLandmarks.size(); ++idx)
+    {
+        auto const found = model.humanBones.find(kLandmarks[idx]);
+        if (found == model.humanBones.end())
+            return offsets;
+        landmarks[idx] = glm::vec3(nodes[static_cast<size_t>(found->second)][3]);
+    }
+    glm::vec3 const pelvis = 0.5f * (landmarks[1] + landmarks[2]);
+    glm::vec3 const shoulders = 0.5f * (landmarks[3] + landmarks[4]);
+    glm::vec3 const torso = shoulders - landmarks[0];
+    glm::vec3 const hipsAcross = landmarks[1] - landmarks[2];
+    float const height = glm::length(torso);
+    glm::vec3 const front = glm::cross(hipsAcross, torso);
+    if (height < 0.1f * skin.metre() or glm::dot(front, front) <= 1e-12f)
+        return offsets;
+    glm::vec3 const up = torso / height;
+    bool const upper = kind == SoftTissue::Upper;
+    glm::vec3 const outward = (upper ? 1.0f : -1.0f) * glm::normalize(front);
+    glm::vec3 const side = glm::normalize(glm::cross(up, glm::normalize(front)));
+    float const width = 0.5f * glm::length(upper ? landmarks[3] - landmarks[4] : hipsAcross);
+    if (width < 0.025f * skin.metre())
+        return offsets;
+
+    constexpr std::array<char const *, 3> kChest{"spine", "chest", "upperChest"};
+    std::array<int, 3> regions{-1, -1, -1};
+    for (size_t idx = 0; idx < regions.size(); ++idx)
+    {
+        auto const found = model.humanBones.find(upper ? kChest[idx] : kLandmarks[idx]);
+        if (found != model.humanBones.end())
+            regions[idx] = found->second;
+    }
+    glm::vec3 const center = upper ? shoulders - 0.24f * torso : pelvis + 0.065f * torso;
+    float const radiusX = (upper ? 0.6f : 1.3f) * width;
+    float const radiusY = (upper ? 0.21f : 0.26f) * height;
+    float const depth = std::min(kMaxGrowth * skin.metre(), 0.23f * radiusX);
+    std::array<size_t, 2> supported{};
+    PrimitiveRange const &range = skin.range();
+    for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
+    {
+        if (not skin.drawn(vertex) or skin.region(vertex) < 0 or
+            std::ranges::find(regions, skin.region(vertex)) == regions.end())
+            continue;
+        glm::vec3 const offset = skin.position(vertex) - center;
+        float const across = glm::dot(offset, side);
+        float const x = (std::abs(across) - 0.56f * width) / radiusX;
+        float const y = glm::dot(offset, up) / radiusY;
+        float const facing = glm::smoothstep(0.1f, 0.75f, glm::dot(skin.normal(vertex), outward));
+        float const surface = glm::smoothstep(0.0f, 0.3f * width, glm::dot(offset, outward));
+        float const weight = (1.0f - glm::smoothstep(0.0f, 1.0f, x * x + y * y)) * facing * surface;
+        if (weight <= 0.0f)
+            continue;
+        offsets.fuller[vertex] = depth * weight * outward;
+        offsets.slimmer[vertex] = -offsets.fuller[vertex];
+        if (weight > 0.1f)
+            ++supported[across > 0.0f ? 1u : 0u];
+    }
+    if (std::ranges::min(supported) < 3)
+    {
+        std::ranges::fill(offsets.fuller, glm::vec3(0));
+        std::ranges::fill(offsets.slimmer, glm::vec3(0));
+    }
+    return offsets;
+}
+
+// Garment vertices take the offset of the skin under them, near or far: a size change moves the
+// whole garment shell, not only the tight parts (a coat's chest follows the bust even loose).
 void conformGarments(
     SkinnedModel const &model, SkinSurface const &skin, std::vector<glm::vec3> &offsets)
 {
@@ -223,13 +337,13 @@ void conformGarments(
         if (not skin.drawn(vertex) or skin.onSkin(vertex) or
             jointShare(vertices[vertex], hair) >= kSimulatedShare)
             continue;
-        std::optional<SkinSample> const under = skin.under(vertex);
-        if (not under)
+        std::optional<SkinSample> const under = skin.nearest(vertex);
+        if (not under or under->height < -kTightFit * skin.metre())
             continue;
         glm::vec3 offset(0.0f);
         for (glm::length_t corner = 0; corner < 3; ++corner)
             offset += under->weights[corner] * offsets[under->corners[static_cast<size_t>(corner)]];
-        offsets[vertex] = under->follow * offset;
+        offsets[vertex] = offset;
     }
 }
 
@@ -259,7 +373,12 @@ std::vector<glm::vec3> clothingClearance(
         if (not before or before->height < -kTightFit * skin.metre())
             continue; // inside the body: not clothing over it
         std::optional<SkinSample> const after = sized.nearest(vertex);
-        float const gap = before->height; // as close as at rest, even if it clipped then
+        // Preserve the rest gap where the original skin actually moved. The signed distance
+        // alone can change next to a cut or a recalculated normal on an unrelated surface.
+        glm::vec3 const motion = sized.onSurface(*before) - skin.onSurface(*before);
+        float const gap = before->height;
+        if (glm::dot(motion, motion) <= 1e-10f and offsets[vertex] == glm::vec3(0.0f))
+            continue;
         if (after and after->height < gap)
             clearance[vertex] = after->normal * (gap - after->height) / steps;
     }
@@ -279,17 +398,24 @@ std::array<bool, 2> buildSoftTissueShapes(SkinnedModel &model, SkinSurface const
     for (SoftTissue const kind : {SoftTissue::Upper, SoftTissue::Lower})
     {
         TissuePart const part = findPart(model, kind);
-        if (part.chains.empty())
+        std::optional<size_t> const source =
+            part.chains.empty() ? std::nullopt : tissueSurface(model, skin, part);
+        std::optional<SkinSurface> garment;
+        if (source and source != skin.primitive())
+            garment.emplace(model, model.primitives, source);
+        SkinSurface const &surface = garment ? *garment : skin;
+        SizeOffsets offsets =
+            source ? skinOffsets(model, surface, part, kind) : unriggedOffsets(model, skin, kind);
+        if (std::ranges::none_of(
+                offsets.fuller, [](glm::vec3 const &at) { return at != glm::vec3(0); }))
             continue;
-        SizeOffsets offsets = skinOffsets(model, skin, part, kind);
-        conformGarments(model, skin, offsets.fuller);
-        conformGarments(model, skin, offsets.slimmer);
-        // Clothing kept over the skin at both ends of the range is over it all the way between:
-        // skin and clothing both move linearly with the size.
+        conformGarments(model, surface, offsets.fuller);
+        conformGarments(model, surface, offsets.slimmer);
+        // Fit the displaced clothing against the resized surface at the slider endpoints.
         std::vector<glm::vec3> const fuller =
-            clothingClearance(model, skin, offsets.fuller, tissueGrowth(kFullestTissue));
+            clothingClearance(model, surface, offsets.fuller, tissueGrowth(kFullestTissue));
         std::vector<glm::vec3> const slimmer =
-            clothingClearance(model, skin, offsets.slimmer, -tissueGrowth(kSlimmestTissue));
+            clothingClearance(model, surface, offsets.slimmer, -tissueGrowth(kSlimmestTissue));
         size_t shaped = 0;
         for (size_t vertex = 0; vertex < vertices.size(); ++vertex)
         {
@@ -308,9 +434,12 @@ std::array<bool, 2> buildSoftTissueShapes(SkinnedModel &model, SkinSurface const
         }
         built[static_cast<size_t>(kind)] = shaped > 0;
         log::info(
-            "  Soft tissue: {} size shape over {} vertices",
-            kind == SoftTissue::Upper ? "upper-body" : "lower-body",
-            shaped);
+            "  Soft tissue: {} size shape over {} vertices ({} source)",
+            kind == SoftTissue::Upper ? "upper" : "lower",
+            shaped,
+            garment      ? "outfit weights"
+                : source ? "skin weights"
+                         : "skin geometry");
     }
     return built;
 }

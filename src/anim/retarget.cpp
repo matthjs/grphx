@@ -74,14 +74,6 @@ ModelSpace modelSpace(SkinnedModel const &model, Pose const &pose)
     return result;
 }
 
-std::optional<int> humanBone(SkinnedModel const &model, char const *name)
-{
-    auto const found = model.humanBones.find(name);
-    if (found == model.humanBones.end())
-        return std::nullopt;
-    return found->second;
-}
-
 glm::vec3 position(ModelSpace const &space, int node)
 {
     glm::vec3 const translation(space.matrices[static_cast<size_t>(node)][3]);
@@ -118,9 +110,9 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
 {
     for (Chain const &chain : kChains)
         for (char const *bone : {chain.bone, chain.child})
-            if (not chain.optional and bone and not humanBone(target, bone))
+            if (not chain.optional and bone and not target.humanBone(bone))
                 return std::unexpected(std::format("the model has no '{}' bone", bone));
-    if (not humanBone(source, "hips"))
+    if (not source.humanBone("hips"))
         return std::unexpected("the source model has no 'hips' bone");
     // Present in both now (checked above).
     auto const targetNode = [&](char const *name) { return target.humanBones.at(name); };
@@ -138,7 +130,7 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
         sampleClip(source.clips[static_cast<size_t>(idle)], 0.0f, idlePose);
         ModelSpace const sourceIdle = modelSpace(source, idlePose);
         for (char const *bone : {"leftShoulder", "rightShoulder"})
-            if (std::optional<int> const node = humanBone(source, bone))
+            if (std::optional<int> const node = source.humanBone(bone))
                 retarget.d_sourceRest[static_cast<size_t>(*node)] =
                     sourceIdle.rotations[static_cast<size_t>(*node)];
     }
@@ -153,17 +145,15 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     // Bone directions in the rest poses, in source space.
     auto const sourceDirection = [&](Chain const &chain) -> std::optional<glm::vec3>
     {
-        std::optional<int> const bone = humanBone(source, chain.bone);
-        std::optional<int> const child =
-            chain.child ? humanBone(source, chain.child) : std::nullopt;
+        std::optional<int> const bone = source.humanBone(chain.bone);
+        std::optional<int> const child = chain.child ? source.humanBone(chain.child) : std::nullopt;
         if (not bone or not child)
             return std::nullopt;
         return glm::normalize(position(sourceRest, *child) - position(sourceRest, *bone));
     };
     auto const targetDirection = [&](Chain const &chain) -> std::optional<glm::vec3>
     {
-        std::optional<int> const child =
-            chain.child ? humanBone(target, chain.child) : std::nullopt;
+        std::optional<int> const child = chain.child ? target.humanBone(chain.child) : std::nullopt;
         if (not child)
             return std::nullopt;
         glm::vec3 const offset =
@@ -177,8 +167,8 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     glm::quat spineAlign(1.0f, 0.0f, 0.0f, 0.0f); // aligns the target's spine chain with the source
     for (Chain const &chain : kChains)
     {
-        std::optional<int> const sourceBone = humanBone(source, chain.bone);
-        std::optional<int> const targetBone = humanBone(target, chain.bone);
+        std::optional<int> const sourceBone = source.humanBone(chain.bone);
+        std::optional<int> const targetBone = target.humanBone(chain.bone);
         if (not sourceBone or not targetBone)
             continue; // e.g. the mannequin has no feet: they follow the shins
 
@@ -208,10 +198,10 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     // A character with a full spine chain bends it smoothly: share the source's single spine
     // rotation down the chain, so clothes weighted across it curve instead of shearing at one
     // hinge. The mannequin target has only one spine bone, so its baking is unchanged.
-    std::optional<int> const targetSpine = humanBone(target, "spine");
-    std::optional<int> const targetChest = humanBone(target, "chest");
-    std::optional<int> const targetUpperChest = humanBone(target, "upperChest");
-    std::optional<int> const sourceSpine = humanBone(source, "spine");
+    std::optional<int> const targetSpine = target.humanBone("spine");
+    std::optional<int> const targetChest = target.humanBone("chest");
+    std::optional<int> const targetUpperChest = target.humanBone("upperChest");
+    std::optional<int> const sourceSpine = source.humanBone("spine");
     if (targetSpine and targetChest and sourceSpine)
     {
         auto const share = [&](int node, float weight)
@@ -251,7 +241,7 @@ Retarget::create(SkinnedModel const &source, SkinnedModel const &target)
     retarget.d_toHipsParent = glm::inverse(parentRest) *
         glm::mat3_cast(glm::inverse(retarget.d_facing)) * sourceParentRest;
     retarget.d_eyes = {
-        humanBone(target, "leftEye").value_or(-1), humanBone(target, "rightEye").value_or(-1)};
+        target.humanBone("leftEye").value_or(-1), target.humanBone("rightEye").value_or(-1)};
     // The shared rig has no finger tracks. Give straight bind-pose fingers a loose curl
     // around the palm's transverse axis, leaving an already curled hand alone.
     for (std::string const side : {"left", "right"})
@@ -318,7 +308,7 @@ void Retarget::configureArmHang(SkinnedModel const &source, SkinnedModel const &
     // Body vertices: not the arms themselves, and not the head with its hair.
     std::vector<bool> excluded(target.restPose.size(), false);
     for (char const *bone : {"leftUpperArm", "rightUpperArm", "head"})
-        if (std::optional<int> const node = humanBone(target, bone))
+        if (std::optional<int> const node = target.humanBone(bone))
         {
             excluded[static_cast<size_t>(*node)] = true;
             for (int const child : target.order) // parents come first
@@ -347,11 +337,11 @@ void Retarget::configureArmHang(SkinnedModel const &source, SkinnedModel const &
     for (size_t side = 0; side < 2; ++side)
     {
         std::string const prefix = side == 0 ? "left" : "right";
-        std::optional<int> const sourceUpper = humanBone(source, (prefix + "UpperArm").c_str());
-        std::optional<int> const sourceLower = humanBone(source, (prefix + "LowerArm").c_str());
-        std::optional<int> const targetUpper = humanBone(target, (prefix + "UpperArm").c_str());
-        std::optional<int> const targetLower = humanBone(target, (prefix + "LowerArm").c_str());
-        std::optional<int> const targetHand = humanBone(target, (prefix + "Hand").c_str());
+        std::optional<int> const sourceUpper = source.humanBone(prefix + "UpperArm");
+        std::optional<int> const sourceLower = source.humanBone(prefix + "LowerArm");
+        std::optional<int> const targetUpper = target.humanBone(prefix + "UpperArm");
+        std::optional<int> const targetLower = target.humanBone(prefix + "LowerArm");
+        std::optional<int> const targetHand = target.humanBone(prefix + "Hand");
         if (not sourceUpper or not sourceLower or not targetUpper or not targetLower or
             not targetHand)
             continue;
@@ -639,8 +629,8 @@ Pose Retarget::apply(
 
     // A large head-versus-chest bend is shared with the neck instead of hinging entirely at the
     // head, so the neck mesh curves over two joints. Ordinary head motion is below the gate.
-    int const neck = humanBone(target, "neck").value_or(-1);
-    int const head = humanBone(target, "head").value_or(-1);
+    int const neck = target.humanBone("neck").value_or(-1);
+    int const head = target.humanBone("head").value_or(-1);
     if (neck >= 0 and head >= 0 and target.parents[static_cast<size_t>(head)] == neck)
     {
         int const parent = target.parents[static_cast<size_t>(neck)];

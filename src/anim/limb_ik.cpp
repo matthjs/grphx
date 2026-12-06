@@ -17,16 +17,11 @@ namespace
 
 constexpr size_t kPointsPerBone = 400; // enough of a bone's surface to find its lowest point
 constexpr float kFreeShare = 0.05f;    // vertices moved more by hair or garment springs hang free
-constexpr int kRestPasses = 6;         // the lowest point moves a little as a segment turns
-constexpr float kNearJoint = 0.3f;     // the share of a segment next to a joint that rests there
-constexpr float kTight = 0.025f;       // metres: clothing this close to the skin touches with it
+constexpr float kRestTolerance = 0.0005f; // metres: already resting within half a millimetre
+constexpr int kRestPasses = 6;            // the lowest point moves a little as a segment turns
+constexpr float kNearJoint = 0.3f;        // the share of a segment next to a joint that rests there
+constexpr float kTight = 0.025f;          // metres: clothing this close to the skin touches with it
 constexpr float kBeyond = 0.5f; // how far the skin around a joint reaches past it, along the bone
-
-int boneNode(SkinnedModel const &model, std::string_view name)
-{
-    auto const found = model.humanBones.find(std::string(name));
-    return found == model.humanBones.end() ? -1 : found->second;
-}
 
 bool isFingerOrToe(std::string_view name)
 {
@@ -70,9 +65,9 @@ std::array<int, 3> limbChain(SkinnedModel const &model, std::string_view limb)
     std::string const side(limb.starts_with("left") ? "left" : "right");
     bool const leg = limb.ends_with("Foot") or limb.ends_with("Shin");
     return {
-        boneNode(model, side + (leg ? "UpperLeg" : "UpperArm")),
-        boneNode(model, side + (leg ? "LowerLeg" : "LowerArm")),
-        boneNode(model, side + (leg ? "Foot" : "Hand")),
+        model.humanBone(side + (leg ? "UpperLeg" : "UpperArm")).value_or(-1),
+        model.humanBone(side + (leg ? "LowerLeg" : "LowerArm")).value_or(-1),
+        model.humanBone(side + (leg ? "Foot" : "Hand")).value_or(-1),
     };
 }
 
@@ -86,6 +81,9 @@ glm::quat rotationOf(glm::mat4 const &transform)
 
 glm::quat arc(glm::vec3 from, glm::vec3 to)
 {
+    // A contact at the pivot has no lever arm and cannot define a turn.
+    if (glm::dot(from, from) < 1e-12f or glm::dot(to, to) < 1e-12f)
+        return {1.0f, 0.0f, 0.0f, 0.0f};
     from = glm::normalize(from);
     to = glm::normalize(to);
     float const cosine = glm::dot(from, to);
@@ -224,8 +222,7 @@ glm::vec3 LimbSurface::posed(Point const &point, std::vector<glm::mat4> const &n
     return sum;
 }
 
-float LimbSurface::extent(
-    SkinnedModel const &, std::vector<glm::mat4> const &nodes, int node, glm::vec3 direction) const
+float LimbSurface::extent(std::vector<glm::mat4> const &nodes, int node, glm::vec3 direction) const
 {
     if (node < 0 or std::cmp_greater_equal(node, d_points.size()) or
         std::cmp_greater_equal(node, nodes.size()))
@@ -250,16 +247,9 @@ LimbSurface::LimbSurface(SkinnedModel const &model) :
     for (auto const &[name, node] : model.humanBones)
         if (not isFingerOrToe(name))
             regions[static_cast<size_t>(node)] = node;
-    for (int const node : model.order)
-    {
-        auto const idx = static_cast<size_t>(node);
-        if (regions[idx] < 0 and model.parents[idx] >= 0)
-            regions[idx] = regions[static_cast<size_t>(model.parents[idx])];
-    }
+    inheritNodeLabels(regions, model);
     std::vector<gfx::SkinnedVertex> const &vertices = model.mesh.skinnedVertices;
-    std::vector<bool> drawn(vertices.size(), false);
-    for (uint32_t const index : model.mesh.indices)
-        drawn[index] = true;
+    std::vector<bool> const drawn = drawnVertices(model);
     std::vector<bool> const free =
         springJoints(model, [](SpringChain const &chain) { return not isTissue(chain); });
     // Loose clothing (a wide sleeve, a cuff) hangs away from the limb; what touches is the skin
@@ -383,8 +373,12 @@ void restOnGround(
             first = upper->y <= joint->y ? upper : joint;
         else
             first = upper ? upper : joint;
-        if (first)
+        bool adjusted = false;
+        if (first and std::abs(ground - first->y) > kRestTolerance)
+        {
+            adjusted = true;
             raise(pose, model, nodes, chain[0], *first, ground - first->y);
+        }
         // The lower segment rests along its whole length (a calf bulges more than its ends) and by
         // the hand's or foot's skin next to the joint, which turning the hand or foot hardly
         // moves.
@@ -398,14 +392,21 @@ void restOnGround(
             low = segment->y <= heel->y ? segment : heel;
         else
             low = segment ? segment : heel;
-        if (low)
+        if (low and std::abs(ground - low->y) > kRestTolerance)
+        {
+            adjusted = true;
             raise(pose, model, nodes, chain[1], *low, ground - low->y);
-        if (tip < 0)
-            continue;
+        }
         // The hand or foot turns until the rest of it, out to the fingers or toes, touches.
         if (std::optional<glm::vec3> const end =
-                surface.lowestPoint(model, nodes, chain[2], tip, -1.0f, 3.0f))
+                surface.lowestPoint(model, nodes, chain[2], tip, -1.0f, 3.0f);
+            end and std::abs(ground - end->y) > kRestTolerance)
+        {
+            adjusted = true;
             raise(pose, model, nodes, chain[2], *end, ground - end->y);
+        }
+        if (not adjusted)
+            break;
     }
     for (size_t idx = 0; idx != chain.size(); ++idx)
     {
@@ -444,7 +445,7 @@ void lowerHips(Pose &pose, SkinnedModel const &model, float drop)
 
 void moveHips(Pose &pose, SkinnedModel const &model, glm::vec3 const &offset)
 {
-    int const hips = boneNode(model, "hips");
+    int const hips = model.humanBone("hips").value_or(-1);
     if (hips < 0 or offset == glm::vec3(0.0f))
         return;
     std::vector<glm::mat4> nodes;

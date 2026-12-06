@@ -29,8 +29,6 @@ bool isTissue(SpringChain const &chain);
 bool isHair(SpringChain const &chain);
 // How much of `vertex` the marked palette entries move.
 float jointShare(gfx::SkinnedVertex const &vertex, std::vector<bool> const &joints);
-// The blended skinning matrix of a vertex's four influences.
-glm::mat4 blendedMatrix(std::span<glm::mat4 const> palette, glm::uvec4 joints, glm::vec4 weights);
 
 // A point on the skin under another vertex: a skin triangle's corners and the point's place in
 // it, and how much a garment vertex there follows the skin (one close to it, none far away).

@@ -483,11 +483,15 @@ int run(AppOptions const &options)
         "grphx",
         windowSize.x,
         windowSize.y,
-        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | background);
+        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | background |
+            (options.hiddenWindow ? SDL_WINDOW_HIDDEN : 0));
     if (not window)
         fatal(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
-    SDL_SetWindowPosition(
-        window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    if (not options.hiddenWindow)
+        SDL_SetWindowPosition(
+            window,
+            SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+            SDL_WINDOWPOS_CENTERED_DISPLAY(display));
 
     {
         auto startup = std::chrono::steady_clock::now();
@@ -524,6 +528,8 @@ int run(AppOptions const &options)
         Mannequin mannequin = buildMannequin(kCharacterHeight);
         gfx::MeshId const characterMesh = renderer.uploadMesh(mannequin.model.mesh);
         Player player(physics, mannequin.model, world.spawnPoint());
+        player.tuning().softTissue = options.softTissue;
+        player.tuning().garments = options.garments;
         if (options.simpleAnimation)
             player.tuning().methods = AnimationMethods::simple();
         // Every emote baked into the mannequin; the wheel offers those not marked hidden.
@@ -766,16 +772,24 @@ int run(AppOptions const &options)
                     if (characters.size() == 1)
                         ImGui::TextDisabled("Add .vrm / .glb models to assets/private/");
                     PlayerTuning &t = player.tuning();
-                    if (ImGui::TreeNode("Animation methods"))
+                    AnimationMethods &methods = t.methods;
+                    ImGui::TextUnformatted("Animation mode");
+                    if (ImGui::RadioButton("Simple", methods == AnimationMethods::simple()))
                     {
-                        AnimationMethods &methods = t.methods;
-                        int preset = methods == AnimationMethods{}  ? 0
-                            : methods == AnimationMethods::simple() ? 1
-                                                                    : 2;
-                        if (ImGui::Combo("Methods", &preset, "Advanced\0Simple\0Custom\0") and
-                            preset != 2)
-                            methods = preset == 0 ? AnimationMethods{} : AnimationMethods::simple();
-                        ImGui::Checkbox("Bone cloth (off: spring bones)", &methods.boneCloth);
+                        methods = AnimationMethods::simple();
+                        t.garments = GarmentMotion::Springs;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::RadioButton("Experimental", methods == AnimationMethods{}))
+                        methods = AnimationMethods{};
+                    int garmentMode = static_cast<int>(t.garments);
+                    if (ImGui::Combo(
+                            "Garments",
+                            &garmentMode,
+                            "VRM springs\0Bone cloth\0Mesh cloth (test)\0"))
+                        t.garments = static_cast<GarmentMotion>(garmentMode);
+                    if (ImGui::TreeNode("Customize animation methods"))
+                    {
                         ImGui::Checkbox(
                             "Inertialization (off: crossfade)", &methods.inertialization);
                         ImGui::Checkbox("Foot placement and locking", &methods.footPlacement);
@@ -809,17 +823,23 @@ int run(AppOptions const &options)
                     }
                     bool const upperShape = player.hasSoftTissue(SoftTissue::Upper);
                     bool const lowerShape = player.hasSoftTissue(SoftTissue::Lower);
-                    if ((upperShape or lowerShape) and ImGui::TreeNode("Soft tissue size"))
+                    if ((upperShape or lowerShape) and
+                        ImGui::TreeNodeEx("Soft tissue size", ImGuiTreeNodeFlags_DefaultOpen))
                     {
                         auto const slider = [](char const *label, float &size)
                         {
                             ImGui::SliderFloat(
-                                label, &size, 0.5f, 3.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+                                label,
+                                &size,
+                                kSlimmestTissue,
+                                kFullestTissue,
+                                "%.2fx",
+                                ImGuiSliderFlags_AlwaysClamp);
                         };
                         if (upperShape)
-                            slider("Upper body##size", t.softTissue.upper);
+                            slider("Upper##size", t.softTissue.upper);
                         if (lowerShape)
-                            slider("Lower body##size", t.softTissue.lower);
+                            slider("Lower##size", t.softTissue.lower);
                         if (ImGui::Button("Reset sizes"))
                             t.softTissue = {};
                         ImGui::TreePop();

@@ -24,6 +24,10 @@ fi
 
 status=0
 for file in $(find src -name '*.cpp'); do
+    # The macOS compile database contains the Objective-C++ implementation of this interface.
+    if [ "$file" = src/gfx/metal_fx_stub.cpp ] && [ "$build" = build/macos-debug ]; then
+        file=src/gfx/metal_fx.mm
+    fi
     "$tidy" -p "$build" --quiet $extra "$@" "$file" || status=1
 done
 exit $status

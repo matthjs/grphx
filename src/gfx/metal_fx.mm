@@ -165,7 +165,8 @@ MetalFx::MetalFx(Context &context) :
             d_status = "this GPU has no MetalFX scaler";
             return;
         }
-        if (@available(macOS 14.0, *))
+        // The availability guard cannot be combined with a runtime condition.
+        if (@available(macOS 14.0, *)) // NOLINT(readability-redundant-nested-if): see above
         {
             if (d_impl->temporalSupported)
             {
@@ -415,7 +416,7 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
                     log::error("MetalFX did not finish before the next Vulkan submission");
             }
         };
-    submission.encode = [this, frame, value]() -> bool
+    submission.encode = [this, frame, value] -> bool
     {
         @autoreleasepool
         {
@@ -423,14 +424,14 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
             if (impl.failed.load())
             {
                 impl.doneEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(impl.doneEvent.signaledValue), value);
+                    impl.doneEvent.signaledValue, value);
                 return false;
             }
             id<MTLCommandBuffer> buffer = [impl.queue commandBuffer];
             if (not buffer)
             {
                 impl.doneEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(impl.doneEvent.signaledValue), value);
+                    impl.doneEvent.signaledValue, value);
                 return false;
             }
             [buffer encodeWaitForEvent:impl.readyEvent value:value];
@@ -459,7 +460,7 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
                 state->failed.store(true);
                 // Let the Vulkan submission waiting for it go on; otherwise the frame hangs.
                 doneEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(doneEvent.signaledValue), value);
+                    doneEvent.signaledValue, value);
             }];
             [buffer commit];
             return true;

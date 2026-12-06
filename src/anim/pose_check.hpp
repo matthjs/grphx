@@ -1,5 +1,7 @@
 #pragma once
 
+#include "anim/vrm.hpp"
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -9,6 +11,7 @@ namespace grphx
 
 struct PoseCheckOptions
 {
+    GarmentMotion                        garments = GarmentMotion::Springs;
     std::string                          emote;     // the start of its name
     std::string                          character; // the start of a model file's name
     std::optional<float>                 time;      // seconds into the emote; default its middle

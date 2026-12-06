@@ -41,10 +41,73 @@ int SkinnedModel::findClip(std::string_view name) const
     return -1;
 }
 
+std::optional<int> SkinnedModel::humanBone(std::string_view name) const
+{
+    auto const found = humanBones.find(std::string(name));
+    if (found == humanBones.end())
+        return std::nullopt;
+    return found->second;
+}
+
+void inheritNodeLabels(std::span<int> labels, SkinnedModel const &model)
+{
+    for (int const node : model.order)
+    {
+        auto const idx = static_cast<size_t>(node);
+        int const parent = model.parents[idx];
+        if (labels[idx] == -1 and parent >= 0)
+            labels[idx] = labels[static_cast<size_t>(parent)];
+    }
+}
+
+uint32_t dominantJoint(gfx::SkinnedVertex const &vertex)
+{
+    glm::length_t strongest = 0;
+    for (glm::length_t component = 1; component < 4; ++component)
+        if (vertex.weights[component] > vertex.weights[strongest])
+            strongest = component;
+    return vertex.joints[strongest];
+}
+
+int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
+{
+    return model.palette[dominantJoint(vertex)].node;
+}
+
+std::vector<bool> drawnVertices(SkinnedModel const &model)
+{
+    std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
+    for (uint32_t const index : model.mesh.indices)
+        drawn[index] = true;
+    return drawn;
+}
+
+glm::mat4 blendedMatrix(std::span<glm::mat4 const> palette, glm::uvec4 joints, glm::vec4 weights)
+{
+    glm::mat4 skin(0.0f);
+    for (glm::length_t component = 0; component < 4; ++component)
+        skin += palette[joints[component]] * weights[component];
+    return skin;
+}
+
+std::vector<glm::vec3> skinVertices(
+    SkinnedModel const &model, std::span<glm::mat4 const> palette, glm::mat4 const &toWorld)
+{
+    std::vector<glm::vec3> positions;
+    positions.reserve(model.mesh.skinnedVertices.size());
+    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
+        positions.emplace_back(
+            toWorld * blendedMatrix(palette, vertex.joints, vertex.weights) * vertex.position);
+    return positions;
+}
+
 glm::mat4 nodeMatrix(NodePose const &p)
 {
-    return glm::translate(glm::mat4(1.0f), p.translation) * glm::mat4_cast(p.rotation) *
-        glm::scale(glm::mat4(1.0f), p.scale);
+    glm::mat4 matrix = glm::mat4_cast(p.rotation);
+    for (glm::length_t axis = 0; axis < 3; ++axis)
+        matrix[axis] *= p.scale[axis];
+    matrix[3] = glm::vec4(p.translation, 1.0f);
+    return matrix;
 }
 
 namespace
@@ -785,11 +848,12 @@ std::expected<SkinnedModel, std::string> loadRig(
     if (paintBindings)
         paintGarmentBindings(model, skin);
     model.tissueShapes = buildSoftTissueShapes(model, skin);
-    configureLegTissue(model, nodeNames);
+    configureLegTissue(model, model.nodeNames);
     fitHairColliders(model);
     addHairArmColliders(model);
     measureRestClearance(model);
     model.cloth = BoneClothRig::build(model, skin);
+    buildMeshCloth(model);
 
     log::info(
         "Loaded {}: {} vertices, {} joints, {} textures, {} humanoid bones, {} clips",
@@ -844,9 +908,7 @@ void fitToHeight(SkinnedModel &model, float targetHeight)
     glm::vec3 hi(std::numeric_limits<float>::lowest());
     for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
     {
-        glm::mat4 skin(0.0f);
-        for (glm::length_t k = 0; k < 4; ++k) // glm indexes vectors with length_t
-            skin += palette[vertex.joints[k]] * vertex.weights[k];
+        glm::mat4 const skin = blendedMatrix(palette, vertex.joints, vertex.weights);
         glm::vec3 const position = skin * vertex.position;
         lo = glm::min(lo, position);
         hi = glm::max(hi, position);
@@ -940,10 +1002,23 @@ void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm
 {
     std::vector<glm::mat4> global;
     computeNodeTransforms(model, pose, global);
+    paletteFromNodes(out, model, global);
+}
+
+void paletteFromNodes(
+    std::vector<glm::mat4> &out, SkinnedModel const &model, std::span<glm::mat4 const> nodes)
+{
+    ClothMesh const &cloth = model.meshCloth;
     out.resize(model.palette.size());
-    for (size_t idx = 0; idx < model.palette.size(); ++idx)
+    size_t const skeletonEntries = cloth.empty() ? model.palette.size() : cloth.paletteBase;
+    for (size_t idx = 0; idx < skeletonEntries; ++idx)
         out[idx] =
-            global[static_cast<size_t>(model.palette[idx].node)] * model.palette[idx].inverseBind;
+            nodes[static_cast<size_t>(model.palette[idx].node)] * model.palette[idx].inverseBind;
+    for (size_t idx = 0; idx < cloth.bindings.size(); ++idx)
+    {
+        ClothBinding const &binding = cloth.bindings[idx];
+        out[cloth.paletteBase + idx] = blendedMatrix(out, binding.joints, binding.weights);
+    }
 }
 
 } // namespace grphx

@@ -45,7 +45,6 @@ class BoneCloth
             Pose const &pose, SkinnedModel const &model, glm::mat4 const &toWorld, float seconds);
         // The points inside the body's colliders, after the last update (for the checks).
         ClothPenetration penetration(SkinnedModel const &model) const;
-        std::span<glm::vec3 const> points() const { return d_world; }
 
     private:
         void fit(BoneClothRig const &rig, glm::vec3 const &up, float ground);

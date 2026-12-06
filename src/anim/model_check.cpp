@@ -1,14 +1,13 @@
 #include "anim/model_check.hpp"
 
 #include "anim/animation.hpp"
-#include "anim/bone_cloth.hpp"
 #include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
 #include "anim/model_overrides.hpp"
 #include "anim/model_report.hpp"
 #include "anim/retarget.hpp"
-#include "anim/spring_bones.hpp"
+#include "anim/secondary_animation.hpp"
 #include "core/log.hpp"
 
 #include <glm/gtx/norm.hpp>
@@ -67,16 +66,6 @@ std::string boneName(SkinnedModel const &model, int node)
         not model.nodeNames[static_cast<size_t>(node)].empty())
         return model.nodeNames[static_cast<size_t>(node)];
     return std::format("node {}", node);
-}
-
-// The node that moves a vertex most.
-int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
-{
-    glm::length_t strongest = 0;
-    for (glm::length_t component = 1; component < 4; ++component)
-        if (vertex.weights[component] > vertex.weights[strongest])
-            strongest = component;
-    return model.palette[vertex.joints[strongest]].node;
 }
 
 void checkWeights(SkinnedModel const &model, ModelReport &report)
@@ -212,21 +201,6 @@ void checkBudget(SkinnedModel const &model, ModelReport &report)
                 kMaxTextureMegabytes));
 }
 
-std::vector<glm::vec3> skin(SkinnedModel const &model, std::vector<glm::mat4> const &palette)
-{
-    std::vector<glm::vec3> positions;
-    positions.reserve(model.mesh.skinnedVertices.size());
-    for (size_t idx = 0; idx != model.mesh.skinnedVertices.size(); ++idx)
-    {
-        gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
-        glm::mat4 matrix(0.0f);
-        for (glm::length_t component = 0; component < 4; ++component)
-            matrix += palette[vertex.joints[component]] * vertex.weights[component];
-        positions.emplace_back(model.rootFix * matrix * vertex.position);
-    }
-    return positions;
-}
-
 std::vector<float> edgeLengths(SkinnedModel const &model, std::vector<glm::vec3> const &positions)
 {
     std::vector<uint32_t> const &indices = model.mesh.indices;
@@ -268,18 +242,6 @@ size_t treeDistance(SkinnedModel const &model, int from, int to)
         if (auto const found = std::ranges::find(ancestors, node); found != ancestors.end())
             return steps + static_cast<size_t>(found - ancestors.begin());
     return std::numeric_limits<size_t>::max();
-}
-
-// The spring joints' positions, in metres.
-std::vector<glm::vec3> springPositions(SkinnedModel const &model, Pose const &pose)
-{
-    std::vector<glm::mat4> nodes;
-    computeNodeTransforms(model, pose, nodes);
-    std::vector<glm::vec3> positions;
-    for (SpringChain const &chain : model.vrm.springs)
-        for (SpringJoint const &joint : chain.joints)
-            positions.emplace_back(model.rootFix * nodes[static_cast<size_t>(joint.node)][3]);
-    return positions;
 }
 
 float segmentDistance(glm::vec3 const &point, glm::vec3 const &from, glm::vec3 const &to)
@@ -327,8 +289,8 @@ class ClipRun
     Emote const              *d_emote = nullptr; // the emote played, for its contacts
     std::vector<float> const &d_restEdges;
     std::vector<bool> const  &d_drawn;           // per vertex: some triangle uses it
-    SpringBones               d_springs;
-    BoneCloth                 d_cloth;
+    SecondaryAnimation        d_secondary;
+    GarmentMotion             d_garments;
     std::vector<float>        d_settledInside;   // per spring joint, at the first measurement
 
     public:
@@ -345,13 +307,15 @@ class ClipRun
             Retarget const &retarget,
             EmoteFit const &fit,
             std::vector<float> const &restEdges,
-            std::vector<bool> const &drawn) :
+            std::vector<bool> const &drawn,
+            GarmentMotion garments) :
             d_mannequin(mannequin),
             d_model(model),
             d_retarget(retarget),
             d_fit(fit),
             d_restEdges(restEdges),
-            d_drawn(drawn)
+            d_drawn(drawn),
+            d_garments(garments)
         {
         }
 
@@ -372,21 +336,20 @@ Pose ClipRun::pose(AnimationClip const &clip, float time, float dt)
     if (d_emote and clip.duration > 0.0f)
         play = {.emote = d_emote, .fraction = time / clip.duration, .weight = 1.0f};
     Pose pose = poseCharacter(d_mannequin, d_model, d_retarget, &d_fit, source, play, 0.0f, 1.0f);
-    d_springs.update(pose, d_model, d_model.rootFix, dt);
-    d_cloth.update(pose, d_model, d_model.rootFix, dt);
+    d_secondary.advance(pose, d_model, d_model.rootFix, dt, d_garments);
     return pose;
 }
 
 void ClipRun::measureMesh(std::vector<glm::mat4> const &palette, float time)
 {
-    std::vector<glm::vec3> const positions = skin(d_model, palette);
-    std::vector<float> const edges = edgeLengths(d_model, positions);
+    std::vector<glm::vec3> const positions = skinVertices(d_model, palette, d_model.rootFix);
     std::vector<uint32_t> const &indices = d_model.mesh.indices;
     for (size_t idx = 0; idx + 2 < indices.size(); idx += 3)
         for (size_t corner = 0; corner < 3; ++corner)
         {
             float const rest = d_restEdges[idx + corner];
-            float const now = edges[idx + corner];
+            float const now = glm::distance(
+                positions[indices[idx + corner]], positions[indices[idx + (corner + 1) % 3]]);
             if (now - rest < kStretchMetres or now < kStretchRatio * rest)
                 continue;
             std::vector<gfx::SkinnedVertex> const &vertices = d_model.mesh.skinnedVertices;
@@ -414,48 +377,54 @@ void ClipRun::measureSprings(
 {
     std::vector<glm::mat4> nodes;
     computeNodeTransforms(d_model, pose, nodes);
-    std::vector<glm::vec3> const positions = springPositions(d_model, pose);
+    std::vector<glm::vec3> positions;
+    positions.reserve(previous.size());
     bool const first = d_settledInside.empty();
-    if (first)
-        d_settledInside.assign(positions.size(), 0.0f);
-    size_t joint = 0;
     for (SpringChain const &chain : d_model.vrm.springs)
+    {
+        if (d_garments == GarmentMotion::MeshCloth and chain.meshCloth)
+            continue; // the mesh checks measure the fabric driven by this chain
         for (SpringJoint const &spring : chain.joints)
         {
-            glm::vec3 const position = positions[joint];
+            size_t const joint = positions.size();
+            glm::vec3 const position(d_model.rootFix * nodes[static_cast<size_t>(spring.node)][3]);
+            positions.push_back(position);
             float const inside = worstInsideCollider(d_model, nodes, chain, position);
             if (first)
-                d_settledInside[joint] = inside;
-            // A chain's first joint is fixed to the body; only the ones after it swing.
-            bool const fixed = &spring == &chain.joints.front();
-            if (not fixed and not std::isfinite(position.x + position.y + position.z))
-                exploded = true;
-            else if (not fixed)
+                d_settledInside.push_back(inside);
+            if (&spring == &chain.joints.front())
+                continue; // attached to the body
+            if (not std::isfinite(position.x + position.y + position.z))
             {
-                if (-position.y > kGroundTolerance)
-                    keepWorst(springGround, -position.y, time, spring.node);
-                if (inside > kDeepInside and inside > d_settledInside[joint] + kDeeperThanSettled)
-                    keepWorst(springInside, inside, time, spring.node);
-                if (idle and not previous.empty())
-                    if (float const speed = glm::distance(position, previous[joint]) * kSampleRate;
-                        speed > kJitterSpeed)
-                        keepWorst(jitter, speed, time, spring.node);
+                exploded = true;
+                continue;
             }
-            ++joint;
+            if (-position.y > kGroundTolerance)
+                keepWorst(springGround, -position.y, time, spring.node);
+            if (inside > kDeepInside and inside > d_settledInside[joint] + kDeeperThanSettled)
+                keepWorst(springInside, inside, time, spring.node);
+            if (idle and not previous.empty())
+                if (float const speed = glm::distance(position, previous[joint]) * kSampleRate;
+                    speed > kJitterSpeed)
+                    keepWorst(jitter, speed, time, spring.node);
         }
-    previous = positions;
+    }
+    previous.swap(positions);
 }
 
 void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
 {
     d_emote = emote;
     float const dt = 1.0f / kSampleRate;
-    d_springs.reset();
-    d_cloth.reset();
+    d_secondary.reset();
     std::vector<glm::mat4> palette;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds * kSampleRate);
     for (size_t step = 0; step != settleSteps; ++step)
-        pose(clip, 0.0f, dt);
+    {
+        Pose const current = pose(clip, 0.0f, dt);
+        if (d_garments == GarmentMotion::MeshCloth)
+            d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, d_garments);
+    }
     // Idle plays long enough to see whether the hair comes to rest.
     float const length = idle ? std::max(clip.duration, 4.0f) : std::max(clip.duration, 0.5f);
     auto const steps = static_cast<size_t>(length * kSampleRate);
@@ -463,13 +432,16 @@ void ClipRun::play(AnimationClip const &clip, bool idle, Emote const *emote)
     for (size_t step = 0; step <= steps; ++step)
     {
         float const time = static_cast<float>(step) * dt;
-        float const clipTime = clip.duration > 0.0f ? std::fmod(time, clip.duration) : 0.0f;
+        float const clipTime = (not emote or emote->loop) and clip.duration > 0.0f
+            ? std::fmod(time, clip.duration)
+            : std::min(time, clip.duration);
         Pose const current = pose(clip, clipTime, dt);
         measureSprings(current, previous, time, idle and time > 1.0f);
-        if (step % kSkinEvery != 0)
+        if (d_garments != GarmentMotion::MeshCloth and step % kSkinEvery != 0)
             continue;
-        computePalette(d_model, current, palette);
-        measureMesh(palette, time);
+        d_secondary.skin(palette, d_model, current, d_model.rootFix, dt, d_garments);
+        if (step % kSkinEvery == 0)
+            measureMesh(palette, time);
     }
 }
 
@@ -486,7 +458,7 @@ float clipGroundDepth(SkinnedModel const &mannequin, AnimationClip const &clip)
         Pose pose = mannequin.restPose;
         sampleClip(clip, time, pose);
         computePalette(mannequin, pose, palette);
-        for (glm::vec3 const &position : skin(mannequin, palette))
+        for (glm::vec3 const &position : skinVertices(mannequin, palette, mannequin.rootFix))
             deepest = std::max(deepest, -position.y);
     }
     return deepest * kModelHeight / kMannequinHeight;
@@ -620,7 +592,8 @@ void noteProportions(
             "bone table");
 }
 
-ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
+ModelReport
+checkModel(SkinnedModel const &model, Mannequin const &mannequin, GarmentMotion garments)
 {
     ModelReport report;
     checkWeights(model, report);
@@ -643,10 +616,9 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
         sampleClip(mannequin.model.clips[static_cast<size_t>(idle)], 0.0f, source);
     std::vector<glm::mat4> palette;
     computePalette(model, retarget->apply(mannequin.model, model, source, 0.0f, 0.0f), palette);
-    std::vector<float> const restEdges = edgeLengths(model, skin(model, palette));
-    std::vector<bool> drawn(model.mesh.skinnedVertices.size(), false);
-    for (uint32_t const vertex : model.mesh.indices)
-        drawn[vertex] = true;
+    std::vector<float> const restEdges =
+        edgeLengths(model, skinVertices(model, palette, model.rootFix));
+    std::vector<bool> const drawn = drawnVertices(model);
 
     EmoteFit const fit(mannequin.model, model);
     std::vector<std::string> clips{"Idle", "Walking", "Running", "Jump", "Slide"};
@@ -660,7 +632,7 @@ ModelReport checkModel(SkinnedModel const &model, Mannequin const &mannequin)
         AnimationClip const &played = mannequin.model.clips[static_cast<size_t>(clip)];
         auto const emote = std::ranges::find(
             mannequin.emotes, name, [](Emote const &entry) { return entry.name; });
-        ClipRun run(mannequin.model, model, *retarget, fit, restEdges, drawn);
+        ClipRun run(mannequin.model, model, *retarget, fit, restEdges, drawn, garments);
         run.play(played, name == "Idle", emote == mannequin.emotes.end() ? nullptr : &*emote);
         size_t const before = report.problems.size();
         reportRun(model, name, run, clipGroundDepth(mannequin.model, played), report);
@@ -699,7 +671,7 @@ void printGrid(std::vector<std::pair<std::string, ModelReport>> const &reports)
     log::info("Clips: {}", legend);
 }
 
-int checkModels(std::string const &name)
+int checkModels(std::string const &name, GarmentMotion garments)
 {
     std::vector<std::filesystem::path> const models = findModels(name == "all" ? "" : name);
     if (models.empty())
@@ -727,7 +699,7 @@ int checkModels(std::string const &name)
                 ++problems;
                 continue;
             }
-            ModelReport const report = checkModel(*model, mannequin);
+            ModelReport const report = checkModel(*model, mannequin, garments);
             log::info(
                 "Model {}: {}",
                 title,

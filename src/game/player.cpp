@@ -4,6 +4,7 @@
 #include "anim/character_pose.hpp"
 #include "anim/limb_ik.hpp"
 #include "core/smoothing.hpp"
+#include "scene/camera.hpp"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -734,7 +735,8 @@ void Player::animate(float dt)
         travel,
         local(d_motionIntent),
         dt,
-        footing and not d_sliding and matched > 0.0f);
+        footing and not d_sliding and matched > 0.0f,
+        inertialized);
     if (matched > 0.0f)
     {
         d_poseC = d_blended;
@@ -822,9 +824,13 @@ void Player::animate(float dt)
     if (d_tuning.methods != d_methodsShown) // another method takes over: a cut
     {
         d_methodsShown = d_tuning.methods;
-        d_springBones.reset();
-        d_cloth.reset();
         d_inertializer.reset();
+    }
+    if (d_tuning.garments != d_garmentsShown)
+    {
+        d_garmentsShown = d_tuning.garments;
+        d_secondary.resetCloth();
+        d_clothBlend = 0.0f;
     }
     if (not d_shown or not d_retarget)
     {
@@ -854,14 +860,27 @@ void Player::animate(float dt)
     plantFeet(pose, *d_shown, dt);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
-    bool const cloth = d_tuning.methods.boneCloth;
-    d_springBones.update(pose, *d_shown, modelMatrix(), dt, d_tuning.secondaryMotion, not cloth);
-    if (cloth and d_settleCloth)
-        d_cloth.settle(pose, *d_shown, modelMatrix(), kClothSettle);
-    d_settleCloth = false;
-    if (cloth)
-        d_cloth.update(pose, *d_shown, modelMatrix(), dt);
-    computePalette(*d_shown, pose, d_palette);
+    GarmentMotion const garments = d_tuning.garments;
+    glm::mat4 const toWorld = modelMatrix();
+    // A contact sheet freezes time while the crossfade finishes. Settle the garment from
+    // the finished pose so the first tile gets the same treatment as the following tiles.
+    bool const settle = d_settleCloth and emoteSettled();
+    if (settle)
+        d_settleCloth = false;
+    float const settleSeconds = settle ? kClothSettle : 0.0f;
+    d_secondary.advance(
+        pose, *d_shown, toWorld, dt, garments, d_tuning.secondaryMotion, settleSeconds);
+
+    bool const supported = grounded() and not sliding();
+    float const meshSettle = supported ? settleSeconds : 0.0f;
+    if (garments == GarmentMotion::MeshCloth and not d_shown->meshCloth.empty())
+    {
+        constexpr float kClothFade = 0.15f;
+        d_clothBlend = meshSettle > 0.0f
+            ? 1.0f
+            : std::clamp(d_clothBlend + (supported ? dt : -dt) / kClothFade, 0.0f, 1.0f);
+    }
+    d_secondary.skin(d_palette, *d_shown, pose, toWorld, dt, garments, d_clothBlend, meshSettle);
 }
 
 void Player::animateLedge(float dt)
@@ -1172,17 +1191,17 @@ glm::vec3 Player::lockFoot(
 
 void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
 {
-    if (not d_tuning.methods.footPlacement)
+    if (not d_tuning.methods.footPlacement or d_emoteWeight >= 1.0f)
     {
         d_footOffset = {};
         d_footNormal = {glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
         d_footLock = {};
         return;
     }
-    // Only on the ground: jumps, slides, wall runs and ledge moves keep their own legs.
+    // Terrain IK follows locomotion. Emote contact fitting already places its limbs.
     float const weight = d_wallRunning or d_ledgeMove != LedgeMove::None
         ? 0.0f
-        : (1.0f - d_air) * (1.0f - d_slide) * (1.0f - d_reach);
+        : (1.0f - d_air) * (1.0f - d_slide) * (1.0f - d_reach) * (1.0f - d_emoteWeight);
     glm::mat4 const world = modelMatrix();
     glm::mat3 const toSkeleton = glm::inverse(glm::mat3(world));
     glm::vec3 const up(0.0f, 1.0f, 0.0f);
@@ -1233,7 +1252,8 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         glm::vec3 const ankle(nodes[static_cast<size_t>(foot)][3]);
         glm::vec3 const raise =
             toSkeleton * (glm::vec3(0.0f, d_footOffset[side] - drop, 0.0f) + slide[side]);
-        reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f, kLegSoftness);
+        if (glm::dot(raise, raise) > 1e-10f)
+            reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f, kLegSoftness);
         // A foot on the ground lies along it; a lifted one keeps the animation's angle.
         float const planted = weight * (1.0f - glm::smoothstep(0.05f, 0.2f, lift[side]));
         if (planted <= 0.0f)
@@ -1298,11 +1318,8 @@ void Player::warpStride(Pose &pose, SkinnedModel const &model)
 
 void Player::freezeEmote(std::optional<float> seconds)
 {
-    if (seconds and seconds != d_emoteFrozen and d_shown)
-    {
-        d_springBones.reset();
-        d_settleCloth = true;
-    }
+    if (seconds != d_emoteFrozen)
+        d_settleCloth = seconds.has_value() and d_shown != nullptr;
     d_emoteFrozen = seconds;
 }
 
@@ -1441,8 +1458,8 @@ void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget, 
     d_shown = model;
     d_retarget = retarget;
     d_emoteFit = fit;
-    d_cloth.reset();
-    d_springBones.reset();
+    d_secondary.reset();
+    d_clothBlend = 0.0f;
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);
@@ -1608,8 +1625,8 @@ void Player::teleport(glm::vec3 position)
     d_character->SetLinearVelocity(JPH::Vec3::sZero());
     d_ledgeMove = LedgeMove::None;
     d_reach = 0.0f;
-    d_springBones.reset();
-    d_cloth.reset();
+    d_secondary.reset();
+    d_clothBlend = 0.0f;
     d_legHistory = false;
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);

@@ -3,6 +3,7 @@
 #include "anim/bone_cloth_rig.hpp"
 #include "anim/emote_manifest.hpp"
 #include "anim/garment_layers.hpp"
+#include "anim/mesh_cloth.hpp"
 #include "anim/vrm.hpp"
 #include "gfx/mesh.hpp"
 
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -92,9 +94,25 @@ struct SkinnedModel
     std::map<std::string, EmoteTweak, std::less<>> emoteTweaks;
     // The cloth of the garment's bone chains (a skirt, a coat); empty without them.
     BoneClothRig cloth;
+    // The skirt/coat mesh simulated as cloth (what BoneCloth cannot fold); empty without one.
+    ClothMesh meshCloth;
 
     int findClip(std::string_view name) const;
+    std::optional<int> humanBone(std::string_view name) const;
 };
+
+// Assign each unlabelled node (-1) the label of its nearest labelled ancestor.
+void inheritNodeLabels(std::span<int> labels, SkinnedModel const &model);
+
+// The strongest skin influence and its skeleton node.
+uint32_t dominantJoint(gfx::SkinnedVertex const &vertex);
+int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex);
+std::vector<bool> drawnVertices(SkinnedModel const &model);
+glm::mat4 blendedMatrix(std::span<glm::mat4 const> palette, glm::uvec4 joints, glm::vec4 weights);
+std::vector<glm::vec3> skinVertices(
+    SkinnedModel const &model,
+    std::span<glm::mat4 const> palette,
+    glm::mat4 const &toWorld = glm::mat4(1.0f));
 
 // Loads a glTF / GLB / VRM character with its textures and humanoid bones, changed by the
 // overrides next to it (see model_overrides.hpp), with those of `variant` on top. With
@@ -120,6 +138,9 @@ void computeNodeTransforms(
     SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 // Every node's transform in metres, after the model's root fix.
 std::vector<glm::mat4> posedNodes(SkinnedModel const &model, Pose const &pose);
+// Writes the skinning palette from model-space node transforms, before mesh cloth.
+void paletteFromNodes(
+    std::vector<glm::mat4> &out, SkinnedModel const &model, std::span<glm::mat4 const> nodes);
 // Computes the skinning matrices for every palette entry.
 void computePalette(SkinnedModel const &model, Pose const &pose, std::vector<glm::mat4> &out);
 

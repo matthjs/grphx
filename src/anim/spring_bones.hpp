@@ -43,7 +43,7 @@ class SpringBones
     };
 
     std::vector<Tail>       d_tails;
-    std::vector<TissueMass> d_masses;           // per spring chain; used by soft tissue
+    std::vector<TissueMass> d_masses; // per spring chain; used by soft tissue
     float                   d_remainder = 0.0f;
     Pose                    d_lastPose;
     glm::mat4               d_lastWorld{1.0f};
@@ -51,7 +51,7 @@ class SpringBones
     glm::vec3               d_airVelocity{0.0f};
     std::vector<glm::quat>  d_previousDelta;
     std::vector<glm::quat>  d_currentDelta;
-    bool                    d_garments = false; // also the chains bone cloth would cover
+    GarmentMotion           d_garments = GarmentMotion::Springs;
 
     public:
         void reset();
@@ -61,9 +61,10 @@ class SpringBones
             glm::mat4 const &toWorld,
             float dt,
             SecondaryMotionStrength const &strength = {},
-            bool garments = false);
+            GarmentMotion garments = GarmentMotion::Springs);
 
     private:
+        bool drives(SkinnedModel const &model, size_t chain) const;
         void simulate(
             Pose const &base,
             SkinnedModel const &model,

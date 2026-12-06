@@ -1,16 +1,14 @@
 #pragma once
 
 #include "anim/animation.hpp"
-#include "anim/bone_cloth.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/emote_manifest.hpp"
 #include "anim/inertializer.hpp"
 #include "anim/motion_matching.hpp"
 #include "anim/retarget.hpp"
+#include "anim/secondary_animation.hpp"
 #include "anim/soft_tissue_shape.hpp"
-#include "anim/spring_bones.hpp"
 #include "physics/physics.hpp"
-#include "scene/camera.hpp"
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 
@@ -37,13 +35,12 @@ struct PlayerInput
 // them or where the newer one looks worse on a model.
 struct AnimationMethods
 {
-    bool boneCloth = true;       // garments as cloth; off: VRM spring bones swing them
     bool inertialization = true; // emote switches; off: a crossfade
     bool footPlacement = true;   // feet on uneven ground, held where they landed
     bool bodyReach = true;       // hips and spine move for emote contacts a limb cannot reach
     bool strideWarping = true;   // longer or shorter steps for the speed; off: faster legs
 
-    static AnimationMethods simple() { return {false, false, false, false, false}; }
+    static AnimationMethods simple() { return {false, false, false, false}; }
     bool operator==(AnimationMethods const &) const = default;
 };
 
@@ -51,6 +48,7 @@ struct AnimationMethods
 struct PlayerTuning
 {
     AnimationMethods        methods;
+    GarmentMotion           garments = GarmentMotion::Springs;
     SecondaryMotionStrength secondaryMotion;
     SoftTissueSettings      softTissue;
     float                   runSpeed = 8.0f;
@@ -233,13 +231,13 @@ class Player
     // animation blend towards the jump pose
     float d_air = 0.0f;
     // animation blend towards the slide pose
-    float       d_slide = 0.0f;
-    Pose        d_poseA;
-    Pose        d_poseB;
-    Pose        d_poseC;
-    Pose        d_poseD;
-    Pose        d_blended;
-    SpringBones d_springBones;
+    float              d_slide = 0.0f;
+    Pose               d_poseA;
+    Pose               d_poseB;
+    Pose               d_poseC;
+    Pose               d_poseD;
+    Pose               d_blended;
+    SecondaryAnimation d_secondary;
     // smooths switches into and out of emotes
     Inertializer d_inertializer;
     // the emote clip in last frame's pose
@@ -251,7 +249,8 @@ class Player
     std::array<float, 2>     d_footOffset{};
     std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
     std::array<FootLock, 2>  d_footLock{};
-    BoneCloth                d_cloth;
+    float                    d_clothBlend = 0.0f;
+    GarmentMotion            d_garmentsShown = GarmentMotion::Springs;
     AnimationMethods         d_methodsShown;        // last frame's: a change is a cut
     bool                     d_settleCloth = false; // a cut: let the garment hang first
     // emote contacts and tweaks for the shown character

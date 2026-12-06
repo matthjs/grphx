@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 
 #include <charconv>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
@@ -77,7 +78,11 @@ void printUsage()
         "  --sun-elevation <deg> initial sun height above the horizon\n"
         "  --fixed-timestep      advance exactly 1/60 s per frame (reproducible captures)\n"
         "  --no-grass            start without grass, so it hides nothing in recordings\n"
-        "  --simple-animation    spring bones, crossfades, no foot placement or body reach\n"
+        "  --hidden              render into a hidden window (captures and sheets only)\n"
+        "  --simple-animation    crossfades, no foot placement, body reach or stride warping\n"
+        "  --garments <mode>     springs (default), bone-cloth or mesh-cloth\n"
+        "  --upper-size <size>   initial upper soft tissue size (0.5 to 3, default 1)\n"
+        "  --lower-size <size>   initial lower soft tissue size (0.5 to 3, default 1)\n"
         "  --display <n>         open on display n (1 = first; default: the primary display)\n"
         "  --async-compute       run passes marked async on a second queue, if there is one\n"
         "  --no-async-compute    run every pass on the graphics queue\n"
@@ -122,6 +127,7 @@ std::optional<int> indexOf(std::string_view value, std::initializer_list<std::st
 int main(int argc, char **argv)
 try
 {
+    grphx::log::info("grphx: built {} {}", __DATE__, __TIME__);
     grphx::AppOptions options;
     std::optional<std::string> checkEmote;   // --check-emote: report on emotes instead of playing
     std::optional<std::string> inspectModel; // --inspect-model: report on models instead
@@ -278,8 +284,36 @@ try
             options.fixedTimestep = true;
         else if (arg == "--no-grass")
             options.noGrass = true;
+        else if (arg == "--hidden")
+            options.hiddenWindow = true;
         else if (arg == "--simple-animation")
             options.simpleAnimation = true;
+        else if (arg == "--garments" and hasValue)
+        {
+            std::optional<int> const mode =
+                indexOf(argv[++idx], {"springs", "bone-cloth", "mesh-cloth"});
+            if (not mode)
+            {
+                grphx::log::error("--garments expects springs, bone-cloth or mesh-cloth");
+                return 1;
+            }
+            options.garments = static_cast<grphx::GarmentMotion>(*mode);
+        }
+        else if ((arg == "--upper-size" or arg == "--lower-size") and hasValue)
+        {
+            std::string_view const value = argv[++idx];
+            float size = 0.0f;
+            auto const [end, error] = std::from_chars(value.begin(), value.end(), size);
+            if (error != std::errc{} or end != value.end() or not std::isfinite(size) or
+                size < grphx::kSlimmestTissue or size > grphx::kFullestTissue)
+            {
+                grphx::log::error("{} needs a size from 0.5 to 3", arg);
+                return 1;
+            }
+            float &setting =
+                arg == "--upper-size" ? options.softTissue.upper : options.softTissue.lower;
+            setting = size;
+        }
         else if (arg == "--sun-elevation" and hasValue)
             options.sunElevation = std::stof(std::string(argv[++idx]));
         else if (arg == "--camera-distance" and hasValue)
@@ -309,7 +343,7 @@ try
     if (options.recordFolder)
         std::filesystem::create_directories(*options.recordFolder);
     if (checkModel) // needs no window: the models are posed and measured on the CPU
-        return grphx::checkModels(*checkModel) == 0 ? 0 : 1;
+        return grphx::checkModels(*checkModel, options.garments) == 0 ? 0 : 1;
     if (inspectModel) // needs no window: the files are read and described
     {
         std::vector<std::filesystem::path> const models = grphx::findModels(*inspectModel);
@@ -328,6 +362,7 @@ try
             return 1;
         }
         checkPose->character = *options.character;
+        checkPose->garments = options.garments;
         checkPose->time = poseTime;
         checkPose->save = std::move(poseSave);
         checkPose->compare = std::move(poseCompare);

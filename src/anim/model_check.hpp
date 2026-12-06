@@ -1,5 +1,7 @@
 #pragma once
 
+#include "anim/vrm.hpp"
+
 #include <string>
 
 namespace grphx
@@ -11,6 +13,6 @@ namespace grphx
 // model, stretched skin, parts in the ground, and hair or skirts that sink into the body, the
 // ground, or jitter. Prints a report per model and, for several, a table of problems per model
 // and clip. Returns the number of problems, or -1 if no model matched.
-int checkModels(std::string const &name);
+int checkModels(std::string const &name, GarmentMotion garments);
 
 } // namespace grphx

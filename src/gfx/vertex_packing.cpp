@@ -113,6 +113,11 @@ PackedMorph packMorph(SkinnedVertex const &vertex)
 
 } // namespace
 
+glm::vec4 quantizedSkinWeights(glm::vec4 weights)
+{
+    return glm::unpackUnorm4x8(packWeights(weights));
+}
+
 PackedSkinnedMesh packSkinnedVertices(std::span<SkinnedVertex const> vertices)
 {
     PackedSkinnedMesh mesh;

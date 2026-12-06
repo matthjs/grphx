@@ -66,11 +66,15 @@ target_compile_options(bc7enc PRIVATE
 
 add_library(grphx_simulation OBJECT
     src/anim/animation.cpp
+    src/anim/limb_ik.cpp
+    src/anim/emote_fit.cpp
     src/anim/body_colliders.cpp
     src/anim/bone_cloth.cpp
     src/anim/bone_cloth_rig.cpp
+    src/anim/mesh_cloth.cpp
     src/anim/soft_tissue_shape.cpp
     src/anim/garment_layers.cpp
+    src/anim/secondary_animation.cpp
     src/anim/skin_surface.cpp
     src/anim/spring_bones.cpp
     src/anim/vrm.cpp
@@ -80,6 +84,8 @@ add_library(grphx_simulation OBJECT
     src/gfx/vertex_packing.cpp
 )
 grphx_configure(grphx_simulation)
+# Keep hot matrix operations inline when the executable also has unoptimised GLM instantiations.
+target_compile_definitions(grphx_simulation PRIVATE $<$<CONFIG:Debug>:GLM_FORCE_INLINE>)
 target_compile_options(grphx_simulation PRIVATE $<$<CONFIG:Debug>:${GRPHX_FAST_OPTIONS}>)
 target_link_libraries(grphx_simulation PUBLIC glm::glm fastgltf::fastgltf stb bc7enc)
 if(TARGET fastgltf::simdjson)
@@ -114,10 +120,8 @@ add_executable(grphx
     src/dev/hardware_monitor.cpp
     src/physics/physics.cpp
     src/anim/character_pose.cpp
-    src/anim/emote_fit.cpp
     src/anim/emote_manifest.cpp
     src/anim/inertializer.cpp
-    src/anim/limb_ik.cpp
     src/anim/pose_check.cpp
     src/anim/mannequin.cpp
     src/anim/model_check.cpp

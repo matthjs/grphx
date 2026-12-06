@@ -1,14 +1,13 @@
 #include "anim/pose_check.hpp"
 
 #include "anim/animation.hpp"
-#include "anim/bone_cloth.hpp"
 #include "anim/character_pose.hpp"
 #include "anim/emote_fit.hpp"
 #include "anim/mannequin.hpp"
 #include "anim/model_report.hpp"
 #include "anim/retarget.hpp"
+#include "anim/secondary_animation.hpp"
 #include "anim/skin_surface.hpp"
-#include "anim/spring_bones.hpp"
 #include "core/log.hpp"
 
 #include <glm/glm.hpp>
@@ -70,21 +69,11 @@ using Measures = std::map<std::string, Measure, std::less<>>;
 // Per node: the region (a node in kRegions) it belongs to, or -1 above them all.
 std::vector<int> regionsOf(SkinnedModel const &model)
 {
-    std::vector<bool> region(model.parents.size(), false);
-    for (std::string_view const name : kRegions)
-        if (auto const found = model.humanBones.find(std::string(name));
-            found != model.humanBones.end())
-            region[static_cast<size_t>(found->second)] = true;
     std::vector<int> regions(model.parents.size(), -1);
-    for (int const node : model.order)
-    {
-        auto const idx = static_cast<size_t>(node);
-        int const parent = model.parents[idx];
-        if (region[idx])
-            regions[idx] = node;
-        else if (parent >= 0)
-            regions[idx] = regions[static_cast<size_t>(parent)];
-    }
+    for (std::string_view const name : kRegions)
+        if (std::optional<int> const node = model.humanBone(name))
+            regions[static_cast<size_t>(*node)] = *node;
+    inheritNodeLabels(regions, model);
     return regions;
 }
 
@@ -94,26 +83,6 @@ std::map<int, std::string> humanNames(SkinnedModel const &model)
     for (auto const &[name, node] : model.humanBones)
         names.emplace(node, name);
     return names;
-}
-
-int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
-{
-    glm::length_t strongest = 0;
-    for (glm::length_t component = 1; component < 4; ++component)
-        if (vertex.weights[component] > vertex.weights[strongest])
-            strongest = component;
-    return model.palette[vertex.joints[strongest]].node;
-}
-
-// The vertices of a posed model, in its own space (as SkinSurface keeps them).
-std::vector<glm::vec3> skinVertices(SkinnedModel const &model, std::span<glm::mat4 const> palette)
-{
-    std::vector<glm::vec3> positions;
-    positions.reserve(model.mesh.skinnedVertices.size());
-    for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
-        positions.emplace_back(
-            blendedMatrix(palette, vertex.joints, vertex.weights) * vertex.position);
-    return positions;
 }
 
 struct PlayedPose
@@ -145,19 +114,20 @@ PlayedPose playEmote(
     EmoteFit const &fit,
     Emote const &emote,
     AnimationClip const &clip,
-    float time)
+    float time,
+    GarmentMotion garments)
 {
-    SpringBones springs;
-    BoneCloth cloth;
+    SecondaryAnimation secondary;
     PlayedPose result;
     auto const settleSteps = static_cast<size_t>(kSettleSeconds / kStep);
-    auto const steps = static_cast<size_t>(time / kStep);
+    auto const steps = static_cast<size_t>(std::ceil(time / kStep));
     for (size_t step = 0; step <= settleSteps + steps; ++step)
     {
-        float const clipTime =
+        float const elapsed =
             step <= settleSteps ? 0.0f : static_cast<float>(step - settleSteps) * kStep;
+        float const clipTime = std::min(elapsed, time);
         float const at =
-            clip.duration > 0.0f ? std::fmod(std::min(clipTime, time), clip.duration) : 0.0f;
+            emote.loop and clip.duration > 0.0f ? std::fmod(clipTime, clip.duration) : clipTime;
         Pose source = mannequin.model.restPose;
         sampleClip(clip, at, source);
         EmotePlay const play{
@@ -166,12 +136,12 @@ PlayedPose playEmote(
             .weight = 1.0f};
         result.pose =
             poseCharacter(mannequin.model, model, retarget, &fit, source, play, 0.0f, 1.0f);
-        springs.update(result.pose, model, model.rootFix, kStep);
-        cloth.update(result.pose, model, model.rootFix, kStep);
-        computePalette(model, result.pose, result.palette);
-        result.nodes = posedNodes(model, result.pose);
+        secondary.advance(result.pose, model, model.rootFix, kStep, garments);
+        if (garments == GarmentMotion::MeshCloth or step == settleSteps + steps)
+            secondary.skin(result.palette, model, result.pose, model.rootFix, kStep, garments);
     }
-    result.cloth = cloth.penetration(model);
+    result.nodes = posedNodes(model, result.pose);
+    result.cloth = secondary.penetration(model);
     return result;
 }
 
@@ -278,9 +248,7 @@ void measureSkin(
                  model.humanBones.at(std::string(name)),
                  *frame,
                  joinedRegions(model, shape.bones(name), regions)});
-    std::vector<bool> drawn(metres.size(), false); // a vertex no triangle uses isn't seen
-    for (uint32_t const vertex : model.mesh.indices)
-        drawn[vertex] = true;
+    std::vector<bool> const drawn = drawnVertices(model);
     std::map<std::pair<int, int>, float> inside; // (region, part node) -> deepest, metres
     for (uint32_t vertex = skin.first; vertex < skin.first + skin.count; ++vertex)
     {
@@ -569,10 +537,24 @@ int checkPose(PoseCheckOptions const &options)
         return -1;
     }
     EmoteFit const fit(mannequin.model, *model);
-    float const time = options.time.value_or(0.5f * clip.duration);
-    PlayedPose const played = playEmote(mannequin, *model, *retarget, fit, *emote, clip, time);
+    float const requested = options.time.value_or(0.5f * clip.duration);
+    if (not std::isfinite(requested) or requested < 0.0f)
+    {
+        log::error("Pose time must be finite and at least zero");
+        return -1;
+    }
+    float const time = std::min(requested, clip.duration);
+    PlayedPose const played =
+        playEmote(mannequin, *model, *retarget, fit, *emote, clip, time, options.garments);
 
     std::vector<glm::vec3> const posed = skinVertices(*model, played.palette);
+    auto const finite = [](glm::vec3 const &p)
+    { return std::isfinite(p.x) and std::isfinite(p.y) and std::isfinite(p.z); };
+    if (not std::ranges::all_of(posed, finite))
+    {
+        log::error("Non-finite skinned vertex in {} at {:.2f} s", emote->name, time);
+        return -1;
+    }
     std::vector<glm::vec3> metres;
     metres.reserve(posed.size());
     for (glm::vec3 const &point : posed)
@@ -588,7 +570,7 @@ int checkPose(PoseCheckOptions const &options)
         measureSkin(
             *model, metres, joints, model->primitives[*model->skinPrimitive], measures, problems);
     measureClothing(*model, posed, metres, measures, problems);
-    if (not model->cloth.empty())
+    if (options.garments == GarmentMotion::BoneCloth and not model->cloth.empty())
     {
         measures["cloth points"] = {static_cast<float>(model->cloth.size()), ""};
         measures["cloth strands"] = {static_cast<float>(model->cloth.strands().size()), ""};

@@ -42,14 +42,6 @@ constexpr float kFabricDensity = 0.3f; // kilograms per square metre: a coat's w
 constexpr float kMinMass = 1e-4f;      // kilograms
 constexpr float kMinRadius = 0.01f;    // metres: a point's collision radius at least
 
-std::optional<int> humanBone(SkinnedModel const &model, std::string_view name)
-{
-    auto const found = model.humanBones.find(std::string(name));
-    if (found == model.humanBones.end())
-        return std::nullopt;
-    return found->second;
-}
-
 } // namespace
 
 BoneClothRig BoneClothRig::build(SkinnedModel const &model, SkinSurface const &skin)
@@ -357,11 +349,10 @@ void BoneClothRig::fitColliders(SkinnedModel const &model, SkinSurface const &sk
         }
         for (Part const &part : kParts)
         {
-            std::optional<int> const from = humanBone(model, part.from);
+            std::optional<int> const from = model.humanBone(part.from);
             if (not from)
                 continue;
-            std::optional<int> const to =
-                part.to.empty() ? std::nullopt : humanBone(model, part.to);
+            std::optional<int> const to = part.to.empty() ? std::nullopt : model.humanBone(part.to);
             auto const found = regions.find(*from);
             if (found == regions.end() or found->second.size() < 8)
                 continue;

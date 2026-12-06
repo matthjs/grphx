@@ -6,7 +6,6 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -69,26 +68,6 @@ float surfaceRadius(
     return *cut;
 }
 
-namespace
-{
-
-// A capsule from one humanoid bone to the next.
-struct BoneSpan
-{
-    std::string_view from;
-    std::string_view to;
-};
-
-std::optional<int> humanBone(SkinnedModel const &model, std::string_view name)
-{
-    auto const found = model.humanBones.find(std::string(name));
-    if (found == model.humanBones.end())
-        return std::nullopt;
-    return found->second;
-}
-
-} // namespace
-
 void fitHairColliders(SkinnedModel &model)
 {
     std::vector<bool> excluded(model.parents.size(), false); // hair
@@ -103,89 +82,77 @@ void fitHairColliders(SkinnedModel &model)
     if (not anyHair)
         return;
 
-    bool const upperChest = humanBone(model, "upperChest").has_value();
-    std::vector<BoneSpan> spans{
-        {"spine", "chest"},
-        {"chest", upperChest ? "upperChest" : "neck"},
-        {"leftUpperArm", "leftLowerArm"},
-        {"rightUpperArm", "rightLowerArm"},
-        {"leftLowerArm", "leftHand"},
-        {"rightLowerArm", "rightHand"},
+    struct Span
+    {
+        int   start;
+        int   end;
+        float coverage;
     };
-    if (upperChest)
-        spans.push_back({"upperChest", "neck"});
-    if (humanBone(model, "leftShoulder") and humanBone(model, "rightShoulder"))
-    {
-        spans.push_back({"leftShoulder", "leftUpperArm"});
-        spans.push_back({"rightShoulder", "rightUpperArm"});
-    }
-    std::erase_if(
-        spans,
-        [&](BoneSpan const &span)
-        { return not humanBone(model, span.from) or not humanBone(model, span.to); });
-
-    // Each body vertex belongs to the span of the nearest listed bone above it. The neck and the
-    // hands end the spans: the head and hands are not part of them.
+    constexpr float kTorsoCoverage = 0.9f;
+    constexpr float kArmCoverage = 0.5f;
+    constexpr int kOutsideSpans = -2;
+    std::vector<Span> spans;
     std::vector<int> segment(model.parents.size(), -1);
-    std::vector<bool> stop(model.parents.size(), false);
+    for (size_t idx = 0; idx < segment.size(); ++idx)
+        if (excluded[idx])
+            segment[idx] = kOutsideSpans;
     for (std::string_view const name : {"neck", "leftHand", "rightHand"})
-        if (std::optional<int> const node = humanBone(model, name))
-            stop[static_cast<size_t>(*node)] = true;
-    for (int const node : model.order)
+        if (std::optional<int> const node = model.humanBone(name))
+            segment[static_cast<size_t>(*node)] = kOutsideSpans;
+
+    auto const add = [&](std::string_view from, std::string_view to, float coverage)
     {
-        auto const idx = static_cast<size_t>(node);
-        int const parent = model.parents[idx];
-        auto const listed = std::ranges::find_if(
-            spans, [&](BoneSpan const &span) { return *humanBone(model, span.from) == node; });
-        if (listed != spans.end())
-            segment[idx] = static_cast<int>(listed - spans.begin());
-        else if (parent >= 0 and not stop[idx] and not excluded[idx])
-            segment[idx] = segment[static_cast<size_t>(parent)];
+        std::optional<int> const start = model.humanBone(from);
+        std::optional<int> const end = model.humanBone(to);
+        if (not start or not end)
+            return;
+        if (segment[static_cast<size_t>(*start)] < 0)
+            segment[static_cast<size_t>(*start)] = static_cast<int>(spans.size());
+        spans.push_back({*start, *end, coverage});
+    };
+    bool const upperChest = model.humanBone("upperChest").has_value();
+    add("spine", "chest", kTorsoCoverage);
+    add("chest", upperChest ? "upperChest" : "neck", kTorsoCoverage);
+    add("leftUpperArm", "leftLowerArm", kArmCoverage);
+    add("rightUpperArm", "rightLowerArm", kArmCoverage);
+    add("leftLowerArm", "leftHand", kArmCoverage);
+    add("rightLowerArm", "rightHand", kArmCoverage);
+    if (upperChest)
+        add("upperChest", "neck", kTorsoCoverage);
+    if (model.humanBone("leftShoulder") and model.humanBone("rightShoulder"))
+    {
+        add("leftShoulder", "leftUpperArm", kTorsoCoverage);
+        add("rightShoulder", "rightUpperArm", kTorsoCoverage);
     }
+    inheritNodeLabels(segment, model);
 
     std::vector<glm::mat4> rest;
     std::vector<glm::mat4> palette;
     computeNodeTransforms(model, model.restPose, rest);
-    computePalette(model, model.restPose, palette);
+    paletteFromNodes(palette, model, rest);
     std::vector<std::vector<glm::vec3>> points(spans.size());
     for (gfx::SkinnedVertex const &vertex : model.mesh.skinnedVertices)
     {
-        glm::length_t strongest = 0;
-        for (glm::length_t slot = 1; slot < 4; ++slot)
-            if (vertex.weights[slot] > vertex.weights[strongest])
-                strongest = slot;
-        int const owner =
-            segment[static_cast<size_t>(model.palette[vertex.joints[strongest]].node)];
+        int const owner = segment[static_cast<size_t>(mainBone(model, vertex))];
         if (owner < 0)
             continue;
-        glm::mat4 skin(0.0f);
-        for (glm::length_t slot = 0; slot < 4; ++slot)
-            skin += palette[vertex.joints[slot]] * vertex.weights[slot];
+        glm::mat4 const skin = blendedMatrix(palette, vertex.joints, vertex.weights);
         points[static_cast<size_t>(owner)].emplace_back(skin * vertex.position);
     }
 
-    constexpr float kCoverage = 0.9f;    // of the outer surface's directions
-    constexpr float kArmCoverage = 0.5f; // of the arm's directions: a round limb
-    constexpr float kSmallest = 0.01f;   // metres: a thinner capsule adds nothing
+    constexpr float kSmallest = 0.01f; // metres: a thinner capsule adds nothing
     std::vector<size_t> added;
     for (size_t span = 0; span < spans.size(); ++span)
     {
         if (points[span].size() < 8)
             continue;
-        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): filtered to present bones
-        int const node = humanBone(model, spans[span].from).value();
-        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): filtered to present bones
-        int const endNode = humanBone(model, spans[span].to).value();
+        auto const [node, endNode, coverage] = spans[span];
         Capsule const axis{
             glm::vec3(rest[static_cast<size_t>(node)][3]),
             glm::vec3(rest[static_cast<size_t>(endNode)][3]),
             0.0f};
-        // Fitted over the clothes, which the hair rests on: the torso over nearly all of its
-        // outline (the bust, the collar), a round arm over its typical sleeve. Where the hair was
-        // authored hanging closer, the rest-pose calibration (measureRestClearance) keeps it so.
-        bool const arm = spans[span].from.find("Arm") != std::string_view::npos;
-        float const radius =
-            surfaceRadius(points[span], axis, Surface::Outermost, arm ? kArmCoverage : kCoverage);
+        // Hair rests on the clothed silhouette and can keep overlaps authored at rest.
+        float const radius = surfaceRadius(points[span], axis, Surface::Outermost, coverage);
         if (radius < kSmallest)
             continue;
         glm::mat4 const toNode = glm::inverse(rest[static_cast<size_t>(node)]);

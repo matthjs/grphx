@@ -26,12 +26,6 @@ constexpr float kReached = 0.01f;          // metres: a limb this close to its g
 constexpr float kMaxHipsStep = 0.10f;      // metres the hips move per round
 constexpr float kMaxSpineTurn = 0.17f;     // radians each spine bone turns per round
 
-int boneNode(SkinnedModel const &model, std::string_view name)
-{
-    auto const found = model.humanBones.find(std::string(name));
-    return found == model.humanBones.end() ? -1 : found->second;
-}
-
 // The humanoid bone a body part runs to: the hips to the spine, an upper leg to the lower leg.
 std::string nextBone(std::string_view part)
 {
@@ -50,15 +44,6 @@ std::string nextBone(std::string_view part)
         if (part.ends_with(from))
             return side + std::string(to);
     return {};
-}
-
-int mainBone(SkinnedModel const &model, gfx::SkinnedVertex const &vertex)
-{
-    glm::length_t strongest = 0;
-    for (glm::length_t component = 1; component < 4; ++component)
-        if (vertex.weights[component] > vertex.weights[strongest])
-            strongest = component;
-    return model.palette[vertex.joints[strongest]].node;
 }
 
 float percentile(std::vector<float> values, float fallback)
@@ -88,16 +73,18 @@ void spreadLimbs(Pose &pose, SkinnedModel const &model, EmoteTweak const &tweak,
             continue;
         std::vector<glm::mat4> nodes;
         computeNodeTransforms(model, pose, nodes);
-        std::vector<glm::vec3> const joints = jointPositions(model, pose);
-        int const leftUpper = boneNode(model, arms ? "leftUpperArm" : "leftUpperLeg");
-        int const rightUpper = boneNode(model, arms ? "rightUpperArm" : "rightUpperLeg");
-        int const leftLower = boneNode(model, arms ? "leftLowerArm" : "leftLowerLeg");
-        int const rightLower = boneNode(model, arms ? "rightLowerArm" : "rightLowerLeg");
-        int const hips = boneNode(model, "hips");
-        int const head = boneNode(model, "head");
+        int const leftUpper = model.humanBone(arms ? "leftUpperArm" : "leftUpperLeg").value_or(-1);
+        int const rightUpper =
+            model.humanBone(arms ? "rightUpperArm" : "rightUpperLeg").value_or(-1);
+        int const leftLower = model.humanBone(arms ? "leftLowerArm" : "leftLowerLeg").value_or(-1);
+        int const rightLower =
+            model.humanBone(arms ? "rightLowerArm" : "rightLowerLeg").value_or(-1);
+        int const hips = model.humanBone("hips").value_or(-1);
+        int const head = model.humanBone("head").value_or(-1);
         if (std::min({leftUpper, rightUpper, leftLower, rightLower, hips, head}) < 0)
             continue;
-        auto const at = [&](int node) { return joints[static_cast<size_t>(node)]; };
+        auto const at = [&](int node)
+        { return glm::vec3(model.rootFix * nodes[static_cast<size_t>(node)][3]); };
         glm::vec3 const lateral = glm::normalize(at(leftUpper) - at(rightUpper));
         glm::vec3 const up = glm::normalize(at(head) - at(hips));
         glm::vec3 const front = glm::normalize(glm::cross(lateral, up));
@@ -172,7 +159,8 @@ BodyShape::BodyShape(SkinnedModel const &model)
     }
     d_height = surface.empty() ? 1.0f : std::max(high - low, 0.1f);
     for (size_t side = 0; side < 2; ++side)
-        if (int const foot = boneNode(model, side == 0 ? "leftFoot" : "rightFoot"); foot >= 0)
+        if (int const foot = model.humanBone(side == 0 ? "leftFoot" : "rightFoot").value_or(-1);
+            foot >= 0)
             d_ankles[side] = joints[static_cast<size_t>(foot)].y;
     for (std::string_view const name : kContactTargets)
         measurePart(model, joints, surface, bones, name);
@@ -185,10 +173,10 @@ void BodyShape::measurePart(
     std::vector<int> const &bones,
     std::string_view name)
 {
-    int const node = boneNode(model, name);
+    int const node = model.humanBone(name).value_or(-1);
     if (node < 0)
         return;
-    Part part{.node = node, .end = boneNode(model, nextBone(name))};
+    Part part{.node = node, .end = model.humanBone(nextBone(name)).value_or(-1)};
     // The nodes along the part: the part's bone and those between it and the next bone.
     std::vector<int> path{node};
     for (int parent = part.end >= 0 ? model.parents[static_cast<size_t>(part.end)] : -1;
@@ -255,10 +243,10 @@ std::optional<PartFrame> BodyShape::frame(
 {
     Part const *found = part(name);
     bool const lower = name == "hips" or name.ends_with("Leg");
-    int const left = boneNode(model, lower ? "leftUpperLeg" : "leftUpperArm");
-    int const right = boneNode(model, lower ? "rightUpperLeg" : "rightUpperArm");
-    int const hips = boneNode(model, "hips");
-    int const head = boneNode(model, "head");
+    int const left = model.humanBone(lower ? "leftUpperLeg" : "leftUpperArm").value_or(-1);
+    int const right = model.humanBone(lower ? "rightUpperLeg" : "rightUpperArm").value_or(-1);
+    int const hips = model.humanBone("hips").value_or(-1);
+    int const head = model.humanBone("head").value_or(-1);
     if (not found or left < 0 or right < 0 or hips < 0 or head < 0)
         return std::nullopt;
     auto const at = [&](int index) { return joints[static_cast<size_t>(index)]; };
@@ -365,7 +353,9 @@ void EmoteFit::reachWithBody(
     std::span<ActiveContact const> contacts) const
 {
     std::array<int, 3> const spine{
-        boneNode(target, "spine"), boneNode(target, "chest"), boneNode(target, "upperChest")};
+        target.humanBone("spine").value_or(-1),
+        target.humanBone("chest").value_or(-1),
+        target.humanBone("upperChest").value_or(-1)};
     auto const spineBones = std::ranges::count_if(spine, [](int bone) { return bone >= 0; });
     auto const isLeg = [](ActiveContact const &active)
     { return active.contact->limb.ends_with("Foot") or active.contact->limb.ends_with("Shin"); };
@@ -419,9 +409,9 @@ void EmoteFit::reachWithBody(
                     continue;
                 std::vector<glm::mat4> nodes;
                 computeNodeTransforms(target, pose, nodes);
-                std::vector<glm::vec3> const joints = jointPositions(target, pose);
-                glm::vec3 const pivot = joints[static_cast<size_t>(bone)];
-                glm::vec3 const from = joints[static_cast<size_t>(shoulder)] - pivot;
+                glm::vec3 const from = glm::mat3(target.rootFix) *
+                    glm::vec3(nodes[static_cast<size_t>(shoulder)][3] -
+                              nodes[static_cast<size_t>(bone)][3]);
                 glm::quat turn = arc(from, from + miss * share);
                 if (float const angle = glm::angle(turn); angle > kMaxSpineTurn)
                     turn =
@@ -444,8 +434,8 @@ bool EmoteFit::separateHeadAndArms(Pose &pose, SkinnedModel const &target, float
             return movedAny;
         glm::vec3 const headCentre = head->origin + 0.5f * head->length * head->along;
         float const headRadius = d_target.radius("head");
-        int const leftUpper = boneNode(target, "leftUpperArm");
-        int const rightUpper = boneNode(target, "rightUpperArm");
+        int const leftUpper = target.humanBone("leftUpperArm").value_or(-1);
+        int const rightUpper = target.humanBone("rightUpperArm").value_or(-1);
         if (leftUpper < 0 or rightUpper < 0)
             return movedAny;
         glm::vec3 const lateral = glm::normalize(
@@ -508,8 +498,8 @@ void EmoteFit::kneel(
     if (not drop)
         return;
     // The spine bends so the shoulders stay where the emote puts them, as a pelvis offset does.
-    int const spine = boneNode(target, "spine");
-    int const neck = boneNode(target, "neck");
+    int const spine = target.humanBone("spine").value_or(-1);
+    int const neck = target.humanBone("neck").value_or(-1);
     glm::vec3 const shoulders =
         neck >= 0 ? glm::vec3(nodes[static_cast<size_t>(neck)][3]) : glm::vec3(0.0f);
     lowerHips(pose, target, *drop * weight);
@@ -528,10 +518,10 @@ glm::vec3 EmoteFit::handsTogether(
     std::vector<glm::vec3> const &sourceJoints,
     bool left) const
 {
-    int const targetLeft = boneNode(target, "leftHand");
-    int const targetRight = boneNode(target, "rightHand");
-    int const sourceLeft = boneNode(source, "leftHand");
-    int const sourceRight = boneNode(source, "rightHand");
+    int const targetLeft = target.humanBone("leftHand").value_or(-1);
+    int const targetRight = target.humanBone("rightHand").value_or(-1);
+    int const sourceLeft = source.humanBone("leftHand").value_or(-1);
+    int const sourceRight = source.humanBone("rightHand").value_or(-1);
     glm::vec3 const current = targetJoints[static_cast<size_t>(left ? targetLeft : targetRight)];
     std::optional<PartFrame> const from = d_source.frame(source, sourceJoints, "spine");
     std::optional<PartFrame> const to = d_target.frame(target, targetJoints, "spine");
@@ -567,11 +557,11 @@ std::optional<glm::vec3> EmoteFit::touch(
     {
         bool const arm = contact.limb.ends_with("Forearm");
         std::string const side = left ? "left" : "right";
-        int const tip = boneNode(target, side + (arm ? "MiddleProximal" : "Toes"));
+        int const tip = target.humanBone(side + (arm ? "MiddleProximal" : "Toes")).value_or(-1);
         restOnGround(pose, target, d_surface, chain, tip, kGround, active.weight);
         return std::nullopt;
     }
-    int const sourceEnd = boneNode(source, contact.limb);
+    int const sourceEnd = source.humanBone(contact.limb).value_or(-1);
     if (sourceEnd < 0)
         return std::nullopt;
     std::vector<glm::vec3> const sourceJoints = jointPositions(source, sourcePose);
@@ -582,7 +572,7 @@ std::optional<glm::vec3> EmoteFit::touch(
     auto const surfaceReach = [&](glm::vec3 direction)
     {
         std::vector<glm::mat4> const nodes = posedNodes(target, pose);
-        return d_surface.extent(target, nodes, chain[2], direction);
+        return d_surface.extent(nodes, chain[2], direction);
     };
     if (contact.on == "ground") // the same height above the ground, scaled
     {
@@ -636,10 +626,12 @@ std::optional<glm::vec3> EmoteFit::touch(
         return goal;
     // Bending the arm turns the hand, so the reach measured before it no longer holds: measure
     // the hand's lowest skin, fingers included, and correct until it rests on the ground.
-    int const fingers = boneNode(target, left ? "leftMiddleProximal" : "rightMiddleProximal");
+    int const fingers =
+        target.humanBone(left ? "leftMiddleProximal" : "rightMiddleProximal").value_or(-1);
     for (int pass = 0; pass != kHandGroundPasses; ++pass)
     {
-        std::vector<glm::mat4> const nodes = posedNodes(target, pose);
+        std::vector<glm::mat4> nodes;
+        computeNodeTransforms(target, pose, nodes);
         std::optional<glm::vec3> const lowest =
             d_surface.lowestPoint(target, nodes, chain[2], fingers, -1.0f, 3.0f);
         if (fingers < 0 or not lowest)
@@ -647,7 +639,7 @@ std::optional<glm::vec3> EmoteFit::touch(
         float const error = kGround - lowest->y;
         if (std::abs(error) < 0.002f)
             return goal;
-        glm::vec3 const wrist = jointPositions(target, pose)[static_cast<size_t>(chain[2])];
+        glm::vec3 const wrist(target.rootFix * nodes[static_cast<size_t>(chain[2])][3]);
         goal = wrist + glm::vec3(0.0f, error, 0.0f);
         reachLimb(pose, target, chain, toSkeleton(target, goal), std::nullopt, active.weight);
         // A bent elbow pitches the hand: keep the fingers out of the ground.
