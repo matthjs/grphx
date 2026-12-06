@@ -24,12 +24,14 @@ class Inertializer
     };
 
     std::vector<Offset>    d_offsets;
-    Pose                   d_last;             // the pose shown last frame
-    std::vector<glm::vec3> d_lastSpin;         // and each node's rotation rate then
-    std::vector<glm::vec3> d_lastVelocity;     // and translation rate
+    Pose                   d_last;              // the pose shown last frame
+    std::vector<glm::vec3> d_lastSpin;          // and each node's rotation rate then
+    std::vector<glm::vec3> d_lastVelocity;      // and translation rate
+    Pose                   d_entered;           // the new animation's pose at the transition
     float                  d_halfLife = 0.12f;
-    float                  d_remaining = 0.0f; // seconds the offset still matters
+    float                  d_remaining = 0.0f;  // seconds the offset still matters
     bool                   d_pending = false;
+    bool                   d_measuring = false; // the new animation's rate is still to be taken
 
     public:
         // The pose next passed to apply() is a new animation: start from the last one shown.
@@ -41,7 +43,9 @@ class Inertializer
         bool settled() const { return d_remaining <= 0.0f and not d_pending; }
 
     private:
-        void start(Pose const &pose);
+        void start(Pose const &pose, float dt);
+        // Takes the new animation's rate out of the offset's, one frame after the transition.
+        void measure(Pose const &pose, float dt);
         void remember(Pose const &pose, float dt);
 };
 

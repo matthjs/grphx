@@ -107,6 +107,16 @@ struct Grip
     float     step = 1.0f; // 0..1 through a move, 1 when planted
 };
 
+// A foot held where it landed while the animation keeps it on the ground (see Player::lockFoot).
+struct FootLock
+{
+    glm::vec3 at{0.0f};     // in the world
+    glm::vec3 last{0.0f};   // the animated ankle last frame, for its speed
+    float     weight = 0.0f;
+    bool      held = false;
+    bool      seen = false; // `last` is set
+};
+
 enum class LedgeMove
 {
     None,
@@ -204,6 +214,7 @@ class Player
     // Foot placement: each foot's ground height relative to the capsule's, and its normal.
     std::array<float, 2>     d_footOffset{};
     std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
+    std::array<FootLock, 2>  d_footLock{};
     ClothSim                 d_cloth;
     // emote contacts and tweaks for the shown character
     EmoteFit const         *d_emoteFit = nullptr;
@@ -326,8 +337,10 @@ class Player
         // Puts the hands on the ledge using the visible character's arm lengths.
         void reachForLedge(Pose &pose, SkinnedModel const &model);
         // Puts the feet on uneven ground (slopes, steps, rocks): the hips drop so the lower
-        // foot reaches, each leg bends to its ground and the planted foot tilts with it.
+        // foot reaches, each leg bends to its ground and the planted foot tilts with it and
+        // stays where it landed.
         void plantFeet(Pose &pose, SkinnedModel const &model, float dt);
+        glm::vec3 lockFoot(size_t side, glm::vec3 const &ankle, float lift, float weight, float dt);
         void plantHands();
         // Shimmying moves one hand at a time: the leading hand reaches ahead, then the other
         // follows.

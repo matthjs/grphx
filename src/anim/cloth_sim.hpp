@@ -116,8 +116,8 @@ class ClothRig
         std::vector<std::vector<std::pair<uint32_t, float>>> d_blend;
         std::vector<std::array<uint32_t, 3>>                 d_triangles;
         // per model vertex; unbound has zero weights
-        std::vector<gfx::ClothInfluence>                     d_influences;
-        std::vector<Collider>                                d_colliders;
+        std::vector<gfx::ClothInfluence> d_influences;
+        std::vector<Collider>            d_colliders;
         // Per proxy and collider: the share of the collider's radius it keeps apart at rest, so a
         // garment modelled overlapping its colliders is not pushed out standing still.
         std::vector<float> d_clearance;

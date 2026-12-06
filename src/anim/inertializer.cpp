@@ -60,25 +60,46 @@ void Inertializer::reset()
     d_last.clear();
     d_lastSpin.clear();
     d_lastVelocity.clear();
+    d_entered.clear();
     d_remaining = 0.0f;
     d_pending = false;
+    d_measuring = false;
 }
 
-void Inertializer::start(Pose const &pose)
+void Inertializer::start(Pose const &pose, float dt)
 {
     d_offsets.assign(pose.size(), Offset{});
     for (size_t idx = 0; idx != pose.size(); ++idx)
     {
         Offset &offset = d_offsets[idx];
-        // What turns the new pose into the old one; it fades out from here.
-        offset.rotation = toScaledAxis(d_last[idx].rotation * glm::inverse(pose[idx].rotation));
-        offset.translation = d_last[idx].translation - pose[idx].translation;
-        // The old motion keeps going for a moment (the new one's own rate is left out).
+        // What turns the new pose into where the old one would be now (it kept moving); this
+        // fades out from here.
+        glm::quat const old = fromScaledAxis(d_lastSpin[idx] * dt) * d_last[idx].rotation;
+        offset.rotation = toScaledAxis(old * glm::inverse(pose[idx].rotation));
+        offset.translation =
+            d_last[idx].translation + d_lastVelocity[idx] * dt - pose[idx].translation;
+        // The offset's rate is the old motion's less the new one's; the new one's is measured
+        // next frame (see measure).
         offset.spin = d_lastSpin[idx];
         offset.velocity = d_lastVelocity[idx];
     }
+    d_entered = pose;
+    d_measuring = true;
     d_remaining = kSettledHalfLives * d_halfLife;
     d_pending = false;
+}
+
+void Inertializer::measure(Pose const &pose, float dt)
+{
+    d_measuring = false;
+    if (dt <= 1e-5f or d_entered.size() != pose.size())
+        return;
+    for (size_t idx = 0; idx != pose.size(); ++idx)
+    {
+        d_offsets[idx].spin -=
+            toScaledAxis(pose[idx].rotation * glm::inverse(d_entered[idx].rotation)) / dt;
+        d_offsets[idx].velocity -= (pose[idx].translation - d_entered[idx].translation) / dt;
+    }
 }
 
 void Inertializer::apply(Pose &pose, float dt)
@@ -90,7 +111,18 @@ void Inertializer::apply(Pose &pose, float dt)
         return;
     }
     if (d_pending)
-        start(pose);
+    {
+        start(pose, dt);
+        for (size_t idx = 0; idx != pose.size(); ++idx)
+        {
+            pose[idx].rotation = fromScaledAxis(d_offsets[idx].rotation) * pose[idx].rotation;
+            pose[idx].translation += d_offsets[idx].translation;
+        }
+        remember(pose, dt);
+        return;
+    }
+    if (d_measuring)
+        measure(pose, dt);
     if (d_remaining > 0.0f)
     {
         d_remaining -= dt;

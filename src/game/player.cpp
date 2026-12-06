@@ -30,6 +30,11 @@ constexpr float kEmoteHalfLife = 0.12f; // seconds: how fast a switch into or ou
 constexpr float kFootProbe = 0.5f;      // metres above and below the capsule's ground probed
 constexpr float kMaxFootOffset = 0.4f;  // the most a foot rises or the hips drop
 constexpr float kMaxFootTilt = 0.5f;    // radians a planted foot tilts towards the ground
+constexpr float kLockHeight = 0.14f;    // metres: an ankle lower than this may be planted
+constexpr float kLockSpeed = 0.7f;      // metres per second: a planted ankle moves slower
+constexpr float kMaxLockSlide = 0.22f;  // metres a lock may hold a foot from the animation's
+constexpr float kLockInRate = 30.0f;    // per second: how fast a lock takes hold
+constexpr float kLockOutRate = 10.0f;   // and lets go
 constexpr float kWallReach = 0.4f;      // beyond the capsule: how close a wall must be
 constexpr float kWallSteepness = 0.35f; // a wall's normal may tilt up or down at most this much
 constexpr float kWallLean = 0.35f;      // radians the model tilts away from a wall it runs along
@@ -1032,6 +1037,43 @@ void Player::inertialize(Pose &pose, float dt)
     d_inertializer.apply(pose, dt);
 }
 
+// Foot locking: while the animation holds a foot on the ground (low and nearly still in the
+// world), it stays where it landed, so a gait that doesn't quite match the ground speed, a turn
+// or a stop doesn't slide it. Returns how far to move the animated ankle (`ankle`, in the world)
+// sideways to its lock; the lock lets go when the foot lifts or the leg would stretch too far,
+// and fades out instead of snapping back.
+glm::vec3 Player::lockFoot(size_t side, glm::vec3 const &ankle, float lift, float weight, float dt)
+{
+    FootLock &lock = d_footLock[side];
+    glm::vec3 const moved = lock.seen and dt > 1e-5f ? (ankle - lock.last) / dt : glm::vec3(0.0f);
+    lock.last = ankle;
+    lock.seen = true;
+    float const speed = glm::length(glm::vec2(moved.x, moved.z));
+    bool const contact = weight > 0.5f and lift < kLockHeight and speed < kLockSpeed;
+    glm::vec3 offset = lock.at - ankle;
+    offset.y = 0.0f;
+    if (glm::length(offset) > 2.0f * kMaxLockSlide) // a teleport: let go at once
+    {
+        lock.held = false;
+        lock.weight = 0.0f;
+    }
+    if (lock.held and (not contact or glm::length(offset) > kMaxLockSlide))
+        lock.held = false;
+    else if (not lock.held and contact)
+    {
+        lock.held = true;
+        // From where the foot is shown now: a lock still fading out hands over without a jump.
+        lock.at = ankle + lock.weight * offset;
+        offset = lock.at - ankle;
+        offset.y = 0.0f;
+    }
+    float const rate = lock.held ? kLockInRate : kLockOutRate;
+    lock.weight = glm::mix(lock.weight, lock.held ? 1.0f : 0.0f, smoothingFactor(rate, dt));
+    if (lock.weight < 1e-3f)
+        lock.weight = 0.0f;
+    return offset * lock.weight;
+}
+
 void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
 {
     // Only on the ground: jumps, slides, wall runs and ledge moves keep their own legs.
@@ -1048,11 +1090,13 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         return;
     std::vector<glm::mat4> nodes;
     computeNodeTransforms(model, pose, nodes);
-    std::array<float, 2> lift{}; // the animation's ankle height above the capsule's ground
+    std::array<float, 2> lift{};      // the animation's ankle height above the capsule's ground
+    std::array<glm::vec3, 2> slide{}; // in the world: from the animated ankle to its lock
     for (size_t side = 0; side != 2; ++side)
     {
         glm::vec3 const ankle(world * nodes[static_cast<size_t>(legs[side][2])][3]);
         lift[side] = ankle.y - ground;
+        slide[side] = lockFoot(side, ankle, lift[side], weight, dt);
         std::optional<RayHit> const hit = d_physics.raycastStatic(
             {ankle.x, ground + kFootProbe, ankle.z}, {ankle.x, ground - kFootProbe, ankle.z});
         float const offset =
@@ -1062,7 +1106,8 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         d_footNormal[side] =
             glm::normalize(glm::mix(d_footNormal[side], hit ? hit->normal : up, follow));
     }
-    if (std::abs(d_footOffset[0]) + std::abs(d_footOffset[1]) < 1e-3f and weight <= 0.0f)
+    if (std::abs(d_footOffset[0]) + std::abs(d_footOffset[1]) < 1e-3f and weight <= 0.0f and
+        d_footLock[0].weight <= 0.0f and d_footLock[1].weight <= 0.0f)
         return;
     // The hips drop for the lower foot; the higher one bends its knee to its ground.
     float const drop = std::min({d_footOffset[0], d_footOffset[1], 0.0f});
@@ -1072,7 +1117,8 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         computeNodeTransforms(model, pose, nodes);
         int const foot = legs[side][2];
         glm::vec3 const ankle(nodes[static_cast<size_t>(foot)][3]);
-        glm::vec3 const raise = toSkeleton * glm::vec3(0.0f, d_footOffset[side] - drop, 0.0f);
+        glm::vec3 const raise =
+            toSkeleton * (glm::vec3(0.0f, d_footOffset[side] - drop, 0.0f) + slide[side]);
         reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f);
         // A foot on the ground lies along it; a lifted one keeps the animation's angle.
         float const planted = weight * (1.0f - glm::smoothstep(0.05f, 0.2f, lift[side]));

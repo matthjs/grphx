@@ -84,7 +84,7 @@ target `Pose` comes out.
 9. `reachForLedge` and `updateLegTissue`.
 10. `SpringBones::update`.
 11. `computePalette` into the GPU joint buffer.
-12. `ClothSim::update` (with the character's placement and the frame time, for swing) and
+12. `ClothSim::update` (with the character's placement and the frame time, for the simulation) and
     `writeJoints`: the proxy matrices are appended after the model's joints, and the mesh's loose
     garment vertices reference them.
 
@@ -183,11 +183,13 @@ out of the floor (a bent elbow pitches the hand).
 ## Inertialization (`inertializer.*`)
 
 Switching between animations blends nothing: the new pose plays at full weight from its first
-frame, and the `Inertializer` adds the difference from the last shown pose per node (rotation as
-a scaled angle-axis, and translation), with that pose's rate of change, and decays it with a
-critically damped spring (Holden's exact form, so a long frame cannot overshoot). Emote switches
-use a 0.12 s half-life; motion matching uses one for its switches between gait cycles.
-`Player::emoteSettled` waits for both the emote and the switch, for the contact sheet.
+frame, and the `Inertializer` adds the difference per node (rotation as a scaled angle-axis, and
+translation) between where the old pose would be now and the new pose, and decays it with a
+critically damped spring (Holden's exact form, so a long frame cannot overshoot). The offset's
+rate starts as the old pose's rate less the new one's; the new one's is measured on the frame
+after the switch (`measure`). Emote switches use a 0.12 s half-life; motion matching uses one for
+its switches between gait cycles. `Player::emoteSettled` waits for both the emote and the switch,
+for the contact sheet.
 
 ## Foot placement (`Player::plantFeet`)
 
@@ -196,6 +198,12 @@ hips drop by the lower foot's offset, each leg reaches its own ground with two-b
 planted foot (the animation puts its ankle near the ground) tilts towards the ground's normal,
 up to about 30 degrees. Offsets and normals are smoothed, and the whole step fades out in the
 air, sliding, wall runs and ledge moves.
+
+`Player::lockFoot` locks a foot the animation holds on the ground (ankle low and slower than
+0.7 m/s in the world): it stays where it landed, so stops, turns and a gait slightly off the ground
+speed don't slide it. The lock lets go when the foot lifts or would be held more than 22 cm from
+the animation, and fades out over about a tenth of a second. A gait played far below the ground
+speed (the fast run) never has a still foot, so it isn't locked: that needs stride matching.
 
 Adding a contact target means adding its name to `kContactTargets` (`emote_manifest.hpp`) and its
 next bone to `nextBone` (`emote_fit.cpp`); `BodyShape` measures it from the bone names
@@ -232,36 +240,61 @@ point mass instead. Call `reset()` on teleport or an appearance change.
 
 ## Cloth (`cloth_sim.*`)
 
-Authored spring chains cannot bend a skirt around a thigh or keep a hem out of the floor. A
-`ClothRig`, built at load, adds a coarse correction layer for the loose lower garment:
+Authored spring chains cannot bend a skirt around a thigh, keep a hem out of the floor or swing
+with weight. A `ClothRig`, built at load, adds a coarse simulated layer for the loose lower
+garment:
 
 - one proxy point per 3 cm cell over the selected garment vertices, linked along the garment's
   own mesh edges;
-- every point starts each frame at its representative vertex's **skinned position**, so the
-  authored drape is the solution whenever nothing touches it;
-- links relax each point towards its neighbours and body capsules (fitted to the skin plus the
-  model's own VRM colliders on humanoid bones) push points out of the body and the ground;
+- body capsules (fitted to the skin plus the model's own VRM colliders on humanoid bones) keep
+  points out of the body;
 - each body collider records its rest-pose overlap per point, so a garment modelled against the
   body is not pushed out standing still;
-- loose garment vertices are bound to their four nearest proxies and packed as cloth influences,
-  so the GPU skins them with the proxy matrices instead of their clothes bones.
+- loose garment vertices are bound to the four nearest proxies along their own sheet, with
+  weights that fade to nothing at the fifth, and packed as cloth influences, so the GPU skins
+  them with the proxy matrices instead of their clothes bones.
 
-Each proxy's matrix is its representative's **current pose matrix** moved by the point's
-collision displacement. It therefore turns with the body like the authored garment, and the
-correction is only what a leg or the floor added. `--check-pose` prints the proxy and binding
-counts, binding error and any proxies left in the body.
+With `dt` zero (`fit`) every point takes its representative vertex's **skinned position** and is
+pushed out of the body and the ground, the links keeping their lengths: the authored drape is the
+solution whenever nothing touches it. The checks' first step, a cut (`Player::freezeEmote`) and a
+jump of any point by more than 0.6 m in a frame start from this fit.
 
-With time passing (`dt` above zero) the points also swing: each keeps its world position from the
-last two steps (Verlet), keeps its momentum and falls, and a spring pulls it back to its skinned
-goal, stiff at the garment's top and soft at the hem (`Proxy::freedom`, 0 at the waist to 1 at
-0.6 m below it), with a tether of 10 cm at the hem. Momentum lives in world space, so turning and
-stopping swing the hem. With `dt` zero the points take the skinned shape exactly, as before. The
-game passes its frame time and the character's placement; the checks pass their step with the
-character in place, so they see the same solve.
+With time passing the garment is simulated with **XPBD** in small substeps (about 1/600 s, one
+constraint pass each; Macklin et al. 2016 and "Small Steps" 2019), in the world, so turning,
+stopping and jumping swing it:
 
-The skinned goal is what keeps it stable: a free PBD sheet with a pinned waist collapses into a
-puddle when nothing gives it bending stiffness, and it also loses the outfit's authored
-silhouette. Do not remove the goal spring or the tether.
+- the held top (points within 8 cm of freedom of the garment's top, `Proxy::held`) follows the
+  body, interpolated across the substeps; `Proxy::freedom` runs from 0 at the waist to 1 at
+  0.6 m below it;
+- links along the mesh edges keep their rest length (no stretch), links across each point between
+  roughly opposite neighbours resist folding (bending), and soft links join each point to the
+  nearest point of an overlapping layer (a lining);
+- every point hangs from its nearest held point no farther than the garment between them
+  (long-range attachments, Kim et al. 2012), so the hem never stretches the coat;
+- a drive pulls each point to its skinned place, stiff at the top (900/s^2) and soft at the hem
+  (40/s^2), damped at 0.35 of critical relative to the animation's own velocity, and raised by
+  the sag gravity would give it there, so the garment rests in its authored shape and only motion
+  moves it; the hem may stray at most 25 cm;
+- air pushes on each triangle against its motion (quadratic pressure drag), never reversing it;
+- body capsules (interpolated across the substeps) and the ground push points out last, with
+  friction relative to the body's motion.
+
+What the skin follows (`ClothSim::show`) is not each point alone: each proxy moves by the weighted
+average displacement of the points within 12 cm at rest, on any layer, and turns as that
+neighbourhood turned (shape matching; the rotation comes from Müller et al.'s robust extraction,
+warm-started from the last frame). A coat and its lining lie millimetres apart but are separate
+sheets; without this they part by more than that gap and one shows through the other.
+
+Each proxy's matrix is its representative's **current pose matrix**, turned about the
+representative's skinned position and moved to the shown point. It therefore turns with the body
+like the authored garment, and the simulation's swing is extra. `--check-pose` prints the proxy
+and binding counts, binding error and any proxies left in the body. The solve costs about 0.9 ms
+a frame for Fern's coat (867 points) on the CPU, which is the right place for one character: on
+the GPU the dispatch and readback cost more than the work.
+
+The skinned goal is what keeps the silhouette: a free sheet with a pinned waist loses the outfit's
+authored shape. Do not remove the drive. Keep link rest lengths fixed: taking them from the
+animated shape lets the coat stretch with its spring bones.
 
 The upper garment keeps its own weights: a coarse proxy pinned at the shoulders moves worse than
 the authored bodice, which follows the arms. Fitted clothing (within 3 cm of the skin) is left to
@@ -340,9 +373,9 @@ grphx --validation --autopilot --frames 600 --display 2
   A contact outside its interval must not move the pose.
 - `LimbSurface::keepExtremes` must keep the lowest surface point. A stride-based reduction
   dropped it and made limbs float.
-- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth swings
-  with the frame time (capped at 1/30 s); it is held to its skinned goal, so a long frame cannot
-  throw it far.
+- Hair is simulated at 60 Hz, not at render rate; sampling it per frame pumps it. Cloth substeps
+  the frame time (capped at 1/20 s); it is held to its skinned goal, so a long frame cannot throw
+  it far.
 - `ClothSim::update` and `ClothRig::writeJoints` must not read `model.mesh` at runtime: the game
   releases the CPU mesh after upload. `ClothRig` copies each proxy's representative joints,
   weights and bind position while the model loads for exactly this reason. A pin or goal built

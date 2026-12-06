@@ -137,8 +137,16 @@ regression is visible in numbers.
 - **Full-body reach** (`EmoteFit::reachWithBody`): hips and spine move for contacts a limb cannot
   reach. Head/arm separation now runs before the hands (it pushed a floor-pose hand into the
   ground), and hands on the ground are turned so the fingers stay out of it (`turnToGround`).
-- **Swinging cloth**: the proxy keeps momentum and falls, held by a goal spring (stiff at the
-  waist, soft at the hem) and a 10 cm tether. `dt = 0` gives the old static solve.
+- **XPBD cloth** (`anim/cloth_sim.*`, replacing the first goal-spring swing the same day):
+  substeps of about 1/600 s, inextensible edges, bending, long-range tethers to the held top,
+  links between overlapping layers, a damped drive to the skinned shape, air drag and body/ground
+  friction. The skin follows each point's 12 cm neighbourhood, moved and turned by shape matching,
+  so the coat and its lining stay together. About 0.9 ms a frame on the CPU for the test coat.
+  `dt = 0` is the static fit; a frozen emote moment (contact sheets) resets cloth and springs.
+- **Foot locking** (`Player::lockFoot`): planted feet stay where they landed while standing,
+  walking, stopping and turning.
+- **Inertialization subtracts the new animation's velocity** (measured the frame after the
+  switch), as in Holden's method, and carries the old pose forward on the switch frame.
 - **Motion matching**: normalized feet, foot-velocity and trajectory features over the gait
   cycles plus standing, inertialized switches.
 - **A private floor-pose test emote** on this machine (`assets/motion/puppy_pose.private.*`,
@@ -148,25 +156,28 @@ regression is visible in numbers.
 
 Verified: no warnings, clang-tidy clean on the changed files, `--validation --autopilot --frames
 900` exit 0; Sit/Sitting on the clothed test model unchanged (`--pose-compare`); `--check-emote all` unchanged
-(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 17
-problems, the same kinds as before plus the puppy pose's skirt seam, skirt in the ground and two
-hair-in-collider findings.
+(6 known problems: moonwalk slides, sitting on air, punch cross leans); `--check-model` on it 23
+problems with the XPBD cloth, the same kinds as before (more clips report skirt seam stretch,
+see below), plus skirt in the ground and hair-in-collider findings.
 
 ## Still to do, in priority order
 
 1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
    the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
-2. **Floor poses and the coat**: in the puppy pose the test model's coat flaps spread 36 cm on the floor,
-   because the skinned goal itself is spread; the 10 cm tether cannot pull it in. Options: a
-   gravity-dominated mode (longer tether, more bending links) when the hips are low, or a
-   per-emote cloth override.
-3. **Reduce skirt seam stretch and ground hem** (3 cm proxy limit; up to 14 cm stretch in the
-   puppy pose, 8 cm below the ground in the hold).
+2. **Floor poses and the coat**: in the puppy pose hold the coat slides off the raised hips onto
+   the floor, following its spring-bone goal, and crumples without self-collision. Options: cloth
+   self-collision, or let the drive weaken in floor poses so gravity drapes it over the hips.
+3. **Skirt seam stretch** in the check (`--check-model`): back to the old values in locomotion,
+   higher in floor poses (Sit 15 cm, Puppy pose hold 20 cm against 7 to 10 before). Look at the
+   seams between coat panels, which bind to their own sheet's points.
 4. **Extend cloth above the waist** only with a weight fade at the boundary.
 5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
    drives all locomotion; today it only handles sideways and backwards in first person.
-6. Re-run the original private floor pose on the Windows machine.
-7. Keep running `--check-model all` and `--check-emote all`.
+6. **Stride matching for the fast run**: the autopilot runs at 10 to 17 m/s while the run clip's
+   planted foot moves with the body, so foot locking never engages there. Scale stride and
+   playback to the ground speed (or add a sprint clip) so a planted foot is still.
+7. Re-run the original private floor pose on the Windows machine.
+8. Keep running `--check-model all` and `--check-emote all`.
 
 ## Notes and gotchas
 

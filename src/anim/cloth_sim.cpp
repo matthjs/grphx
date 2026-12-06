@@ -57,8 +57,7 @@ constexpr float kSubstep = 1.0f / 600.0f; // seconds: small steps make a stiff c
 constexpr int kMaxSubsteps = 24;
 constexpr float kMaxStep = 1.0f / 20.0f;   // a longer frame is simulated as this long
 constexpr float kStretchCompliance = 0.0f; // the edges don't stretch
-constexpr float kCompressCompliance = 1e-5f;
-constexpr float kBendCompliance = 2e-5f;
+constexpr float kBendCompliance = 5e-7f;
 constexpr float kLayerCompliance = 1e-4f;
 // The drive back to the animated shape: stiff near the held top, loose at the hem. Its
 // stiffness is an acceleration per metre of distance (1 / compliance).
@@ -1046,24 +1045,18 @@ void ClothSim::simulate(
             if (float const distance = glm::length(hanging); distance > hang[idx])
                 d_world[idx] = d_world[proxy.anchor] + hanging * (hang[idx] / distance);
         }
-        // The garment doesn't stretch, even where the animation stretches it; pushed together it
-        // gives, as cloth buckles.
+        // The garment keeps its own lengths, even where the animation stretches it.
         auto const inverse = [&](uint32_t idx) { return proxies[idx].held ? 0.0f : 1.0f; };
         auto const solve = [&](std::span<ClothRig::Link const> links, float compliance)
         {
             for (ClothRig::Link const &link : links)
-            {
-                float const length = glm::distance(d_world[link.first], d_world[link.second]);
                 solveDistance(
                     d_world[link.first],
                     d_world[link.second],
                     inverse(link.first),
                     inverse(link.second),
                     link.length,
-                    (length < link.length ? std::max(compliance, kCompressCompliance)
-                                          : compliance) /
-                        h2);
-            }
+                    compliance / h2);
         };
         solve(rig.d_links, kStretchCompliance);
         solve(rig.d_layers, kLayerCompliance);
