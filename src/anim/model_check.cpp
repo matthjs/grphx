@@ -368,8 +368,6 @@ void ClipRun::measureSprings(
     bool const first = d_settledInside.empty();
     for (SpringChain const &chain : d_model.vrm.springs)
     {
-        if (d_garments == GarmentMotion::MeshCloth and chain.meshCloth)
-            continue; // the mesh checks measure the fabric driven by this chain
         for (SpringJoint const &spring : chain.joints)
         {
             size_t const joint = positions.size();

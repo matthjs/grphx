@@ -47,7 +47,6 @@ struct SpringChain
     float                    depth = 0.0f;      // soft tissue: rest length of the chain
     std::vector<SpringJoint> joints;
     std::vector<size_t>      colliders;
-    bool                     meshCloth = false; // a skirt: its mesh is simulated as cloth
     // Per joint, collider and point along the joint (in that order): how much of their
     // combined radius they keep apart in the rest pose. Garments are often modelled
     // overlapping their colliders.

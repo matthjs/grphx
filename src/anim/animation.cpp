@@ -44,7 +44,7 @@ int SkinnedModel::findClip(std::string_view name) const
 
 std::optional<int> SkinnedModel::humanBone(std::string_view name) const
 {
-    auto const found = humanBones.find(std::string(name));
+    auto const found = humanBones.find(name);
     if (found == humanBones.end())
         return std::nullopt;
     return found->second;
@@ -173,7 +173,7 @@ std::optional<gfx::ImageData> loadImage(std::span<std::byte const> file, bool co
 }
 
 // Without a VRM table, recognise the usual bone names (VRoid, Mixamo, Blender rigify-style).
-std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> const &names)
+HumanBoneMap humanBonesByName(std::vector<std::string> const &names)
 {
     struct Alias
     {
@@ -214,7 +214,7 @@ std::unordered_map<std::string, int> humanBonesByName(std::vector<std::string> c
         return result;
     };
 
-    std::unordered_map<std::string, int> bones;
+    HumanBoneMap bones;
     for (size_t idx = 0; idx != names.size(); ++idx)
     {
         std::string const name = normalize(names[idx]);

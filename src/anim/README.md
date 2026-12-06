@@ -269,25 +269,26 @@ inertialized transitions, terrain foot placement and locking, body reach for emo
 and stride warping. Both default to VRM garment springs.
 
 The Player panel's **Garments** control selects a single method. **Bone cloth** runs the
-existing sewn-strand solver on garment chains. **Mesh cloth (test)** runs surface simulation
-on detected skirts and long coats, with VRM springs on the other chains. Each mode uses the
-same uploaded mesh. Use `--simple-animation` for the older motion and `--garments springs`,
-`bone-cloth` or `mesh-cloth` for captures and CPU garment checks.
+existing sewn-strand solver on garment chains. **Mesh cloth (test)** adds surface simulation
+on detected skirts and long coats on top of the VRM springs, which keep carrying those chains.
+Each mode uses the same uploaded mesh. Use `--simple-animation` for the older motion and
+`--garments springs`, `bone-cloth` or `mesh-cloth` for captures and CPU garment checks.
 
 - `mesh_cloth.*` detects skirts by several strands mounted to the pelvis or upper legs. It welds
   the garment's rendered surface, pins the waistband, builds stretch and bending links and
-  tethers the free particles. The solver starts from the skinned garment and uses gravity,
-  an animation drive, and a distance limit in the model's fitted scale. The solver fits
-  pelvis and thigh capsules from skin, and shares one capsule contact calculation between
-  particles and triangle contacts. Underlying pieces follow the outer triangle's displacement.
-  This can still put the lining through the robe in deep poses.
+  tethers the free particles. The solver starts from the spring-driven garment and uses an
+  animation drive and a distance limit in the model's fitted scale. The solver fits pelvis and
+  thigh capsules from skin, and shares one capsule contact calculation between particles and
+  triangle contacts. An under-layer (a dress under a robe) keeps its animation and is not
+  simulated: the simulated outer layer keeps a rest offset from it through a fixed one-way
+  contact, so a coat cannot cut through a dress and a dress cannot move around on its own.
 - Each cloth-bound render vertex stores its original four influences, including the GPU's
   weight quantization. `computePalette` uses that original blend. `ClothSimulation` overwrites
   the reserved entries with the simulated skinning and displacement after the ordinary
   palette is computed. Mesh, shadow and motion-vector passes consume the same palette.
 - `bone_cloth_rig.*` and `bone_cloth.*` use the existing spring chains as sewn strands. The
-  solver turns their bones in the pose before skinning. The spring solver skips chains actively
-  driven by either cloth method.
+  solver turns their bones in the pose before skinning. The spring solver skips the chains bone
+  cloth drives; mesh cloth keeps them.
 - Contact sheets settle a held pose. The CPU pose and model reports use the requested garment method
   while playing each clip. During live jumps and slides, mesh displacement fades toward the
   skinned pose over 0.15 seconds.

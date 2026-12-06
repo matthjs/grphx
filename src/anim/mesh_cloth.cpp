@@ -681,7 +681,6 @@ void buildMeshCloth(SkinnedModel &model)
             name == "leftUpperLeg" or name == "rightUpperLeg" ? *hips : node;
     inheritNodeLabels(anchors, model);
     std::vector<bool> garment(model.parents.size(), false);
-    std::vector<size_t> chains;
     ClothMesh cloth;
     size_t strands = 0;
     for (size_t idx = 0; idx < model.vrm.springs.size(); ++idx)
@@ -691,7 +690,6 @@ void buildMeshCloth(SkinnedModel &model)
         if (not hanging)
             continue;
         strands += *hanging;
-        chains.push_back(idx);
         for (SpringJoint const &joint : chain.joints)
             garment[static_cast<size_t>(joint.node)] = true;
     }
@@ -746,16 +744,24 @@ void buildMeshCloth(SkinnedModel &model)
         findLayers(particleOf, indices, cloth.bindPositions, model.mesh.skinnedVertices, metre);
     std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> opposite;
     std::set<std::array<int, 3>> seen;
+    std::vector<glm::uvec3> layerTriangles; // the surfaces the simulated one hangs outside
+    std::set<std::array<int, 3>> layerSeen;
     for (size_t first = 0; first + 2 < indices.size(); first += 3)
     {
         int const a = particleOf[indices[first]];
         int const b = particleOf[indices[first + 1]];
         int const c = particleOf[indices[first + 2]];
-        if (a < 0 or b < 0 or c < 0 or a == b or b == c or a == c or layer[indices[first]])
+        if (a < 0 or b < 0 or c < 0 or a == b or b == c or a == c)
             continue;
-        // A garment may repeat a face with the opposite winding (two-sided); simulate it once.
+        // A garment may repeat a face with the opposite winding (two-sided); take it once.
         std::array<int, 3> corners{a, b, c};
         std::ranges::sort(corners);
+        if (layer[indices[first]] and layer[indices[first + 1]] and layer[indices[first + 2]])
+        {
+            if (layerSeen.insert(corners).second)
+                layerTriangles.emplace_back(a, b, c);
+            continue;
+        }
         if (not seen.insert(corners).second)
             continue;
         glm::uvec3 const triangle(a, b, c);
@@ -795,7 +801,6 @@ void buildMeshCloth(SkinnedModel &model)
     for (size_t idx = 0; idx < cloth.bindPositions.size(); ++idx)
     {
         float const drop = waist - cloth.bindPositions[idx].y;
-        // Points only an under-layer uses follow the animation; nothing renders from them.
         cloth.maxDistance[idx] = not simulated[idx] or drop < 0.03f * metre
             ? 0.0f
             : glm::smoothstep(0.35f, 0.95f, garmentShare[idx]) *
@@ -804,33 +809,56 @@ void buildMeshCloth(SkinnedModel &model)
     addTethers(cloth, simulated);
     measureRestGaps(cloth, model);
 
+    // The coat hangs outside the dress: an outer particle close to it keeps its rest offset from
+    // one dress triangle, so the simulated coat cannot cut through the animated dress.
+    constexpr float kContactReach = 0.03f;   // metres
+    constexpr float kContactMargin = 0.004f; // metres kept clear of the under-layer
+    if (not layerTriangles.empty())
+        for (size_t idx = 0; idx < cloth.bindPositions.size(); ++idx)
+        {
+            if (cloth.maxDistance[idx] <= 0.0f)
+                continue;
+            SurfacePoint const nearest =
+                nearestOnSurface(cloth.bindPositions[idx], layerTriangles, cloth.bindPositions);
+            glm::uvec3 const &triangle = layerTriangles[nearest.triangle];
+            glm::vec3 const point = cloth.bindPositions[triangle.x] * nearest.barycentric.x +
+                cloth.bindPositions[triangle.y] * nearest.barycentric.y +
+                cloth.bindPositions[triangle.z] * nearest.barycentric.z;
+            glm::vec3 const normal = facing(
+                faceNormal(cloth.bindPositions, triangle),
+                cloth.bindNormals[triangle.x] + cloth.bindNormals[triangle.y] +
+                    cloth.bindNormals[triangle.z]);
+            float const length = glm::length(normal);
+            if (length <= 1e-9f)
+                continue;
+            float const offset = glm::dot(cloth.bindPositions[idx] - point, normal / length);
+            float const gap = std::sqrt(nearest.squared) * metre;
+            if (offset < 0.0f or gap >= kContactReach)
+                continue;
+            cloth.layerContacts.push_back(
+                {static_cast<uint32_t>(idx),
+                 triangle,
+                 nearest.barycentric,
+                 offset + kContactMargin / metre});
+        }
+
     if (cloth.triangles.empty() or cloth.tethers.empty())
         return;
 
-    // Keep the original skin for Simple and for fades. Each bound render vertex has a
-    // palette entry whose translation can follow a particle (or the outer fabric over it).
+    // Keep the original skin for Simple and for fades. Each bound render vertex has a palette
+    // entry whose translation follows its particle; the under-layer keeps its animation.
     cloth.paletteBase = static_cast<uint32_t>(model.palette.size());
     std::vector<size_t> boundVertices;
     for (size_t idx = 0; idx < model.mesh.skinnedVertices.size(); ++idx)
     {
         int const particle = particleOf[idx];
-        if (particle < 0 or (not layer[idx] and cloth.maxDistance[particle] <= 0.0f))
+        if (particle < 0 or cloth.maxDistance[particle] <= 0.0f)
             continue;
         gfx::SkinnedVertex const &vertex = model.mesh.skinnedVertices[idx];
-        ClothBinding binding{
-            vertex.joints,
-            gfx::quantizedSkinWeights(vertex.weights),
-            glm::uvec3(particle),
-            glm::vec3(1.0f, 0.0f, 0.0f),
-            not layer[idx]};
-        if (layer[idx])
-        {
-            SurfacePoint const nearest =
-                nearestOnSurface(glm::vec3(vertex.position), cloth.triangles, cloth.bindPositions);
-            binding.particles = cloth.triangles[nearest.triangle];
-            binding.barycentric = nearest.barycentric;
-        }
-        cloth.bindings.push_back(binding);
+        cloth.bindings.push_back(
+            {vertex.joints,
+             gfx::quantizedSkinWeights(vertex.weights),
+             static_cast<uint32_t>(particle)});
         boundVertices.push_back(idx);
     }
     constexpr size_t kPaletteCapacity = size_t{1} << 16;
@@ -854,8 +882,6 @@ void buildMeshCloth(SkinnedModel &model)
         cloth.bindings.size(),
         cloth.tethers.size(),
         cloth.colliders.size());
-    for (size_t const chain : chains)
-        model.vrm.springs[chain].meshCloth = true;
     model.meshCloth = std::move(cloth);
 }
 
@@ -919,21 +945,12 @@ void ClothSimulation::update(
     {
         ClothBinding const &binding = cloth.bindings[idx];
         glm::mat4 &skin = palette[cloth.paletteBase + idx];
-        glm::mat4 const animated = skin;
-        uint32_t const particle = binding.particles.x;
-        glm::mat4 simulated = binding.outer ? d_skins[particle] : animated;
-        glm::vec3 displacement = d_positions[particle] - d_targets[particle];
-        if (not binding.outer)
-        {
-            displacement = glm::vec3(0);
-            for (glm::length_t corner = 0; corner < 3; ++corner)
-            {
-                uint32_t const cornerParticle = binding.particles[corner];
-                displacement += binding.barycentric[corner] *
-                    (d_positions[cornerParticle] - d_targets[cornerParticle]);
-            }
-        }
-        simulated[3] += fromWorld * glm::vec4(displacement, 0.0f);
+        // The vertex was re-pointed at this entry, so its old value is one bone's skinning.
+        // Rebuild its own blend instead of using that one bone.
+        glm::mat4 const animated = blendedMatrix(palette, binding.joints, binding.weights);
+        uint32_t const particle = binding.particle;
+        glm::mat4 simulated = d_skins[particle];
+        simulated[3] += fromWorld * glm::vec4(d_positions[particle] - d_targets[particle], 0.0f);
         skin = animated + blend * (simulated - animated);
     }
 }
@@ -961,7 +978,7 @@ void ClothSimulation::solve(
     std::vector<Capsule> &now = d_swept;
     now.resize(colliders.size());
 
-    constexpr float kSubstepRate = 240.0f;
+    constexpr float kSubstepRate = 120.0f;
     constexpr float kGround = 0.003f;    // metres above the soles
     constexpr float kThickness = 0.008f; // metres of fabric kept off a collider
     constexpr float kBendCompliance =
@@ -1022,8 +1039,10 @@ void ClothSimulation::solve(
             glm::vec3 const carried = (d_targets[idx] - d_lastTargets[idx]) / dt;
             glm::vec3 &velocity = d_velocities[idx];
             velocity += (carried - velocity) * follow;
-            constexpr float kGravity = 9.81f;
-            velocity.y -= kGravity * h;
+            // No world gravity: the animation is the drape (garments are styled on the body), and
+            // a 1 Hz drive cannot hold a flare against it; gravity would pull a coat into a
+            // narrower, stiffer column than the artist made. The cloth still lags and swings
+            // through its inertia, and the drive only has to correct what drag leaves.
             d_positions[idx] += velocity * h;
             // A compliant animation drive keeps the moving fabric near its authored silhouette.
             d_positions[idx] += (target - d_positions[idx]) * drive;
@@ -1051,6 +1070,28 @@ void ClothSimulation::solve(
             float const reach = 1.02f * tether.rest * scale;
             if (distance > reach)
                 d_positions[tether.b] = d_positions[tether.a] + offset * (reach / distance);
+        }
+        // The coat stays outside the dress the animation carries (a one-way contact against the
+        // animated under-layer's fixed triangle).
+        for (LayerContact const &contact : cloth.layerContacts)
+        {
+            if (inverseMass[contact.particle] == 0.0f)
+                continue;
+            glm::uvec3 const &triangle = contact.triangle;
+            glm::vec3 const point = d_positions[triangle.x] * contact.barycentric.x +
+                d_positions[triangle.y] * contact.barycentric.y +
+                d_positions[triangle.z] * contact.barycentric.z;
+            glm::vec3 const normal =
+                facing(faceNormal(d_positions, triangle), faceNormal(d_targets, triangle));
+            float const length = glm::length(normal);
+            if (length <= 1e-9f)
+                continue;
+            glm::vec3 const outward = normal / length;
+            float const clearance = glm::dot(d_positions[contact.particle] - point, outward);
+            float const offset = contact.offset * scale;
+            if (clearance < offset)
+                d_positions[contact.particle] +=
+                    outward * std::min(offset - clearance, 3.0f * kThickness * worldScale);
         }
         for (size_t idx = 0; idx < count; ++idx)
         {

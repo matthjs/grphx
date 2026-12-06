@@ -13,6 +13,7 @@
 #include <array>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -63,6 +64,21 @@ struct PaletteEntry
     glm::mat4 inverseBind{1.0f};
 };
 
+// Humanoid bones are looked up by name constantly; hashing a view lets a literal or a string view
+// find one without building a std::string first.
+struct TransparentStringHash
+{
+    using is_transparent = void;
+
+    size_t operator()(std::string_view text) const noexcept
+    {
+        return std::hash<std::string_view>{}(text);
+    }
+};
+
+// Humanoid bone name -> node index.
+using HumanBoneMap = std::unordered_map<std::string, int, TransparentStringHash, std::equal_to<>>;
+
 // An animated character: mesh + node hierarchy + animation clips.
 // Rigid parts attached to nodes are treated as skinned with a single joint, so one shader handles
 // both.
@@ -82,8 +98,8 @@ struct SkinnedModel
     // Textures; a vertex's texcoord.z holds 1 + its index here until the model is uploaded.
     std::vector<gfx::ImageData> images;
     // Humanoid bones ("hips", "leftUpperArm", ... as named by VRM) -> node index.
-    std::unordered_map<std::string, int> humanBones;
-    VrmRig                               vrm;
+    HumanBoneMap humanBones;
+    VrmRig       vrm;
     // Where each glTF primitive's vertices went, and which of them is the skin (SkinSurface).
     std::vector<PrimitiveRange> primitives;
     std::optional<size_t>       skinPrimitive;

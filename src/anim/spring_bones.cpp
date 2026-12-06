@@ -42,20 +42,22 @@ glm::vec3 transformPoint(glm::mat4 const &matrix, glm::vec3 point)
 }
 
 // The VRM colliders with the node frames `frames`, then `toWorld`, applied.
-std::vector<Capsule> worldColliders(
-    SkinnedModel const &model, std::vector<glm::mat4> const &frames, glm::mat4 const &toWorld)
+void worldColliders(
+    SkinnedModel const &model,
+    std::vector<glm::mat4> const &frames,
+    glm::mat4 const &toWorld,
+    std::vector<Capsule> &out)
 {
-    std::vector<Capsule> colliders;
-    colliders.reserve(model.vrm.colliders.size());
+    out.clear();
+    out.reserve(model.vrm.colliders.size());
     for (SpringCollider const &collider : model.vrm.colliders)
     {
         glm::mat4 const matrix = toWorld * frames[static_cast<size_t>(collider.node)];
-        colliders.push_back(
+        out.push_back(
             {transformPoint(matrix, collider.offset),
              transformPoint(matrix, collider.tail),
              collider.radius * maxScale(matrix)});
     }
-    return colliders;
 }
 
 glm::vec3 directionOr(glm::vec3 delta, glm::vec3 fallback)
@@ -239,20 +241,14 @@ glm::quat swingTissue(
     return glm::rotation(axis, glm::normalize(swung));
 }
 
-// How far the bone a spring chain hangs from is tipped from upright: the turn that would stand it
-// up again, without a twist about the vertical, and the point it turns about.
-struct Tilt
-{
-    glm::quat turn{1.0f, 0.0f, 0.0f, 0.0f};
-    glm::vec3 pivot{0.0f};
-};
+} // namespace
 
-Tilt tiltOf(
+SpringBones::Tilt SpringBones::tiltOf(
     SkinnedModel const &model,
     std::vector<glm::mat4> const &animated,
     glm::mat4 const &toWorld,
     glm::vec3 up,
-    int node)
+    int node) const
 {
     if (node < 0)
         return {};
@@ -264,8 +260,6 @@ Tilt tiltOf(
     glm::vec3 const boneUp = directionOr(glm::mat3(now) * restUp, up);
     return {glm::rotation(boneUp, up), glm::vec3(now[3])};
 }
-
-} // namespace
 
 void measureRestClearance(SkinnedModel &model)
 {
@@ -289,7 +283,8 @@ void measureRestClearance(SkinnedModel &model)
         if (parent >= 0 and onLeg[static_cast<size_t>(parent)])
             onLeg[static_cast<size_t>(node)] = true;
     }
-    std::vector<Capsule> const colliders = worldColliders(model, rest, glm::mat4(1.0f));
+    std::vector<Capsule> colliders;
+    worldColliders(model, rest, glm::mat4(1.0f), colliders);
     for (SpringChain &chain : model.vrm.springs)
     {
         chain.restClearance.clear();
@@ -398,7 +393,8 @@ bool SpringBones::drives(SkinnedModel const &model, size_t chain) const
         case GarmentMotion::BoneCloth:
             return not model.cloth.covers(chain);
         case GarmentMotion::MeshCloth:
-            return not model.vrm.springs[chain].meshCloth;
+            // The springs carry the garment; the mesh adds surface folds to their drape.
+            return true;
     }
     return true;
 }
@@ -410,21 +406,12 @@ void SpringBones::simulate(
     SecondaryMotionStrength const &strength)
 {
     d_tails.resize(base.size());
-    std::vector<glm::mat4> animated;
-    computeNodeTransforms(model, base, animated);
-    std::vector<Capsule> const colliders = worldColliders(model, animated, toWorld);
+    computeNodeTransforms(model, base, d_animated);
+    worldColliders(model, d_animated, toWorld, d_colliders);
 
-    struct DrivenJoint
-    {
-        SpringJoint const *joint = nullptr;
-        SpringChain const *chain = nullptr;
-        size_t             chainIndex = 0;
-        size_t             jointIndex = 0;
-        float              lengthFromRoot = 0.0f;
-        float              freedom = 0.0f; // share of the tilt the joint hangs by (see below)
-    };
     std::vector<SpringChain> const &springs = model.vrm.springs;
-    std::vector<DrivenJoint> driven(base.size());
+    std::vector<DrivenJoint> &driven = d_driven;
+    driven.assign(base.size(), {});
     for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
     {
         if (not drives(model, chainIndex))
@@ -446,7 +433,8 @@ void SpringBones::simulate(
         strength.stylizedTissue ? kStylizedTissue : kRealisticTissue;
     TissueResponse const &lowerResponse = strength.stylizedTissue ? kStylizedBody : kRealisticBody;
     glm::vec3 const up = directionOr(glm::vec3(toWorld[1]), {0, 1, 0});
-    std::vector<glm::quat> swings(springs.size(), glm::quat(1, 0, 0, 0));
+    std::vector<glm::quat> &swings = d_swings;
+    swings.assign(springs.size(), glm::quat(1, 0, 0, 0));
     glm::vec3 const origin(toWorld[3]);
     glm::vec3 const travel = origin - d_lastOrigin;
     d_lastOrigin = origin;
@@ -456,16 +444,18 @@ void SpringBones::simulate(
     glm::vec3 const airflow = d_airVelocity / std::max(airSpeed, 0.001f);
     // Hair and garments are styled on an upright body. Tipped, the free ends of a chain hang as
     // they would there, while its roots keep to the bone it hangs from.
-    std::vector<Tilt> tilts(springs.size());
+    std::vector<Tilt> &tilts = d_tilts;
+    tilts.assign(springs.size(), {});
     for (size_t chainIndex = 0; chainIndex < springs.size(); ++chainIndex)
         if (not springs[chainIndex].joints.empty())
             tilts[chainIndex] = tiltOf(
                 model,
-                animated,
+                d_animated,
                 toWorld,
                 up,
                 model.parents[static_cast<size_t>(springs[chainIndex].joints.front().node)]);
-    std::vector<glm::mat4> world(base.size());
+    std::vector<glm::mat4> &world = d_world;
+    world.resize(base.size());
     for (int const node : model.order)
     {
         auto const idx = static_cast<size_t>(node);
@@ -508,7 +498,7 @@ void SpringBones::simulate(
         else
         {
             glm::mat4 const center = chain.center >= 0
-                ? toWorld * animated[static_cast<size_t>(chain.center)]
+                ? toWorld * d_animated[static_cast<size_t>(chain.center)]
                 : glm::mat4(1.0f);
             // Loose attachments travel with the avatar while retaining local motion and turn
             // inertia.
@@ -550,7 +540,7 @@ void SpringBones::simulate(
             {
                 // Local bend limits alone accumulate down a long lock. Constrain its distance
                 // from the animated hairstyle, with progressively more freedom toward the end.
-                glm::vec3 const styled = transformPoint(toWorld * animated[idx], joint.tail);
+                glm::vec3 const styled = transformPoint(toWorld * d_animated[idx], joint.tail);
                 glm::vec3 const guide = tilt.pivot + hang * (styled - tilt.pivot);
                 // Air resistance acts across the lock. Long free ends trail the head, while short
                 // bangs and roots keep their shape. The load dies away as the character slows.
@@ -572,7 +562,7 @@ void SpringBones::simulate(
                 joint.radius * maxScale(jointWorld),
                 chain,
                 entry.jointIndex,
-                colliders,
+                d_colliders,
                 maxShift);
 
             if (not chain.upperBody and not chain.tissue)
@@ -612,7 +602,7 @@ void SpringBones::simulate(
                         joint.radius * maxScale(jointWorld),
                         chain,
                         entry.jointIndex,
-                        colliders,
+                        d_colliders,
                         maxShift);
             }
             if (gain == 0.0f)

@@ -22,14 +22,22 @@ struct ClothLink
     float    rest = 0.0f; // bind-pose distance, in mesh units
 };
 
-// One render vertex keeps its authored skin and follows a particle or a point on a cloth face.
+// One render vertex keeps its authored skin and follows a particle.
 struct ClothBinding
 {
     glm::uvec4 joints;
     glm::vec4  weights;
-    glm::uvec3 particles;
-    glm::vec3  barycentric;
-    bool       outer;
+    uint32_t   particle = 0;
+};
+
+// An outer particle that hangs close outside an under-layer triangle keeps its rest offset, so
+// the coat cannot cut through the dress. The under-layer itself is not simulated.
+struct LayerContact
+{
+    uint32_t   particle = 0;
+    glm::uvec3 triangle{0};
+    glm::vec3  barycentric{1.0f, 0.0f, 0.0f};
+    float      offset = 0.0f; // mesh units along the layer's outward normal
 };
 
 // A garment mesh simulated as cloth, built once per model from welded garment vertices.
@@ -43,9 +51,10 @@ struct ClothMesh
     std::vector<glm::uvec4> joints;
     std::vector<glm::vec4>  weights;
     // from the animated position, mesh units; 0 = pinned
-    std::vector<float>      maxDistance;
-    std::vector<glm::uvec3> triangles;
-    std::vector<ClothLink>  edges; // keep the fabric from stretching
+    std::vector<float>        maxDistance;
+    std::vector<LayerContact> layerContacts;
+    std::vector<glm::uvec3>   triangles;
+    std::vector<ClothLink>    edges; // keep the fabric from stretching
     // across neighbouring triangles: keep folds soft but present
     std::vector<ClothLink>      bends;
     std::vector<ClothLink>      tethers; // to the nearest waistband point: the hem cannot sag away

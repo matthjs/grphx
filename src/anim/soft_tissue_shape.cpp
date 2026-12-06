@@ -291,28 +291,38 @@ SizeOffsets unriggedOffsets(SkinnedModel const &model, SkinSurface const &skin, 
     float const radiusX = (upper ? 0.6f : 1.3f) * width;
     float const radiusY = (upper ? 0.21f : 0.26f) * height;
     float const depth = std::min(kMaxGrowth * skin.metre(), 0.23f * radiusX);
-    std::array<size_t, 2> supported{};
     PrimitiveRange const &range = skin.range();
-    for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
+    // A thin model can leave too few vertices in the patch for a bilateral shape; widen it once
+    // before giving up, so a slider that could work does something.
+    auto const shape = [&](float widen) -> std::array<size_t, 2>
     {
-        if (not skin.drawn(vertex) or skin.region(vertex) < 0 or
-            std::ranges::find(regions, skin.region(vertex)) == regions.end())
-            continue;
-        glm::vec3 const offset = skin.position(vertex) - center;
-        float const across = glm::dot(offset, side);
-        float const x = (std::abs(across) - 0.56f * width) / radiusX;
-        float const y = glm::dot(offset, up) / radiusY;
-        float const facing = glm::smoothstep(0.1f, 0.75f, glm::dot(skin.normal(vertex), outward));
-        float const surface = glm::smoothstep(0.0f, 0.3f * width, glm::dot(offset, outward));
-        float const weight = (1.0f - glm::smoothstep(0.0f, 1.0f, x * x + y * y)) * facing * surface;
-        if (weight <= 0.0f)
-            continue;
-        offsets.fuller[vertex] = depth * weight * outward;
-        offsets.slimmer[vertex] = -offsets.fuller[vertex];
-        if (weight > 0.1f)
-            ++supported[across > 0.0f ? 1u : 0u];
-    }
-    if (std::ranges::min(supported) < 3)
+        std::array<size_t, 2> supported{};
+        std::ranges::fill(offsets.fuller, glm::vec3(0));
+        std::ranges::fill(offsets.slimmer, glm::vec3(0));
+        for (uint32_t vertex = range.first; vertex < range.first + range.count; ++vertex)
+        {
+            if (not skin.drawn(vertex) or skin.region(vertex) < 0 or
+                std::ranges::find(regions, skin.region(vertex)) == regions.end())
+                continue;
+            glm::vec3 const offset = skin.position(vertex) - center;
+            float const across = glm::dot(offset, side);
+            float const x = (std::abs(across) - 0.56f * width) / (radiusX * widen);
+            float const y = glm::dot(offset, up) / (radiusY * widen);
+            float const facing =
+                glm::smoothstep(0.1f, 0.75f, glm::dot(skin.normal(vertex), outward));
+            float const surface = glm::smoothstep(0.0f, 0.3f * width, glm::dot(offset, outward));
+            float const weight =
+                (1.0f - glm::smoothstep(0.0f, 1.0f, x * x + y * y)) * facing * surface;
+            if (weight <= 0.0f)
+                continue;
+            offsets.fuller[vertex] = depth * weight * outward;
+            offsets.slimmer[vertex] = -offsets.fuller[vertex];
+            if (weight > 0.1f)
+                ++supported[across > 0.0f ? 1u : 0u];
+        }
+        return supported;
+    };
+    if (std::ranges::min(shape(1.0f)) < 3 and std::ranges::min(shape(1.5f)) < 3)
     {
         std::ranges::fill(offsets.fuller, glm::vec3(0));
         std::ranges::fill(offsets.slimmer, glm::vec3(0));
