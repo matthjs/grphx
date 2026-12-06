@@ -52,7 +52,7 @@ struct ClothMesh
     std::vector<SpringCollider> colliders;
     std::vector<ClothBinding>   bindings;
     // Per particle and collider: how close the rest pose already sits (a waistband inside the
-    // hip collider). The cloth may keep that overlap; elsewhere it is pushed fully clear.
+    // hip collider). The cloth may keep that overlap; it is only pushed beyond it.
     std::vector<float> restGaps;
     uint32_t           paletteBase = 0; // first render binding
 
@@ -81,6 +81,7 @@ class ClothSimulation
     std::vector<glm::vec4> d_bounds;
     std::vector<float>     d_inverseMass;
     std::vector<glm::vec3> d_start;
+    std::vector<glm::vec3> d_contacts;  // the normal of each particle's body push this substep
 
     public:
         void reset();

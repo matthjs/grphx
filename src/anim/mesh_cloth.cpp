@@ -863,6 +863,7 @@ void ClothSimulation::reset()
 {
     d_positions.clear();
     d_previousColliders.clear();
+    d_contacts.clear();
 }
 
 void ClothSimulation::update(
@@ -996,10 +997,13 @@ void ClothSimulation::solve(
         inverseMass[idx] = cloth.maxDistance[idx] > 0.0f ? 1.0f : 0.0f;
     std::vector<glm::vec3> &start = d_start;
     start.resize(count);
+    std::vector<glm::vec3> &contact = d_contacts;
+    contact.resize(count);
 
     for (size_t substep = 0; substep < substeps; ++substep)
     {
         float const t = static_cast<float>(substep + 1) / static_cast<float>(substeps);
+        std::ranges::fill(contact, glm::vec3(0.0f));
         for (size_t idx = 0; idx < now.size(); ++idx)
             now[idx] = {
                 glm::mix(d_previousColliders[idx].start, colliders[idx].start, t),
@@ -1059,7 +1063,6 @@ void ClothSimulation::solve(
             float const reach = cloth.maxDistance[idx] * scale;
             if (distance > reach)
                 position = target + offset * (reach / std::max(distance, 1e-9f));
-            glm::vec3 const surface = glm::mix(d_lastTargetNormals[idx], d_targetNormals[idx], t);
             for (size_t collider = 0; collider < now.size(); ++collider)
             {
                 glm::vec3 const toCentre = position - glm::vec3(bounds[collider]);
@@ -1069,25 +1072,29 @@ void ClothSimulation::solve(
                 float const separation = std::min(
                     capsule.radius + kThickness * worldScale,
                     cloth.restGaps[idx * colliders.size() + collider] * scale);
-                glm::vec3 const correction =
-                    capsuleCorrection(capsule, position, surface, separation);
-                glm::vec3 const applied = correction *
-                    std::min(1.0f,
-                             3.0f * kThickness * worldScale /
-                                 std::max(glm::length(correction), 1e-6f));
+                // Push straight out from the bone. The cloth normal cannot say how far out the
+                // fabric belongs: on a waistband's top ring it lies along the surface, and a
+                // surface-relative push there would be a hand's width.
+                glm::vec3 const radial = position - closestPoint(capsule, position);
+                float const radialLength = glm::length(radial);
+                if (radialLength <= 1e-6f or radialLength >= separation)
+                    continue;
+                glm::vec3 const normal = radial / radialLength;
+                glm::vec3 const applied =
+                    normal * std::min(separation - radialLength, 3.0f * kThickness * worldScale);
                 position += applied;
                 // The fabric rubs the skin instead of sliding over it for free, as it does on a
                 // body that turns; its own motion with the body is not friction.
                 float const depth = glm::length(applied);
                 if (depth <= 1e-9f)
                     continue;
-                glm::vec3 const normal = applied / depth;
                 glm::vec3 const carried = (d_targets[idx] - d_lastTargets[idx]) * (h / dt);
                 glm::vec3 const moved = position - start[idx] - carried;
                 glm::vec3 const across = moved - normal * glm::dot(moved, normal);
                 float const length = glm::length(across);
                 if (length > 1e-7f)
                     position -= across * std::min(kBodyFriction * depth / length, 1.0f);
+                contact[idx] = normal;
             }
         }
         collideTriangles(
@@ -1115,10 +1122,19 @@ void ClothSimulation::solve(
             // The constraints' corrections are not momentum. A deep depenetration would otherwise
             // become the particle's whole speed and throw the hem back and forth, whether the body
             // moved or not.
-            glm::vec3 const relative = velocity - carried;
+            glm::vec3 relative = velocity - carried;
             float const speed = glm::length(relative);
             if (speed > limit)
-                velocity = carried + relative * (limit / speed);
+                relative *= limit / speed;
+            // The contact already moved the particle out of the body; keeping that push as speed
+            // only makes it buzz against the skin a step later. Sliding along the surface stays.
+            glm::vec3 const push = contact[idx];
+            if (float const squared = glm::dot(push, push); squared > 1e-12f)
+            {
+                glm::vec3 const normal = push / std::sqrt(squared);
+                relative -= normal * glm::dot(relative, normal);
+            }
+            velocity = carried + relative;
         }
     }
     d_previousColliders.swap(d_colliders);
