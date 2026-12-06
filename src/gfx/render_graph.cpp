@@ -1080,12 +1080,17 @@ void RenderGraph::recordPass(uint32_t passIndex)
     if (pass.external)
     {
         // The work is not Vulkan's: hand everything recorded so far to the GPU, start the other
-        // API's work once that is done, and make the queue's next submission wait on the CPU for
-        // it before it starts (Vulkan cannot wait on a signal Metal produces).
+        // API's work once that is done, and make the queue's next submission wait for it.
         submit(queueType, false, pass.external->ready, pass.external->readyValue);
         if (not pass.external->encode())
             log::error("External pass '{}' could not start its work", pass.name);
-        if (pass.external->wait)
+        if (pass.external->done)
+            queue.waits.push_back(
+                {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+                 .semaphore = pass.external->done,
+                 .value = pass.external->doneValue,
+                 .stageMask = kAllStages});
+        else if (pass.external->wait)
             queue.externalWaits.push_back(pass.external->wait);
         return;
     }

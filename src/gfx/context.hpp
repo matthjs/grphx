@@ -81,6 +81,7 @@ class Context
     bool             d_wireframe = false;             // fillModeNonSolid
     bool             d_memoryBudget = false;
     bool             d_bc7 = false;                   // BC7 textures can be sampled
+    bool             d_validation = false;            // validation layers are on
     VmaAllocator     d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};
@@ -158,6 +159,7 @@ class Context
         bool wireframe() const { return d_wireframe; }
         // BC7 textures are supported (createBc7Texture).
         bool bc7() const { return d_bc7; }
+        bool validation() const { return d_validation; }
         VkPhysicalDeviceProperties const &properties() const { return d_properties; }
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }

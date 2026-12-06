@@ -45,14 +45,16 @@ enum class QueueType : uint8_t
 };
 
 // Work another API does between two submissions (MetalFX through MoltenVK): the graph submits
-// what came before it, which raises `ready`; then `encode` starts that work, and the queue's
-// next submission first calls `wait` (on the CPU) so that the other API's writes are complete.
-// Vulkan cannot wait on a signal another API produces: validation would see a wait that nothing
-// submitted ever signals.
+// what came before it, which raises `ready`; then `encode` starts that work. The queue's next
+// submission waits for it on the GPU through `done` (a timeline semaphore the other API raises to
+// `doneValue`) if given, else by calling `wait` on the CPU, which stalls the CPU until the GPU has
+// caught up, every frame.
 struct ExternalSubmission
 {
     VkSemaphore ready = VK_NULL_HANDLE;
     uint64_t    readyValue = 0;
+    VkSemaphore done = VK_NULL_HANDLE;
+    uint64_t    doneValue = 0;
     std::function<void()> wait;
     std::function<bool()> encode;
 };

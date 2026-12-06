@@ -64,6 +64,9 @@ enum class MetalFxMode : int
     Spatial = 1,
 };
 inline constexpr std::array<char const *, 2> kMetalFxModeNames{"Temporal", "Spatial"};
+// MetalFX's render scales, as Apple names them: native (anti-aliasing only), quality, balanced,
+// performance.
+inline constexpr std::array<float, 4> kMetalFxScales{1.0f, 0.67f, 0.58f, 0.5f};
 // How far below the window's resolution DLSS renders (DLAA: not at all).
 enum class DlssMode : int
 {

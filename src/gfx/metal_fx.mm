@@ -18,9 +18,11 @@ struct MetalFx::Impl
     VkDevice                    vulkanDevice = VK_NULL_HANDLE;
     id<MTLDevice>               device = nil;
     id<MTLCommandQueue>         queue = nil;
+    bool                        sharedQueue = false; // `queue` is MoltenVK's graphics queue
     id<MTLSharedEvent>          readyEvent = nil;
-    id<MTLSharedEvent>          completeEvent = nil; // the graph waits for it on the CPU
-    VkSemaphore                 ready = VK_NULL_HANDLE; // exported from readyEvent
+    id<MTLSharedEvent>          doneEvent = nil;
+    VkSemaphore                 ready = VK_NULL_HANDLE; // exported as readyEvent
+    VkSemaphore                 done = VK_NULL_HANDLE;  // exported as doneEvent
     id<MTLFXTemporalScaler>     temporal = nil;
     id<MTLFXSpatialScaler>      spatial = nil;
     id<MTLTexture>              color = nil;
@@ -55,7 +57,8 @@ id<MTLTexture> exportTexture(
 } // namespace
 
 MetalFx::MetalFx(Context &context) :
-    d_impl(std::make_unique<Impl>())
+    d_impl(std::make_unique<Impl>()),
+    d_cpuWait(context.validation())
 {
     @autoreleasepool
     {
@@ -100,17 +103,31 @@ MetalFx::MetalFx(Context &context) :
             return;
         }
 
-        d_impl->queue = [d_impl->device newCommandQueue];
-        d_impl->completeEvent = [d_impl->device newSharedEvent];
-        if (not d_impl->queue or not d_impl->completeEvent)
+        // Commit the upscale to the Metal queue MoltenVK runs the graphics queue on: Metal starts
+        // a queue's command buffers in the order they are committed and orders their access to
+        // the (hazard-tracked) textures, so the next Vulkan submission sees MetalFX's output
+        // without a handoff between queues. Only if MoltenVK doesn't export its queue does
+        // MetalFX get a queue of its own.
+        VkExportMetalCommandQueueInfoEXT queueInfo{
+            .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_COMMAND_QUEUE_INFO_EXT,
+            .queue = context.graphicsQueue()};
+        VkExportMetalObjectsInfoEXT queueObjects{
+            .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT, .pNext = &queueInfo};
+        d_impl->exportObjects(context.device(), &queueObjects);
+        d_impl->sharedQueue = queueInfo.mtlCommandQueue != nil;
+        d_impl->queue = d_impl->sharedQueue ? [queueInfo.mtlCommandQueue retain]
+                                            : [d_impl->device newCommandQueue];
+        if (not d_impl->queue)
         {
-            d_status = "could not create a Metal command queue and shared event";
+            d_status = "could not create a Metal command queue";
             return;
         }
 
-        // The submission before MetalFX signals `ready`, a Vulkan timeline semaphore exported to
-        // Metal. MetalFX's own completion is a plain Metal event: the render graph waits for it
-        // on the CPU, because Vulkan validation cannot see a signal another API submits.
+        // Two Vulkan timeline semaphores exported to Metal. The submission before MetalFX raises
+        // `ready`, which MetalFX waits for (in case MoltenVK commits its work later than
+        // vkQueueSubmit returns). On a queue of its own, MetalFX raises `done` and the submission
+        // after it waits for that on the GPU. Waiting on the CPU instead stalled every frame
+        // until the GPU caught up, so the CPU could not prepare the next frame meanwhile.
         auto exportEvent = [&](VkSemaphore &semaphore) -> id<MTLSharedEvent>
         {
             VkExportMetalObjectCreateInfoEXT exportObject{
@@ -133,9 +150,10 @@ MetalFx::MetalFx(Context &context) :
             return [eventInfo.mtlSharedEvent retain];
         };
         d_impl->readyEvent = exportEvent(d_impl->ready);
-        if (not d_impl->readyEvent)
+        d_impl->doneEvent = exportEvent(d_impl->done);
+        if (not d_impl->readyEvent or not d_impl->doneEvent)
         {
-            d_status = "could not export the Metal shared event";
+            d_status = "could not export the Metal shared events";
             return;
         }
 
@@ -159,12 +177,13 @@ MetalFx::MetalFx(Context &context) :
         }
         d_available = true;
         d_status = std::format(
-            "available on {} (temporal {}, spatial {}; upscale {:.2f} to {:.2f})",
+            "available on {} (temporal {}, spatial {}; upscale {:.2f} to {:.2f}; {})",
             d_impl->device.name.UTF8String,
             d_impl->temporalSupported ? "yes" : "no",
             d_impl->spatialSupported ? "yes" : "no",
             static_cast<double>(d_impl->minScale),
-            static_cast<double>(d_impl->maxScale));
+            static_cast<double>(d_impl->maxScale),
+            d_impl->sharedQueue ? "on the graphics queue" : "on its own queue");
         log::info("MetalFX: {}", d_status);
     }
 }
@@ -176,9 +195,11 @@ MetalFx::~MetalFx()
         release();
         if (d_impl->ready)
             vkDestroySemaphore(d_impl->vulkanDevice, d_impl->ready, nullptr);
+        if (d_impl->done)
+            vkDestroySemaphore(d_impl->vulkanDevice, d_impl->done, nullptr);
         [d_impl->queue release];
         [d_impl->readyEvent release];
-        [d_impl->completeEvent release];
+        [d_impl->doneEvent release];
         [d_impl->device release];
     }
 }
@@ -371,17 +392,29 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
     uint64_t const value = ++d_impl->sequence;
     submission.ready = d_impl->ready;
     submission.readyValue = value;
-    submission.wait = [this, value]
+    // Validation cannot see Metal raise `done`, so it reports the frame's present as waiting on
+    // work never submitted. Under validation the CPU waits for MetalFX instead (slower, as every
+    // frame then stalls until the GPU catches up), so validation still checks all the rest.
+    if (d_impl->sharedQueue)
     {
-        @autoreleasepool
+        // The queue's order is enough.
+    }
+    else if (not d_cpuWait)
+    {
+        submission.done = d_impl->done;
+        submission.doneValue = value;
+    }
+    else
+        submission.wait = [this, value]
         {
-            Impl &impl = *d_impl;
-            if (impl.completeEvent.signaledValue >= value)
-                return;
-            if (not [impl.completeEvent waitUntilSignaledValue:value timeoutMS:UINT64_MAX])
-                log::error("MetalFX did not finish before the next Vulkan submission");
-        }
-    };
+            @autoreleasepool
+            {
+                id<MTLSharedEvent> doneEvent = d_impl->doneEvent;
+                if (doneEvent.signaledValue < value and
+                    not [doneEvent waitUntilSignaledValue:value timeoutMS:UINT64_MAX])
+                    log::error("MetalFX did not finish before the next Vulkan submission");
+            }
+        };
     submission.encode = [this, frame, value]() -> bool
     {
         @autoreleasepool
@@ -389,15 +422,15 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
             Impl &impl = *d_impl;
             if (impl.failed.load())
             {
-                impl.completeEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(impl.completeEvent.signaledValue), value);
+                impl.doneEvent.signaledValue = std::max<uint64_t>(
+                    static_cast<uint64_t>(impl.doneEvent.signaledValue), value);
                 return false;
             }
             id<MTLCommandBuffer> buffer = [impl.queue commandBuffer];
             if (not buffer)
             {
-                impl.completeEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(impl.completeEvent.signaledValue), value);
+                impl.doneEvent.signaledValue = std::max<uint64_t>(
+                    static_cast<uint64_t>(impl.doneEvent.signaledValue), value);
                 return false;
             }
             [buffer encodeWaitForEvent:impl.readyEvent value:value];
@@ -410,9 +443,10 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
             }
             else
                 [impl.spatial encodeToCommandBuffer:buffer];
-            [buffer encodeSignalEvent:impl.completeEvent value:value];
+            if (not impl.sharedQueue)
+                [buffer encodeSignalEvent:impl.doneEvent value:value];
 
-            id<MTLSharedEvent> completeEvent = impl.completeEvent;
+            id<MTLSharedEvent> doneEvent = impl.doneEvent;
             Impl *state = &impl;
             [buffer addCompletedHandler:^(id<MTLCommandBuffer> completed)
             {
@@ -423,9 +457,9 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
                     : "unknown error";
                 log::error("MetalFX command failed: {}", message);
                 state->failed.store(true);
-                // Let the CPU wait in the render graph continue; otherwise the frame hangs.
-                completeEvent.signaledValue = std::max<uint64_t>(
-                    static_cast<uint64_t>(completeEvent.signaledValue), value);
+                // Let the Vulkan submission waiting for it go on; otherwise the frame hangs.
+                doneEvent.signaledValue = std::max<uint64_t>(
+                    static_cast<uint64_t>(doneEvent.signaledValue), value);
             }];
             [buffer commit];
             return true;

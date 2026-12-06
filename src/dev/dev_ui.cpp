@@ -508,7 +508,13 @@ void DevUI::renderingPanel(DevModeState &state)
         char const *methods[] = {"Off", "TAA", "DLSS", "MetalFX"};
         int method = static_cast<int>(s.antiAliasing);
         if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
+        {
             s.antiAliasing = static_cast<gfx::AntiAliasing>(method);
+            // MetalFX only saves time when it upscales: start it at Quality, the others at the
+            // window's size.
+            s.renderScale =
+                s.antiAliasing == gfx::AntiAliasing::MetalFx ? gfx::kMetalFxScales[1] : 1.0f;
+        }
         bool const dlss = s.antiAliasing == gfx::AntiAliasing::Dlss;
         bool const metalFx = s.antiAliasing == gfx::AntiAliasing::MetalFx;
         if (s.antiAliasing == gfx::AntiAliasing::Taa)
@@ -593,6 +599,16 @@ void DevUI::metalFxControls(DevModeState &state)
     ImGui::SetItemTooltip(
         "Temporal reconstructs from motion vectors and jitter, like TAA and DLSS; spatial only "
         "upscales the current frame. The render scale sets the input size.");
+    // The render scale as a preset; Custom when the slider was moved off them.
+    auto const preset = std::ranges::find(gfx::kMetalFxScales, s.renderScale);
+    int quality = static_cast<int>(preset - gfx::kMetalFxScales.begin());
+    if (ImGui::Combo(
+            "MetalFX quality", &quality, "Native\0Quality\0Balanced\0Performance\0Custom\0") and
+        static_cast<size_t>(quality) < gfx::kMetalFxScales.size())
+        s.renderScale = gfx::kMetalFxScales[static_cast<size_t>(quality)];
+    ImGui::SetItemTooltip(
+        "Native renders at the window's size (anti-aliasing only, slower than TAA); the others "
+        "render smaller and upscale, which is where MetalFX saves time");
 }
 
 void DevUI::cameraPanel(DevModeState &state)

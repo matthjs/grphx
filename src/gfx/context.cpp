@@ -30,6 +30,32 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     return VK_FALSE;
 }
 
+#ifdef VK_USE_PLATFORM_METAL_EXT // the Metal export structures exist only there
+// vkCreateInstance, allowing MoltenVK to export its command queues (VK_EXT_metal_objects):
+// MetalFX commits to the graphics queue's (gfx/metal_fx.mm). vk-bootstrap cannot chain
+// structures into VkInstanceCreateInfo, so its loader entry below hands it this one.
+VKAPI_ATTR VkResult VKAPI_CALL createInstanceWithQueueExport(
+    VkInstanceCreateInfo const *info, VkAllocationCallbacks const *allocator, VkInstance *instance)
+{
+    VkExportMetalObjectCreateInfoEXT queueExport{
+        .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT,
+        .pNext = info->pNext,
+        .exportObjectType = VK_EXPORT_METAL_OBJECT_TYPE_METAL_COMMAND_QUEUE_BIT_EXT};
+    VkInstanceCreateInfo chained = *info;
+    chained.pNext = &queueExport;
+    auto const create = reinterpret_cast<PFN_vkCreateInstance>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance"));
+    return create(&chained, allocator, instance);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL instanceProcAddr(VkInstance instance, char const *name)
+{
+    if (std::strcmp(name, "vkCreateInstance") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&createInstanceWithQueueExport);
+    return vkGetInstanceProcAddr(instance, name);
+}
+#endif
+
 } // namespace
 
 Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
@@ -38,17 +64,24 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     Uint32 sdlExtensionCount = 0;
     char const *const *sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
 
-    vkb::InstanceBuilder instanceBuilder;
+    // vk-bootstrap loads its functions once, through whichever of these calls comes first.
+#ifdef VK_USE_PLATFORM_METAL_EXT
+    PFN_vkGetInstanceProcAddr const procAddr = &instanceProcAddr;
+#else
+    PFN_vkGetInstanceProcAddr const procAddr = &vkGetInstanceProcAddr;
+#endif
+    vkb::InstanceBuilder instanceBuilder(procAddr);
     instanceBuilder.set_app_name("grphx").set_engine_name("grphx").require_api_version(1, 4, 0);
     for (Uint32 idx = 0; idx < sdlExtensionCount; ++idx)
         instanceBuilder.enable_extension(sdlExtensions[idx]);
     // DLSS's, where present (none without it, gfx/dlss.hpp).
     std::vector<std::string> const dlssInstance = Dlss::instanceExtensions();
-    auto const system = vkb::SystemInfo::get_system_info();
+    auto const system = vkb::SystemInfo::get_system_info(procAddr);
     for (std::string const &extension : dlssInstance)
         if (system and system->is_extension_available(extension.c_str()))
             instanceBuilder.enable_extension(extension);
-    if (enableValidation or syncValidation)
+    d_validation = enableValidation or syncValidation;
+    if (d_validation)
         instanceBuilder.request_validation_layers(true).set_debug_callback(debugCallback);
     if (syncValidation)
         instanceBuilder.add_validation_feature_enable(

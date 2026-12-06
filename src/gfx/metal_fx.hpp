@@ -27,14 +27,15 @@ struct MetalFxFrame
 // Apple's MetalFX upscaler (spatial and temporal), through Metal objects exported from
 // MoltenVK (VK_EXT_metal_objects). macOS only: elsewhere available() is false and status() says
 // why. Vulkan has no way to encode into MoltenVK's own Metal command buffer, so the upscale runs
-// on a Metal command queue of its own: a Vulkan timeline semaphore exported to Metal orders the
-// scene before it, and the render graph waits for its completion on the CPU.
+// on a Metal command queue of its own, ordered between two Vulkan submissions by timeline
+// semaphores exported to Metal.
 class MetalFx
 {
     struct Impl; // the Metal objects, kept out of this header
 
     std::unique_ptr<Impl> d_impl;
     bool                  d_available = false;
+    bool                  d_cpuWait = false; // see schedule()
     std::string           d_status;
 
     public:

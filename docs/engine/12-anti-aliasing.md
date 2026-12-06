@@ -211,19 +211,27 @@ Apple's MetalFX has the same shape as DLSS: a **temporal** scaler that reconstru
 depth, motion vectors, jitter and its own history, and a **spatial** one that only upscales the
 current frame. Both are Metal APIs and need Metal textures and a Metal command buffer, and Vulkan
 cannot encode into the command buffer MoltenVK uses for a submission. The integration therefore
-exports the images to Metal with `VK_EXT_metal_objects` and runs the scaler on a `MTLCommandQueue`
-of its own. On other platforms `metal_fx_stub.cpp` reports it as unavailable; on macOS, CMake
+exports the images to Metal with `VK_EXT_metal_objects` and commits the scaler's own command
+buffer to the `MTLCommandQueue` MoltenVK runs the graphics queue on (also exported; the instance
+must allow that at creation, which `Context` adds through vk-bootstrap's loader entry). On other
+platforms `metal_fx_stub.cpp` reports it as unavailable; on macOS, CMake
 compiles `metal_fx.mm` as Objective-C++ and links Metal and MetalFX.
 
 **Ordering.** MetalFX must read the scene after Vulkan wrote it, and the passes after it must not
-read the result before MetalFX wrote it. The first direction is a Vulkan timeline semaphore
-exported as an `MTLSharedEvent`: the scene submission signals it and the MetalFX command buffer
-encodes a wait. The second cannot be a Vulkan semaphore wait: validation requires a signal
-submitted through Vulkan, and MetalFX's signal is not one, so it would report the present
-submission as depending on an unresolved wait. Instead, `MetalFX` signals a plain Metal shared
-event on completion, and the render graph's **external pass** (`ExternalSubmission`) waits for it
-on the CPU before submitting the following Vulkan work. The wait usually hides behind recording
-that work; if the GPU is still busy it keeps the two APIs from racing.
+read the result before MetalFX wrote it. The render graph's **external pass**
+(`ExternalSubmission`) submits the Vulkan work before it, which signals a Vulkan timeline
+semaphore exported as an `MTLSharedEvent`; the MetalFX command buffer waits for it (in case
+MoltenVK commits a submission later than `vkQueueSubmit2` returns). The other direction needs
+nothing: on one Metal queue, command buffers start in the order they were committed and Metal
+orders their access to the (hazard-tracked) textures, so the next Vulkan submission sees the
+upscaled image.
+
+Without the shared queue, MetalFX gets a queue of its own and signals a second exported semaphore
+that the next Vulkan submission waits for on the GPU. Validation can't see that signal (Metal
+raises it) and reports the present as depending on unsubmitted work, so under validation the CPU
+waits instead. An earlier version always waited on the CPU, which stalled every frame until the
+GPU caught up: on a 120 Hz display MetalFX missed every other vsync, slower than rendering at full
+size without it.
 
 **Inputs.** The temporal scaler takes RGBA16F colour and output, D32F depth and RG16F motion
 vectors (the spatial one only colour and output). The scene's motion target is RGBA16F because
@@ -240,8 +248,10 @@ for MetalFX. Conventions:
 **Modes and cost.** Temporal uses the render scale for its input size; Apple's scalers accept
 output/input factors from 1 to 3 (M5 Pro), so a render scale below $\tfrac13$ falls back to TAA.
 Spatial uses MetalFX's HDR colour processing and no jitter or motion. On Apple GPUs the game
-starts in MetalFX temporal at Quality (0.67); the dev panel's Anti-aliasing section switches it or
-changes the render scale.
+starts in MetalFX temporal at Quality (0.67); the dev panel's Anti-aliasing section switches it,
+and its MetalFX quality presets (Native 1, Quality 0.67, Balanced 0.58, Performance 0.5) set the
+render scale. Choosing MetalFX as the method starts it at Quality, and Off or TAA at full size:
+MetalFX at render scale 1 only anti-aliases, and costs more than TAA.
 
 ## 12.7 Choosing and cost
 
@@ -262,4 +272,14 @@ Measured at 1600 × 900 on an RTX 4090 (GPU time of the pass):
 
 DLSS's own pass costs more than TAA; with upscaling, the scene and lighting passes before it render
 a quarter to a ninth of the pixels. MetalFX runs outside Vulkan, so its cost isn't in the graph's
-pass timings; only the CPU wait for its completion appears in the frame's CPU time.
+pass timings. Measured on an M5 Pro at 2418 × 1360 (autopilot, no vsync, median frame):
+
+| | Frame | MetalFX's own GPU time |
+| --- | --- | --- |
+| No anti-aliasing, full size | 9.7 ms | |
+| TAA at 0.67 | 8.4 ms | |
+| MetalFX temporal, Quality (0.67) | 8.9 ms | 0.5 ms |
+| MetalFX temporal, Performance (0.5) | 8.4 ms | 0.4 ms |
+
+Upscaling saves less here than the pixel count suggests: the grass is geometry, about 3.5 ms of
+the scene and water reflection whatever the resolution.

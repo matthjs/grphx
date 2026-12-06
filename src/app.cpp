@@ -624,7 +624,7 @@ int run(AppOptions const &options)
         {
             settings.antiAliasing = gfx::AntiAliasing::MetalFx;
             settings.metalFxMode = gfx::MetalFxMode::Temporal;
-            settings.renderScale = 0.67f;
+            settings.renderScale = gfx::kMetalFxScales[1];
         }
 #endif
         if (options.metalFxMode)
