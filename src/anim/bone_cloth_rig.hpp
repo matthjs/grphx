@@ -34,8 +34,10 @@ class BoneClothRig
             float     mass = 0.0f;    // kilograms: its share of the garment's area
             uint32_t  anchor = 0;     // the strand's root
             float     hang = 0.0f;    // how far from the root it may get: the strand between
-            int       side = -1;      // a point beside it on a neighbouring strand, for the twist
-            bool      held = false;   // the root: moves with the body
+            // The points beside it on the neighbouring strands (-1: none), for the twist: with
+            // both, the direction across is taken between them, the same for each strand.
+            std::array<int, 2> sides{-1, -1};
+            bool               held = false; // the root: moves with the body
         };
 
         struct Link

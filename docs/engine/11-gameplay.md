@@ -148,8 +148,11 @@ advances by
 \Delta\phi = \frac{v\,\Delta t}{s}
 ```
 
-and a planted foot moves back exactly as fast as the ground passes: no foot sliding. Below the
-slowest gait the steps also shorten, then the blend fades into the idle. The source idle stands in a wide,
+and a planted foot moves back exactly as fast as the ground passes: no foot sliding. The $v_i$
+are measured on the character shown (its legs differ from the mannequin's), from its planted
+feet. Below the slowest gait the steps also shorten, then the blend fades into the idle. Beyond
+the fastest, stride warping makes the strides up to 1.4 times longer, $s' = s \cdot
+\min((v/v_n)^{0.6}, 1.4)$, so the legs don't cycle ever faster. The source idle stands in a wide,
 staggered ready stance; the bake turns each leg at the hip to bring the feet closer under the
 body.
 

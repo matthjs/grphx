@@ -145,7 +145,8 @@ the ground in Slide/Sitting, hair-in-collider and the texture budget.
 
 1. **Corrective shapes for deep hip and knee bends** on the body and fitted clothing: creases and
    the body through the clothing (250+ vertices on the clothed test model in the puppy pose).
-2. **Coat seams with bone cloth**: where a seam's two sides are each weighted 100% to their own
+2. **Coat seams with bone cloth** (the twist is now taken between both neighbouring strands,
+   which shrank the worst gaps, e.g. the puppy hold from 19 to 12 cm): where a seam's two sides are each weighted 100% to their own
    bone, a small difference in how the neighbouring bones turn opens it (`--check-model`). Fix in
    the weights (blend the seam over both bones), or add finer strands (option 2 below).
 3. **A simulation mesh with mesh-to-mesh mapping** (the AAA approach: a clean single-layer sim
@@ -156,9 +157,8 @@ the ground in Slide/Sitting, hair-in-collider and the texture budget.
    leg; remove those weights in the override or `tools/blender_vrm.py`.
 5. **More locomotion capture** for motion matching (starts, stops, turns, diagonals) before it
    drives all locomotion; today it only handles sideways and backwards in first person.
-6. **Stride matching for the fast run**: the autopilot runs at 10 to 17 m/s while the run clip's
-   planted foot moves with the body, so foot locking never engages there. Scale stride and
-   playback to the ground speed (or add a sprint clip) so a planted foot is still.
+6. **Stride matching** is done (measured gait speeds per character, contact curves, stride
+   warping); above about 12 m/s the cadence still rises, as a sprint clip would fix.
 7. Re-run the original private floor pose on the Windows machine.
 8. Keep running `--check-model all` and `--check-emote all`.
 
@@ -183,8 +183,9 @@ the ground in Slide/Sitting, hair-in-collider and the texture budget.
   holds a coat in the body's shape when the body tips over. Across the strands keep the fabric
   soft against compression and bending; a ring of stiff links stands like a tube.
 - `AnimationMethods` (in `PlayerTuning`) switches each newer method back to the simpler one it
-  replaced: bone cloth to VRM spring bones, inertialization to a crossfade, foot placement and
-  locking off, body reach to limbs alone. Dev UI "Animation methods" (Advanced / Simple /
+  replaced: bone cloth to VRM spring bones, inertialization to a crossfade (emotes, jumps,
+  landings, slides), foot placement and locking off, body reach to limbs alone, stride warping
+  to faster legs with the mannequin's gait speeds. Dev UI "Animation methods" (Advanced / Simple /
   Custom) or `--simple-animation`. A change resets the springs, cloth and inertializer. The
   checks (`--check-model`, `--check-pose`) always use the advanced methods.
 - Key commands:

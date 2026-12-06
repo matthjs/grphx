@@ -192,17 +192,35 @@ for the contact sheet.
 
 ## Foot placement (`Player::plantFeet`)
 
-Each frame a ray finds the static ground under each ankle, relative to the capsule's ground. The
-hips drop by the lower foot's offset, each leg reaches its own ground with two-bone IK, and a
-planted foot (the animation puts its ankle near the ground) tilts towards the ground's normal,
-up to about 30 degrees. Offsets and normals are smoothed, and the whole step fades out in the
-air, sliding, wall runs and ledge moves.
+Each frame rays find the static ground under each heel (ankle) and ball (toes joint), where the
+foot is shown (its lock), relative to the capsule's ground; the foot rests on the higher, so on a
+step's edge it stands on the step. The hips drop by the lower foot's offset, each leg reaches its
+own ground with two-bone IK (soft near full extension, so the knee doesn't snap straight), and a
+planted foot tilts towards the ground's normal, up to about 30 degrees. Offsets and normals are
+smoothed, and the whole step fades out in the air, sliding, wall runs and ledge moves.
 
-`Player::lockFoot` locks a foot the animation holds on the ground (ankle low and slower than
-0.7 m/s in the world): it stays where it landed, so stops, turns and a gait slightly off the ground
-speed don't slide it. The lock lets go when the foot lifts or would be held more than 22 cm from
-the animation, and fades out over about a tenth of a second. A gait played far below the ground
-speed (the fast run) never has a still foot, so it isn't locked: that needs stride matching.
+**Gait measurements** (`Player::measureGaits`, when a character is shown): each gait is played
+on the shown character (its own legs, not the mannequin's) and its feet tracked. A foot is planted
+where it is low and nearly still in the world, once the body moves at the ground speed; the
+ground speed is the planted feet's median speed back, found together with the stance in a few
+rounds. That gives each gait's ground speed (used for the phase) and its **contact curves**.
+
+`Player::lockFoot` locks the ball of a planted foot: in the gaits when the contact curve says so
+(a running foot's speed swings with the hips over a stance, too much for a threshold), elsewhere
+when it is low and slower than 0.7 m/s. It stays where it landed, so stops, turns and a gait
+off the ground speed don't slide it. The lock lets go when the foot lifts or would be held more
+than 22 cm from the animation. Taking hold and letting go are smoothsteps over time (0.06 s and
+0.15 s): an exponential fade starts at full speed and jolts the foot.
+
+**Stride warping** (`Player::warpStride`): beyond the fastest gait, part of the extra speed goes
+into longer strides (up to 1.4x) instead of faster legs: the feet reach that much further from
+the hips along the travel direction, and the hips drop where a leg would not reach.
+
+**Inertialized switches**: emotes, jumps, landings and slides switch at full weight and the
+inertializer smooths them (`Player::switchMotion`). The jump pose waits 0.12 s off the ground
+(or a real take-off), so a moment of lost footing running downhill is no jump.
+
+`AnimationMethods` turns each of these back to the simpler method (see `HANDOFF.md`).
 
 Adding a contact target means adding its name to `kContactTargets` (`emote_manifest.hpp`) and its
 next bone to `nextBone` (`emote_fit.cpp`); `BodyShape` measures it from the bone names

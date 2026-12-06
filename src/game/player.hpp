@@ -41,8 +41,9 @@ struct AnimationMethods
     bool inertialization = true; // emote switches; off: a crossfade
     bool footPlacement = true;   // feet on uneven ground, held where they landed
     bool bodyReach = true;       // hips and spine move for emote contacts a limb cannot reach
+    bool strideWarping = true;   // longer or shorter steps for the speed; off: faster legs
 
-    static AnimationMethods simple() { return {false, false, false, false}; }
+    static AnimationMethods simple() { return {false, false, false, false, false}; }
     bool operator==(AnimationMethods const &) const = default;
 };
 
@@ -126,7 +127,8 @@ struct Grip
 struct FootLock
 {
     glm::vec3 at{0.0f};     // in the world
-    glm::vec3 last{0.0f};   // the animated ankle last frame, for its speed
+    glm::vec3 last{0.0f};   // the animated ball of the foot last frame, for its speed
+    float     blend = 0.0f; // 0..1 through taking hold; its smoothstep is the lock's weight
     float     weight = 0.0f;
     bool      held = false;
     bool      seen = false; // `last` is set
@@ -216,16 +218,35 @@ class Player
     float                d_emoteWeight = 0.0f; // animation blend towards the emote
     float                d_nextBlink = 2.4f;
     float                d_gaitSpeed = 0.0f;   // smoothed ground speed the gaits are blended by
-    float                d_air = 0.0f;         // animation blend towards the jump pose
-    float                d_slide = 0.0f;       // animation blend towards the slide pose
-    Pose                 d_poseA;
-    Pose                 d_poseB;
-    Pose                 d_poseC;
-    Pose                 d_poseD;
-    Pose                 d_blended;
-    SpringBones          d_springBones;
-    Inertializer         d_inertializer;       // smooths switches into and out of emotes
-    int                  d_posedEmote = -1;    // the emote clip in last frame's pose
+    float                d_strideScale = 1.0f; // stride length against the gaits' own
+    // Walk, jog and run: the ground speed at which the shown character's planted foot stays
+    // still (its own legs, not the mannequin's), metres per second.
+    std::array<float, 3> d_gaitGround{};
+    // Per gait and foot: planted or not at each of kGaitSamples phases (contact curves).
+    std::array<std::array<std::vector<bool>, 2>, 3> d_gaitContact;
+    std::array<int, 2>                              d_gaitPair{-1, -1}; // gaits blended now
+    float                                           d_gaitBetween = 0.0f; // from first to second
+    float                                           d_gaitShare = 0.0f; // gaits against idle
+    std::array<int, 2>                              d_balls{-1, -1}; // toes or feet, shown model
+    // share of the pose from motion matching
+    float d_matched = 0.0f;
+    // animation blend towards the jump pose
+    float d_air = 0.0f;
+    // animation blend towards the slide pose
+    float       d_slide = 0.0f;
+    Pose        d_poseA;
+    Pose        d_poseB;
+    Pose        d_poseC;
+    Pose        d_poseD;
+    Pose        d_blended;
+    SpringBones d_springBones;
+    // smooths switches into and out of emotes
+    Inertializer d_inertializer;
+    // the emote clip in last frame's pose
+    int d_posedEmote = -1;
+    // half-life of a switch this frame, 0 if none
+    float d_switch = 0.0f;
+    float d_offGround = 0.0f; // seconds without footing
     // Foot placement: each foot's ground height relative to the capsule's, and its normal.
     std::array<float, 2>     d_footOffset{};
     std::array<glm::vec3, 2> d_footNormal{glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
@@ -312,7 +333,11 @@ class Player
         void updateLegTissue(Pose const &pose, float dt);
         // Blends the emote over d_blended and sets the face it shows.
         void blendEmote(float dt);
-        // Starts an inertialized switch when the emote in the pose changes, and applies it.
+        // The pose switches to another motion this frame (a jump, landing or slide): the
+        // inertializer smooths it, settling with `halfLife`.
+        void switchMotion(float halfLife);
+        // Starts an inertialized switch when the motion or the emote in the pose changes, and
+        // applies it.
         void inertialize(Pose &pose, float dt);
         // The ground velocity a gliding emote moves the player at (backwards), else zero.
         glm::vec3 glideVelocity() const;
@@ -347,6 +372,8 @@ class Player
         void faceWall(float dt);
         // Sizes the hang to the shown character's reach.
         void measureReach();
+        // Fills d_gaitGround from the gaits on the shown character.
+        void measureGaits();
         // A ledge ahead of feet at `feet`, within reach of the hands.
         std::optional<Ledge> findLedge(glm::vec3 feet, glm::vec3 forward) const;
         // Blends the body into the current ledge action before retargeting.
@@ -357,7 +384,22 @@ class Player
         // foot reaches, each leg bends to its ground and the planted foot tilts with it and
         // stays where it landed.
         void plantFeet(Pose &pose, SkinnedModel const &model, float dt);
-        glm::vec3 lockFoot(size_t side, glm::vec3 const &ankle, float lift, float weight, float dt);
+        // Stride warping: the feet reach d_strideScale times as far along the travel direction
+        // (from the hips) as the gait has them, so the ground speed is covered without the legs
+        // cycling faster; the hips drop where a leg would not reach.
+        void warpStride(Pose &pose, SkinnedModel const &model);
+        // `ball`: the ball of the foot (toes joint) in the world, which a planted foot pivots on;
+        // `planted`: whether the gait has this foot on the ground now (its contact curve), or
+        // nullopt outside the gaits (then height and speed tell).
+        glm::vec3 lockFoot(
+            size_t side,
+            glm::vec3 const &ball,
+            float lift,
+            float weight,
+            std::optional<bool> planted,
+            float dt);
+        // The contact curve of the gaits playing, for foot `side`; nullopt outside the gaits.
+        std::optional<bool> gaitPlanted(size_t side) const;
         void plantHands();
         // Shimmying moves one hand at a time: the leading hand reaches ahead, then the other
         // follows.

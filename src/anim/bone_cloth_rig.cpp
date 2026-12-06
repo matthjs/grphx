@@ -22,6 +22,17 @@ namespace grphx
 namespace
 {
 
+// Notes `other` as a neighbour of `point` on another strand (two at most).
+void addSide(BoneClothRig::Point &point, uint32_t other)
+{
+    for (int &side : point.sides)
+        if (side < 0)
+        {
+            side = static_cast<int>(other);
+            return;
+        }
+}
+
 constexpr float kHemDepth = 0.6f;      // metres down a strand where it swings freely
 constexpr float kSharedWeight = 0.1f;  // a vertex this much on two strands' bones sews them
 constexpr size_t kMinShared = 4;       // joins two strands' mesh must have to be sewn
@@ -247,10 +258,8 @@ void BoneClothRig::linkAcross(SkinnedModel const &model)
             if (not at[level])
                 continue;
             link(d_across, one[level], other[level]);
-            if (d_points[one[level]].side < 0)
-                d_points[one[level]].side = static_cast<int>(other[level]);
-            if (d_points[other[level]].side < 0)
-                d_points[other[level]].side = static_cast<int>(one[level]);
+            addSide(d_points[one[level]], other[level]);
+            addSide(d_points[other[level]], one[level]);
             if (level + 1 < points and at[level + 1])
             {
                 link(d_shear, one[level], other[level + 1]);

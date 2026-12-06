@@ -30,13 +30,16 @@ void turnNode(
 
 // Bends limb `chain` so its end reaches `goal` (in the skeleton's space). It bends towards `pole`
 // if given, otherwise in the plane it bends in now. Out of reach, it points straight at the goal.
+// With `softness` (a share of the limb's length), the last of the reach is approached gradually
+// (soft IK), so a goal moving out of reach doesn't snap the middle joint straight.
 void reachLimb(
     Pose &pose,
     SkinnedModel const &model,
     std::array<int, 3> const &chain,
     glm::vec3 goal,
     std::optional<glm::vec3> pole,
-    float weight);
+    float weight,
+    float softness = 0.0f);
 
 // The surface around each bone of a character at rest (its skin and the clothing close over it),
 // carried rigidly by the bone. A limb touches the ground where this is lowest, whatever its

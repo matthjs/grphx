@@ -780,6 +780,7 @@ int run(AppOptions const &options)
                             "Inertialization (off: crossfade)", &methods.inertialization);
                         ImGui::Checkbox("Foot placement and locking", &methods.footPlacement);
                         ImGui::Checkbox("Body reach for emote contacts", &methods.bodyReach);
+                        ImGui::Checkbox("Stride warping", &methods.strideWarping);
                         ImGui::TreePop();
                     }
                     if (ImGui::TreeNode("Secondary motion"))

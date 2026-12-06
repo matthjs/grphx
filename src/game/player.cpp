@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 
 namespace grphx
 {
@@ -24,18 +26,35 @@ namespace
 
 constexpr float kCapsuleRadius = 0.35f;
 constexpr float kCapsuleHalfHeight =
-    0.55f;                              // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
-constexpr float kEmoteHalfLife = 0.12f; // seconds: how fast a switch into or out of an emote
-                                        // settles (half of what is left, every this long)
-constexpr float kFootProbe = 0.5f;      // metres above and below the capsule's ground probed
-constexpr float kMaxFootOffset = 0.4f;  // the most a foot rises or the hips drop
-constexpr float kMaxFootTilt = 0.5f;    // radians a planted foot tilts towards the ground
-constexpr float kClothSettle = 1.5f;    // seconds a cut lets the garment hang before it is shown
-constexpr float kLockHeight = 0.14f;    // metres: an ankle lower than this may be planted
-constexpr float kLockSpeed = 0.7f;      // metres per second: a planted ankle moves slower
-constexpr float kMaxLockSlide = 0.22f;  // metres a lock may hold a foot from the animation's
-constexpr float kLockInRate = 30.0f;    // per second: how fast a lock takes hold
-constexpr float kLockOutRate = 10.0f;   // and lets go
+    0.55f;                                // cylinder part; total height = 2 * (0.55 + 0.35) = 1.8 m
+constexpr float kTakeOffHalfLife = 0.08f; // seconds: switches into the jump,
+constexpr float kLandHalfLife = 0.06f;    // out of it,
+constexpr float kSlideHalfLife = 0.1f;    // into and out of a slide
+constexpr float kAirDelay = 0.12f;        // seconds off the ground before the jump pose shows
+constexpr float kTakeOffSpeed = 1.5f;     // metres per second up: a jump shows at once
+constexpr float kEmoteHalfLife = 0.12f;   // seconds: how fast a switch into or out of an emote
+                                          // settles (half of what is left, every this long)
+constexpr float kFootProbe = 0.5f;        // metres above and below the capsule's ground probed
+constexpr float kMaxFootOffset = 0.4f;    // the most a foot rises or the hips drop
+constexpr float kMaxFootTilt = 0.5f;      // radians a planted foot tilts towards the ground
+constexpr float kClothSettle = 1.5f;      // seconds a cut lets the garment hang before it is shown
+constexpr float kLockHeight = 0.14f;      // metres: an ankle lower than this may be planted
+constexpr float kLockSpeed = 0.7f;        // metres per second: a planted ankle moves slower
+constexpr float kMaxLockSlide = 0.22f;    // metres a lock may hold a foot from the animation's
+constexpr float kLockInTime = 0.06f;      // seconds a lock takes to hold
+constexpr float kLockOutTime = 0.15f;     // and to let go
+constexpr size_t kGaitSamples = 120;      // phases measured per gait cycle
+constexpr float kStanceHeight = 0.03f;    // metres above its lowest a planted foot gets, at least
+constexpr float kStanceShare = 0.15f;     // or this share of how high it lifts
+constexpr float kStillSpeed = 0.4f;     // metres per second in the world: a planted foot is slower
+constexpr float kStillShare = 0.2f;     // or this share of the ground speed
+constexpr size_t kStanceGap = 4;        // phases a stance may break for and still be one
+constexpr int kStanceRounds = 4;        // of finding the stance and the ground speed together
+constexpr float kMaxStride = 1.4f;      // the longest stride, against the fastest gait's
+constexpr float kStrideShare = 0.6f;    // of a speed-up beyond the fastest gait: in the stride
+constexpr float kLegSoftness = 0.05f;   // share of a leg's length its IK eases into (soft IK)
+constexpr float kLegReach = 0.97f;      // share of a leg's length a warped stride may use
+constexpr float kMaxStrideDrop = 0.12f; // metres the hips drop for a long stride
 constexpr float kWallReach = 0.4f;      // beyond the capsule: how close a wall must be
 constexpr float kWallSteepness = 0.35f; // a wall's normal may tilt up or down at most this much
 constexpr float kWallLean = 0.35f;      // radians the model tilts away from a wall it runs along
@@ -130,6 +149,7 @@ Player::Player(Physics &physics, SkinnedModel const &model, glm::vec3 spawnPosit
     d_landClip = model.findClip("Landing");
     d_slideClip = model.findClip("Slide");
     measureReach();
+    measureGaits();
     animate(0.0f);
 }
 
@@ -661,7 +681,21 @@ void Player::animate(float dt)
 
     // Running along a wall plays the run cycle, like running on the ground.
     bool const footing = grounded() or d_wallRunning;
-    d_air = glm::mix(d_air, footing ? 0.0f : 1.0f, smoothingFactor(footing ? 14.0f : 8.0f, dt));
+    d_offGround = footing ? 0.0f : d_offGround + dt;
+    bool const inertialized = d_tuning.methods.inertialization;
+    if (inertialized)
+    {
+        // Switch at once and let the inertializer smooth it; a moment off the ground running
+        // down a slope is no jump.
+        bool const airborne =
+            not footing and (d_offGround >= kAirDelay or velocity().y > kTakeOffSpeed);
+        float const air = airborne ? 1.0f : 0.0f;
+        if (air != d_air)
+            switchMotion(airborne ? kTakeOffHalfLife : kLandHalfLife);
+        d_air = air;
+    }
+    else
+        d_air = glm::mix(d_air, footing ? 0.0f : 1.0f, smoothingFactor(footing ? 14.0f : 8.0f, dt));
     d_idleTime += dt;
     auto const clipDuration = [&](int clip)
     {
@@ -692,6 +726,7 @@ void Player::animate(float dt)
         ? 1.0f - glm::smoothstep(0.55f, 0.85f, travel.y / travelSpeed)
         : 0.0f;
     float const matched = sideways * glm::smoothstep(0.3f, 1.2f, travelSpeed);
+    d_matched = matched;
     d_motion.update(
         d_poseB,
         d_model,
@@ -725,8 +760,8 @@ void Player::animate(float dt)
     if (d_landWeight > 0.0f and d_landClip >= 0)
     {
         float const phase = d_landTime / clipDuration(d_landClip);
-        float const weight = d_landWeight * glm::smoothstep(0.0f, 0.14f, phase) *
-            (1.0f - glm::smoothstep(0.28f, 1.0f, phase));
+        float const enter = inertialized ? 1.0f : glm::smoothstep(0.0f, 0.14f, phase);
+        float const weight = d_landWeight * enter * (1.0f - glm::smoothstep(0.28f, 1.0f, phase));
         if (phase >= 1.0f or not footing)
             d_landWeight = 0.0f;
         else
@@ -738,10 +773,12 @@ void Player::animate(float dt)
         }
     }
 
-    d_slide = glm::mix(
-        d_slide,
-        d_sliding and grounded() ? 1.0f : 0.0f,
-        smoothingFactor(d_sliding ? 14.0f : 8.0f, dt));
+    float const slide = d_sliding and grounded() ? 1.0f : 0.0f;
+    if (inertialized and slide != d_slide)
+        switchMotion(kSlideHalfLife);
+    d_slide = inertialized
+        ? slide
+        : glm::mix(d_slide, slide, smoothingFactor(d_sliding ? 14.0f : 8.0f, dt));
     if (d_slide > 0.01f and d_slideClip >= 0)
     {
         float const brace = glm::smoothstep(2.0f, 13.0f, speed);
@@ -792,6 +829,7 @@ void Player::animate(float dt)
     if (not d_shown or not d_retarget)
     {
         inertialize(d_blended, dt);
+        warpStride(d_blended, d_model);
         plantFeet(d_blended, d_model, dt);
         reachForLedge(d_blended, d_model);
         computePalette(d_model, d_blended, d_palette);
@@ -812,6 +850,7 @@ void Player::animate(float dt)
     Pose pose = poseCharacter(
         d_model, *d_shown, *d_retarget, d_emoteFit, d_blended, play, d_gazeYaw, clearance);
     inertialize(pose, dt);
+    warpStride(pose, *d_shown);
     plantFeet(pose, *d_shown, dt);
     reachForLedge(pose, *d_shown);
     updateLegTissue(pose, dt);
@@ -1041,6 +1080,12 @@ void Player::blendEmote(float dt)
     d_mouth = 0.8f * syllable * phrase * d_emoteWeight;
 }
 
+void Player::switchMotion(float halfLife)
+{
+    // Two switches in one frame: the quicker settles both.
+    d_switch = d_switch > 0.0f ? std::min(d_switch, halfLife) : halfLife;
+}
+
 void Player::inertialize(Pose &pose, float dt)
 {
     int const posed = d_emoteWeight > 0.0f ? d_emoteClip : -1;
@@ -1048,11 +1093,15 @@ void Player::inertialize(Pose &pose, float dt)
     {
         d_inertializer.reset();
         d_posedEmote = posed;
+        d_switch = 0.0f;
         return;
     }
     if (posed != d_posedEmote)
-        d_inertializer.transition(kEmoteHalfLife);
+        d_switch = d_switch > 0.0f ? std::min(d_switch, kEmoteHalfLife) : kEmoteHalfLife;
     d_posedEmote = posed;
+    if (d_switch > 0.0f)
+        d_inertializer.transition(d_switch);
+    d_switch = 0.0f;
     d_inertializer.apply(pose, dt);
 }
 
@@ -1061,19 +1110,46 @@ void Player::inertialize(Pose &pose, float dt)
 // or a stop doesn't slide it. Returns how far to move the animated ankle (`ankle`, in the world)
 // sideways to its lock; the lock lets go when the foot lifts or the leg would stretch too far,
 // and fades out instead of snapping back.
-glm::vec3 Player::lockFoot(size_t side, glm::vec3 const &ankle, float lift, float weight, float dt)
+std::optional<bool> Player::gaitPlanted(size_t side) const
+{
+    bool const gaits = d_gaitPair[0] >= 0 and d_emoteWeight <= 0.0f and d_air < 0.5f and
+        d_slide < 0.5f and d_matched < 0.5f and not d_wallRunning and
+        d_ledgeMove == LedgeMove::None;
+    if (not gaits)
+        return std::nullopt;
+    if (d_gaitShare < 0.5f) // standing
+        return true;
+    std::vector<bool> const &contact =
+        d_gaitContact[static_cast<size_t>(d_gaitPair[d_gaitBetween < 0.5f ? 0 : 1])][side];
+    if (contact.empty())
+        return std::nullopt;
+    auto const sample = static_cast<size_t>(d_gaitPhase * static_cast<float>(contact.size()));
+    return contact[std::min(sample, contact.size() - 1)];
+}
+
+glm::vec3 Player::lockFoot(
+    size_t side,
+    glm::vec3 const &ball,
+    float lift,
+    float weight,
+    std::optional<bool> planted,
+    float dt)
 {
     FootLock &lock = d_footLock[side];
-    glm::vec3 const moved = lock.seen and dt > 1e-5f ? (ankle - lock.last) / dt : glm::vec3(0.0f);
-    lock.last = ankle;
+    glm::vec3 const moved = lock.seen and dt > 1e-5f ? (ball - lock.last) / dt : glm::vec3(0.0f);
+    lock.last = ball;
     lock.seen = true;
     float const speed = glm::length(glm::vec2(moved.x, moved.z));
-    bool const contact = weight > 0.5f and lift < kLockHeight and speed < kLockSpeed;
-    glm::vec3 offset = lock.at - ankle;
+    // The gait's contact curve says when its foot is down: its planted foot's speed swings
+    // with the hips over a stance, too much for a speed threshold. Elsewhere height and speed.
+    bool const contact =
+        weight > 0.5f and lift < kLockHeight and (planted ? *planted : speed < kLockSpeed);
+    glm::vec3 offset = lock.at - ball;
     offset.y = 0.0f;
     if (glm::length(offset) > 2.0f * kMaxLockSlide) // a teleport: let go at once
     {
         lock.held = false;
+        lock.blend = 0.0f;
         lock.weight = 0.0f;
     }
     if (lock.held and (not contact or glm::length(offset) > kMaxLockSlide))
@@ -1082,14 +1158,15 @@ glm::vec3 Player::lockFoot(size_t side, glm::vec3 const &ankle, float lift, floa
     {
         lock.held = true;
         // From where the foot is shown now: a lock still fading out hands over without a jump.
-        lock.at = ankle + lock.weight * offset;
-        offset = lock.at - ankle;
+        lock.at = ball + lock.weight * offset;
+        offset = lock.at - ball;
         offset.y = 0.0f;
     }
-    float const rate = lock.held ? kLockInRate : kLockOutRate;
-    lock.weight = glm::mix(lock.weight, lock.held ? 1.0f : 0.0f, smoothingFactor(rate, dt));
-    if (lock.weight < 1e-3f)
-        lock.weight = 0.0f;
+    // Taking hold and letting go ease in and out (a smoothstep over time), so the shown foot's
+    // speed changes smoothly: an exponential fade would start at full speed and jolt it.
+    lock.blend =
+        std::clamp(lock.blend + (lock.held ? dt / kLockInTime : -dt / kLockOutTime), 0.0f, 1.0f);
+    lock.weight = glm::smoothstep(0.0f, 1.0f, lock.blend);
     return offset * lock.weight;
 }
 
@@ -1122,15 +1199,26 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
     {
         glm::vec3 const ankle(world * nodes[static_cast<size_t>(legs[side][2])][3]);
         lift[side] = ankle.y - ground;
-        slide[side] = lockFoot(side, ankle, lift[side], weight, dt);
-        std::optional<RayHit> const hit = d_physics.raycastStatic(
-            {ankle.x, ground + kFootProbe, ankle.z}, {ankle.x, ground - kFootProbe, ankle.z});
-        float const offset =
-            hit ? std::clamp(hit->point.y - ground, -kMaxFootOffset, kMaxFootOffset) : 0.0f;
+        int const ballNode = d_balls[side] >= 0 ? d_balls[side] : legs[side][2];
+        glm::vec3 const ball(world * nodes[static_cast<size_t>(ballNode)][3]);
+        slide[side] = lockFoot(side, ball, ball.y - ground, weight, gaitPlanted(side), dt);
+        // The ground under the heel and under the ball, where the foot is shown (its lock): the
+        // foot rests on the higher, so on a step's edge it stands on the step instead of in it,
+        // and lies along both.
+        float offset = -kMaxFootOffset;
+        glm::vec3 normal(0.0f);
+        for (glm::vec3 const &point : {ankle + slide[side], ball + slide[side]})
+        {
+            std::optional<RayHit> const hit = d_physics.raycastStatic(
+                {point.x, ground + kFootProbe, point.z}, {point.x, ground - kFootProbe, point.z});
+            offset = std::max(offset, hit ? hit->point.y - ground : 0.0f);
+            normal += hit ? hit->normal : up;
+        }
+        offset = std::clamp(offset, -kMaxFootOffset, kMaxFootOffset);
         float const follow = smoothingFactor(16.0f, dt);
         d_footOffset[side] = glm::mix(d_footOffset[side], offset * weight, follow);
         d_footNormal[side] =
-            glm::normalize(glm::mix(d_footNormal[side], hit ? hit->normal : up, follow));
+            glm::normalize(glm::mix(d_footNormal[side], glm::normalize(normal), follow));
     }
     if (std::abs(d_footOffset[0]) + std::abs(d_footOffset[1]) < 1e-3f and weight <= 0.0f and
         d_footLock[0].weight <= 0.0f and d_footLock[1].weight <= 0.0f)
@@ -1145,7 +1233,7 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         glm::vec3 const ankle(nodes[static_cast<size_t>(foot)][3]);
         glm::vec3 const raise =
             toSkeleton * (glm::vec3(0.0f, d_footOffset[side] - drop, 0.0f) + slide[side]);
-        reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f);
+        reachLimb(pose, model, legs[side], ankle + raise, std::nullopt, 1.0f, kLegSoftness);
         // A foot on the ground lies along it; a lifted one keeps the animation's angle.
         float const planted = weight * (1.0f - glm::smoothstep(0.05f, 0.2f, lift[side]));
         if (planted <= 0.0f)
@@ -1158,6 +1246,54 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
         computeNodeTransforms(model, pose, nodes);
         turnNode(pose, nodes, foot, turn, planted);
     }
+}
+
+void Player::warpStride(Pose &pose, SkinnedModel const &model)
+{
+    // On the ground in the gaits only: motion matching, jumps, slides and ledges keep theirs.
+    float const weight = d_wallRunning or d_ledgeMove != LedgeMove::None or d_emoteWeight > 0.0f
+        ? 0.0f
+        : (1.0f - d_air) * (1.0f - d_slide) * (1.0f - d_reach) * (1.0f - d_matched);
+    float const scale = 1.0f + (d_strideScale - 1.0f) * weight;
+    glm::vec3 const motion = velocity();
+    glm::vec2 const travel(motion.x, motion.z);
+    if (std::abs(scale - 1.0f) < 1e-3f or glm::length(travel) < 0.1f)
+        return;
+    std::array<std::array<int, 3>, 2> const legs{
+        limbChain(model, "leftFoot"), limbChain(model, "rightFoot")};
+    auto const hipsBone = model.humanBones.find("hips");
+    if (std::ranges::min(legs[0]) < 0 or std::ranges::min(legs[1]) < 0 or
+        hipsBone == model.humanBones.end())
+        return;
+    // In the skeleton's space, where the nodes are; lengths there are metres / rootScale.
+    glm::mat4 const world = modelMatrix();
+    glm::mat3 const toSkeleton = glm::inverse(glm::mat3(world));
+    glm::vec3 const direction = glm::normalize(toSkeleton * glm::vec3(travel.x, 0.0f, travel.y));
+    glm::vec3 const up = glm::normalize(toSkeleton * glm::vec3(0.0f, 1.0f, 0.0f));
+    float const rootScale = glm::length(glm::vec3(world[1]));
+    std::vector<glm::mat4> nodes;
+    computeNodeTransforms(model, pose, nodes);
+    auto const at = [&](int node) { return glm::vec3(nodes[static_cast<size_t>(node)][3]); };
+    glm::vec3 const hips = at(hipsBone->second);
+    std::array<glm::vec3, 2> goals{};
+    float drop = 0.0f; // skeleton units the hips lower so both legs reach
+    for (size_t side = 0; side != 2; ++side)
+    {
+        glm::vec3 const ankle = at(legs[side][2]);
+        goals[side] = ankle + direction * (glm::dot(ankle - hips, direction) * (scale - 1.0f));
+        float const length = glm::length(at(legs[side][1]) - at(legs[side][0])) +
+            glm::length(ankle - at(legs[side][1]));
+        glm::vec3 const toGoal = goals[side] - at(legs[side][0]);
+        float const below = -glm::dot(toGoal, up);
+        float const across = glm::length(toGoal + below * up);
+        float const reach = kLegReach * length;
+        float const fits = across < reach ? std::sqrt(reach * reach - across * across) : 0.0f;
+        drop = std::max(drop, below - fits);
+    }
+    // lowerHips takes metres in the world.
+    lowerHips(pose, model, std::min(drop * rootScale, kMaxStrideDrop));
+    for (size_t side = 0; side != 2; ++side)
+        reachLimb(pose, model, legs[side], goals[side], std::nullopt, 1.0f, kLegSoftness);
 }
 
 void Player::freezeEmote(std::optional<float> seconds)
@@ -1181,13 +1317,18 @@ void Player::blendGaits(float speed, float dt)
     // The gaits from slowest to fastest, with the ground speed at which each keeps its grip.
     float const scale = maxScale(d_model.rootFix);
     std::array<int, 3> gaits{};
+    std::array<int, 3> kinds{}; // 0 walk, 1 jog, 2 run
     std::array<float, 3> speeds{};
     size_t count = 0;
-    for (int const clip : {d_walkClip, d_jogClip, d_runClip})
-        if (clip >= 0 and d_model.clips[static_cast<size_t>(clip)].speed > 0.0f)
+    std::array<int, 3> const clips{d_walkClip, d_jogClip, d_runClip};
+    for (size_t gait = 0; gait != clips.size(); ++gait)
+        if (clips[gait] >= 0 and d_gaitGround[gait] > 0.0f)
         {
-            gaits[count] = clip;
-            speeds[count] = d_model.clips[static_cast<size_t>(clip)].speed * scale;
+            gaits[count] = clips[gait];
+            kinds[count] = static_cast<int>(gait);
+            speeds[count] = d_tuning.methods.strideWarping
+                ? d_gaitGround[gait]
+                : d_model.clips[static_cast<size_t>(clips[gait])].speed * scale;
             ++count;
         }
     d_poseA = d_model.restPose;
@@ -1196,6 +1337,7 @@ void Player::blendGaits(float speed, float dt)
         AnimationClip const &idle = d_model.clips[static_cast<size_t>(d_idleClip)];
         sampleClip(idle, std::fmod(d_idleTime, std::max(idle.duration, 0.001f)), d_poseA);
     }
+    d_gaitPair = {-1, -1};
     if (count == 0)
     {
         d_blended = d_poseA;
@@ -1213,11 +1355,16 @@ void Player::blendGaits(float speed, float dt)
     auto const stride = [&](size_t gait)
     { return speeds[gait] * d_model.clips[static_cast<size_t>(gaits[gait])].duration; };
     float const step = glm::mix(stride(lower), stride(upper), between);
-    // One cycle covers a stride. Below the slowest gait the steps shorten as well as slow down.
+    // One cycle covers a stride. Below the slowest gait the steps shorten as well as slow down;
+    // beyond the fastest they lengthen (with stride warping) as well as speed up.
     float const slowest = speeds[0];
-    float const pace = d_gaitSpeed < slowest
-        ? slowest * std::sqrt(std::max(d_gaitSpeed, 0.0f) / slowest)
-        : d_gaitSpeed;
+    float const fastest = speeds[count - 1];
+    float pace = d_gaitSpeed;
+    if (d_gaitSpeed < slowest)
+        pace = slowest * std::sqrt(std::max(d_gaitSpeed, 0.0f) / slowest);
+    else if (d_gaitSpeed > fastest and d_tuning.methods.strideWarping)
+        pace = d_gaitSpeed / std::min(std::pow(d_gaitSpeed / fastest, kStrideShare), kMaxStride);
+    d_strideScale = d_tuning.methods.strideWarping and pace > 1e-3f ? d_gaitSpeed / pace : 1.0f;
     d_gaitPhase = std::fmod(d_gaitPhase + dt * pace / std::max(step, 1e-3f), 1.0f);
 
     auto const sampleGait = [&](size_t gait, Pose &pose)
@@ -1229,7 +1376,10 @@ void Player::blendGaits(float speed, float dt)
     sampleGait(lower, d_poseB);
     sampleGait(upper, d_poseC);
     blendPoses(d_poseB, d_poseC, between, d_poseB);
-    blendPoses(d_poseA, d_poseB, std::clamp(d_gaitSpeed / slowest, 0.0f, 1.0f), d_blended);
+    d_gaitPair = {kinds[lower], kinds[upper]};
+    d_gaitBetween = between;
+    d_gaitShare = std::clamp(d_gaitSpeed / slowest, 0.0f, 1.0f);
+    blendPoses(d_poseA, d_poseB, d_gaitShare, d_blended);
 }
 
 void Player::updateLegTissue(Pose const &pose, float dt)
@@ -1297,6 +1447,7 @@ void Player::setAppearance(SkinnedModel const *model, Retarget const *retarget, 
     d_tissueOffset = glm::vec2(0.0f);
     d_tissueVelocity = glm::vec2(0.0f);
     measureReach();
+    measureGaits();
     animate(0.0f);
 }
 
@@ -1343,6 +1494,111 @@ glm::mat4 Player::modelMatrix() const
     float const widen = 1.0f / std::sqrt(stretch);
     glm::mat4 const &rootFix = d_shown ? d_shown->rootFix : d_model.rootFix;
     return model * glm::scale(glm::mat4(1.0f), {widen, stretch, widen}) * rootFix;
+}
+
+// A gait clip plays in place: its planted foot slides back under the body at the speed the
+// body would travel. Measured on the shown character, whose legs may be longer or shorter than
+// the mannequin's the clips were made for (the retarget turns joints; it doesn't scale strides).
+void Player::measureGaits()
+{
+    constexpr size_t kSamples = kGaitSamples;
+    SkinnedModel const &shown = d_shown and d_retarget ? *d_shown : d_model;
+    for (size_t side = 0; side != 2; ++side)
+    {
+        auto toes = shown.humanBones.find(side == 0 ? "leftToes" : "rightToes");
+        if (toes == shown.humanBones.end())
+            toes = shown.humanBones.find(side == 0 ? "leftFoot" : "rightFoot");
+        d_balls[side] = toes == shown.humanBones.end() ? -1 : toes->second;
+    }
+    std::array<int, 2> const &feet = d_balls;
+    std::array<int, 3> const gaits{d_walkClip, d_jogClip, d_runClip};
+    std::vector<glm::mat4> nodes;
+    for (size_t gait = 0; gait != gaits.size(); ++gait)
+    {
+        int const clip = gaits[gait];
+        d_gaitGround[gait] = 0.0f;
+        d_gaitContact[gait] = {};
+        if (clip < 0)
+            continue;
+        AnimationClip const &motion = d_model.clips[static_cast<size_t>(clip)];
+        d_gaitGround[gait] = motion.speed * maxScale(d_model.rootFix); // the fallback
+        if (std::ranges::min(feet) < 0 or motion.duration <= 0.0f)
+            continue;
+        float const step = motion.duration / static_cast<float>(kSamples);
+        std::array<std::vector<glm::vec3>, 2> track;
+        for (size_t sample = 0; sample != kSamples; ++sample)
+        {
+            Pose source = d_model.restPose;
+            sampleClip(motion, static_cast<float>(sample) * step, source);
+            Pose const pose =
+                &shown == &d_model ? source : d_retarget->apply(d_model, shown, source, 0.0f, 0.0f);
+            computeNodeTransforms(shown, pose, nodes);
+            for (size_t side = 0; side != 2; ++side)
+                track[side].emplace_back(shown.rootFix * nodes[static_cast<size_t>(feet[side])][3]);
+        }
+        // Planted: low, and nearly still once the body moves at the ground speed (the clip
+        // plays in place; the character faces +z after the root fix). The ground speed is the
+        // planted feet's median speed back, so the two are found together, starting from the
+        // clip's own.
+        std::array<float, 2> lowest{};
+        std::array<float, 2> lifted{};
+        for (size_t side = 0; side != 2; ++side)
+        {
+            auto const [low, high] = std::ranges::minmax(
+                track[side], {}, [](glm::vec3 const &point) { return point.y; });
+            lowest[side] = low.y;
+            lifted[side] = high.y - low.y;
+        }
+        auto const back = [&](size_t side, size_t sample)
+        {
+            glm::vec3 const &before = track[side][(sample + kSamples - 1) % kSamples];
+            glm::vec3 const &after = track[side][(sample + 1) % kSamples];
+            return glm::vec2(after.x - before.x, before.z - after.z) / (2.0f * step);
+        };
+        float ground = d_gaitGround[gait];
+        for (int round = 0; round != kStanceRounds; ++round)
+        {
+            std::vector<float> stance; // speeds back of the planted feet
+            for (size_t side = 0; side != 2; ++side)
+            {
+                std::vector<bool> &contact = d_gaitContact[gait][side];
+                contact.assign(kSamples, false);
+                float const low =
+                    lowest[side] + std::max(kStanceHeight, kStanceShare * lifted[side]);
+                float const still = std::max(kStillSpeed, kStillShare * ground);
+                for (size_t sample = 0; sample != kSamples; ++sample)
+                {
+                    glm::vec2 const moving = back(side, sample);
+                    // In the world: the in-place motion plus the body's.
+                    glm::vec2 const world(moving.x, ground - moving.y);
+                    if (track[side][sample].y > low or glm::length(world) > still)
+                        continue;
+                    contact[sample] = true;
+                    stance.push_back(moving.y);
+                }
+            }
+            if (stance.size() < 4)
+                break;
+            auto const middle = stance.begin() + static_cast<std::ptrdiff_t>(stance.size() / 2);
+            std::ranges::nth_element(stance, middle);
+            ground = *middle;
+        }
+        d_gaitGround[gait] = ground;
+        // A stance the speed test breaks for a moment (the hips swing over it) is one stance.
+        for (std::vector<bool> &contact : d_gaitContact[gait])
+            for (size_t sample = 0; sample != kSamples and not contact.empty(); ++sample)
+            {
+                if (not contact[sample] or contact[(sample + 1) % kSamples])
+                    continue;
+                for (size_t gap = 2; gap <= kStanceGap + 1; ++gap)
+                    if (contact[(sample + gap) % kSamples])
+                    {
+                        for (size_t fill = 1; fill != gap; ++fill)
+                            contact[(sample + fill) % kSamples] = true;
+                        break;
+                    }
+            }
+    }
 }
 
 void Player::teleport(glm::vec3 position)

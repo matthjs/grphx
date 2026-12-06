@@ -436,12 +436,15 @@ void BoneCloth::turnBones(
             glm::vec3 const bone = carried * (goal[next] - goal[here]);
             glm::vec3 const wanted = d_world[next] - glm::vec3(jointWorld[3]);
             glm::quat turn = glm::rotation(glm::normalize(bone), glm::normalize(wanted));
-            if (int const side = points[here].side; side >= 0)
+            // The twist: across to the neighbouring strands. Between both neighbours (a central
+            // difference) neighbouring bones agree on it, so a seam between them stays closed.
+            auto const [first, second] = points[here].sides;
+            if (first >= 0)
             {
-                std::optional<glm::mat3> const from =
-                    frameOf(bone, carried * (goal[static_cast<size_t>(side)] - goal[here]));
-                std::optional<glm::mat3> const to =
-                    frameOf(wanted, d_world[static_cast<size_t>(side)] - d_world[here]);
+                auto const a = static_cast<size_t>(first);
+                size_t const b = second >= 0 ? static_cast<size_t>(second) : here;
+                std::optional<glm::mat3> const from = frameOf(bone, carried * (goal[a] - goal[b]));
+                std::optional<glm::mat3> const to = frameOf(wanted, d_world[a] - d_world[b]);
                 if (from and to)
                     turn = glm::quat_cast(*to * glm::transpose(*from));
             }

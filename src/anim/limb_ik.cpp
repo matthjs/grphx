@@ -116,7 +116,8 @@ void reachLimb(
     std::array<int, 3> const &chain,
     glm::vec3 goal,
     std::optional<glm::vec3> pole,
-    float weight)
+    float weight,
+    float softness)
 {
     if (std::ranges::min(chain) < 0 or weight <= 0.0f)
         return;
@@ -134,8 +135,13 @@ void reachLimb(
 
     // Where the middle joint goes: the triangle's angle at the root (law of cosines), bent towards
     // the pole or as it bends now.
-    float const distance = std::clamp(
-        reach, std::abs(upperLength - lowerLength) + 1e-4f, (upperLength + lowerLength) * 0.999f);
+    float const length = upperLength + lowerLength;
+    float softened = reach;
+    // Soft IK: past `length - soft` the reach approaches the full length exponentially.
+    if (float const soft = softness * length; soft > 0.0f and reach > length - soft)
+        softened = length - soft * std::exp(-(reach - (length - soft)) / soft);
+    float const distance =
+        std::clamp(softened, std::abs(upperLength - lowerLength) + 1e-4f, length * 0.999f);
     glm::vec3 const aim = toGoal / reach;
     glm::vec3 bend(0.0f);
     if (pole)
