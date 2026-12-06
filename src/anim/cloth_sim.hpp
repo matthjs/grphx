@@ -1,11 +1,15 @@
 #pragma once
 
+#include "anim/body_colliders.hpp"
 #include "gfx/mesh.hpp"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace grphx
@@ -14,11 +18,11 @@ namespace grphx
 struct SkinnedModel;
 class SkinSurface;
 
-// A coarse proxy for loose garments (skirts, coats, robes), built while a model loads. Its points
-// follow the skinned garment and are pushed out of the body and the ground, with links spreading
-// each push to their neighbours. Loose garment vertices are bound to the points, so they inherit
-// the correction instead of their authored spring bones (which cannot bend around a leg or stay
-// above the floor).
+// A coarse proxy for loose garments (skirts, coats, robes), built while a model loads: points on
+// the garment, joined by its edges (stretch), across a point (bending) and to the garment's held
+// top (long-range tethers), with triangles for the air to push on. Loose garment vertices are bound
+// to the points, so they inherit the correction instead of their authored spring bones (which
+// cannot bend around a leg or stay above the floor).
 class ClothRig
 {
     public:
@@ -39,6 +43,12 @@ class ClothRig
             // How freely it swings away from that goal: 0 where the garment is held (its top),
             // 1 at the hem.
             float freedom = 0.0f;
+            float mass = 0.0f;  // kilograms: its share of the garment's area
+            bool  held = false; // moves with the body, not simulated
+            // The held point it hangs from and the distance along the garment to it: it may
+            // come no farther (a long-range attachment, so the garment never stretches).
+            uint32_t anchor = 0;
+            float    hang = 0.0f;
         };
 
         // A capsule around `node`: a segment to `end`'s origin, or (with `end` -1) a capsule in
@@ -69,18 +79,27 @@ class ClothRig
         float restError() const { return d_restError; }
         // Appends the proxy's matrices at rest to `palette` (for rest lengths and diagnostics).
         void writeRestJoints(SkinnedModel const &model, std::vector<glm::mat4> &palette) const;
-        // Appends the proxy's matrices for `positions` (metres, as `ClothSim::positions`) to a
-        // palette that already holds the model's joints. Each proxy starts from its
-        // representative's pose matrix and is moved by its distance from that representative's
-        // skinned position, so it turns with the body and only the collision correction is extra.
+        // Appends the proxy's matrices for `positions` and `turns` (as ClothSim gives them) to
+        // a palette that already holds the model's joints. Each proxy starts from its
+        // representative's pose matrix, turns about the representative's skinned position as the
+        // garment around it turned, and moves to its point: so it follows the body, and the
+        // simulation's swing and folds are extra.
         void writeJoints(
             SkinnedModel const &model,
             std::span<glm::mat4 const> posePalette,
             std::span<glm::vec3 const> positions,
+            std::span<glm::quat const> turns,
             std::vector<glm::mat4> &palette) const;
 
     private:
         friend class ClothSim;
+
+        static void addBends(ClothRig &rig);
+        static void addLayers(ClothRig &rig);
+        static void blendAround(ClothRig &rig);
+        std::vector<std::vector<uint32_t>> neighbourhoods(size_t hops) const;
+        static void weigh(ClothRig &rig);
+        static void hang(ClothRig &rig);
 
         struct Link
         {
@@ -89,10 +108,16 @@ class ClothRig
             float    length = 0.0f;
         };
 
-        std::vector<Proxy>               d_proxies;
-        std::vector<Link>                d_links;
-        std::vector<gfx::ClothInfluence> d_influences; // per model vertex; unbound has zero weights
-        std::vector<Collider>            d_colliders;
+        std::vector<Proxy> d_proxies;
+        std::vector<Link>  d_links;
+        std::vector<Link>  d_bends;  // across a point: resist folding
+        std::vector<Link>  d_layers; // to an overlapping layer
+        // Per point: the points its skin follows, with weights (see blendAround).
+        std::vector<std::vector<std::pair<uint32_t, float>>> d_blend;
+        std::vector<std::array<uint32_t, 3>>                 d_triangles;
+        // per model vertex; unbound has zero weights
+        std::vector<gfx::ClothInfluence>                     d_influences;
+        std::vector<Collider>                                d_colliders;
         // Per proxy and collider: the share of the collider's radius it keeps apart at rest, so a
         // garment modelled overlapping its colliders is not pushed out standing still.
         std::vector<float> d_clearance;
@@ -101,14 +126,21 @@ class ClothRig
 };
 
 // One character's cloth state for its ClothRig; allocate it while the model loads, then solve it
-// with each pose.
+// with each pose. Simulated with XPBD in small substeps (Macklin et al. 2016, 2019): inextensible
+// edges, soft bending, long-range tethers to the held top, a weak drive towards the animated
+// shape, air drag on the triangles, and body capsules and the ground with friction.
 class ClothSim
 {
     std::vector<glm::vec3> d_positions; // metres after the root fix
-    // Where each point was in the world in the last two steps: its momentum. Empty until the
-    // first step with time passing, and after a reset.
+    // The simulation, in the world: positions, velocities, and last step's animated goals and
+    // body capsules (substeps move between those and this frame's). Empty until the first step
+    // with time passing, and after a reset.
     std::vector<glm::vec3> d_world;
-    std::vector<glm::vec3> d_previous;
+    std::vector<glm::vec3> d_velocity;
+    std::vector<glm::vec3> d_goal;
+    std::vector<Capsule>   d_capsules;
+    std::vector<glm::vec3> d_shown; // where the skin puts each point (see show)
+    std::vector<glm::quat> d_turns; // and how the garment turned around it, in the model
 
     public:
         ClothSim() = default;
@@ -117,12 +149,10 @@ class ClothSim
         void reset(ClothRig const &rig);
         bool empty() const { return d_positions.empty(); }
 
-        // Moves every proxy towards its representative's skinned position for this pose, then
-        // relaxes the links and pushes it out of the body and the ground. With `dt` above zero
-        // the points also keep their momentum and fall, held to the skinned shape by a spring
-        // that is stiff at the garment's top and loose at its hem; with `dt` zero they take the
-        // skinned shape exactly. `palette` holds the model joints (the result of
-        // computePalette, before the proxy matrices are appended); `nodes` are the bone
+        // Solves the garment for this pose. With `dt` zero it takes the skinned shape, pushed out
+        // of the body and the ground (a static fit, for checks and the first frame); with `dt`
+        // above zero it simulates from the last step. `palette` holds the model joints (the
+        // result of computePalette, before the proxy matrices are appended); `nodes` are the bone
         // transforms in metres after the root fix (posedNodes); `placement` takes those metres
         // into the world (the character's position, facing and lean), so momentum is kept in
         // the world and a turn swings the hem.
@@ -141,8 +171,16 @@ class ClothSim
         std::span<glm::vec3 const> positions() const { return d_positions; }
 
     private:
-        // Moves the skinned goals in d_positions to where the swinging cloth is (see update).
-        void swing(ClothRig const &rig, glm::mat4 const &placement, float dt);
+        void show(ClothRig const &rig, std::span<glm::vec3 const> goal);
+        // Pushes d_positions out of the body and the ground, keeping the links' lengths.
+        void fit(ClothRig const &rig, std::span<Capsule const> capsules);
+        void simulate(
+            ClothRig const &rig,
+            std::span<glm::vec3 const> goal,
+            std::span<Capsule const> capsules,
+            glm::vec3 const &up,
+            float ground,
+            float dt);
 };
 
 // Diagnostics: how many simulated proxy points are inside the body colliders and the deepest one,

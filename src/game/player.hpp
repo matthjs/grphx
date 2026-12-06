@@ -237,7 +237,9 @@ class Player
         // A one-shot emote that has finished and continues with another: that emote's name.
         std::optional<std::string> emoteFollowUp() const;
         // Holds the emote at this time instead of playing it (contact sheets); nullopt plays on.
-        void freezeEmote(std::optional<float> seconds) { d_emoteFrozen = seconds; }
+        // Holds the emote at `seconds` (none: lets it play). A new moment is a cut: spring bones
+        // and cloth start from rest there instead of swinging over from the last one.
+        void freezeEmote(std::optional<float> seconds);
         // Length of the emote playing, 0 if none; and how far it has blended in (0..1).
         float emoteDuration() const;
         float emoteWeight() const { return d_emoteWeight; }

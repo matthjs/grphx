@@ -1088,6 +1088,16 @@ void Player::plantFeet(Pose &pose, SkinnedModel const &model, float dt)
     }
 }
 
+void Player::freezeEmote(std::optional<float> seconds)
+{
+    if (seconds and seconds != d_emoteFrozen and d_shown)
+    {
+        d_springBones.reset();
+        d_cloth.reset(d_shown->cloth);
+    }
+    d_emoteFrozen = seconds;
+}
+
 bool Player::emoteSettled() const
 {
     return d_emoteWeight >= 1.0f and d_inertializer.settled();
