@@ -103,11 +103,10 @@ MetalFx::MetalFx(Context &context) :
             return;
         }
 
-        // Commit the upscale to the Metal queue MoltenVK runs the graphics queue on: Metal starts
-        // a queue's command buffers in the order they are committed and orders their access to
-        // the (hazard-tracked) textures, so the next Vulkan submission sees MetalFX's output
-        // without a handoff between queues. Only if MoltenVK doesn't export its queue does
-        // MetalFX get a queue of its own.
+        // Run the upscale on the MoltenVK graphics queue when it exports one: the work then
+        // stays on the queue that already has the frame's command buffers, and the `done` event
+        // below hands it back to Vulkan. Only if MoltenVK doesn't export its queue does MetalFX
+        // get a queue of its own.
         VkExportMetalCommandQueueInfoEXT queueInfo{
             .sType = VK_STRUCTURE_TYPE_EXPORT_METAL_COMMAND_QUEUE_INFO_EXT,
             .queue = context.graphicsQueue()};
@@ -125,9 +124,9 @@ MetalFx::MetalFx(Context &context) :
 
         // Two Vulkan timeline semaphores exported to Metal. The submission before MetalFX raises
         // `ready`, which MetalFX waits for (in case MoltenVK commits its work later than
-        // vkQueueSubmit returns). On a queue of its own, MetalFX raises `done` and the submission
-        // after it waits for that on the GPU. Waiting on the CPU instead stalled every frame
-        // until the GPU caught up, so the CPU could not prepare the next frame meanwhile.
+        // vkQueueSubmit returns). MetalFX raises `done` and the submission after it waits for
+        // that on the GPU. Waiting on the CPU instead stalled every frame until the GPU caught
+        // up, so the CPU could not prepare the next frame meanwhile.
         auto exportEvent = [&](VkSemaphore &semaphore) -> id<MTLSharedEvent>
         {
             VkExportMetalObjectCreateInfoEXT exportObject{
@@ -396,11 +395,10 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
     // Validation cannot see Metal raise `done`, so it reports the frame's present as waiting on
     // work never submitted. Under validation the CPU waits for MetalFX instead (slower, as every
     // frame then stalls until the GPU catches up), so validation still checks all the rest.
-    if (d_impl->sharedQueue)
-    {
-        // The queue's order is enough.
-    }
-    else if (not d_cpuWait)
+    // The handoff is explicit even on the shared queue: the textures are MoltenVK's and may not
+    // be hazard tracked, so Metal's queue order alone does not order MetalFX's write against the
+    // Vulkan submission that reads the upscaled image (which showed as torn frames).
+    if (not d_cpuWait)
     {
         submission.done = d_impl->done;
         submission.doneValue = value;
@@ -444,8 +442,7 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
             }
             else
                 [impl.spatial encodeToCommandBuffer:buffer];
-            if (not impl.sharedQueue)
-                [buffer encodeSignalEvent:impl.doneEvent value:value];
+            [buffer encodeSignalEvent:impl.doneEvent value:value];
 
             id<MTLSharedEvent> doneEvent = impl.doneEvent;
             Impl *state = &impl;
