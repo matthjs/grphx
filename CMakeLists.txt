@@ -97,7 +97,10 @@ endif()
 add_executable(grphx
     $<TARGET_OBJECTS:grphx_simulation>
     src/main.cpp
-    src/app.cpp
+    src/app/command_line.cpp
+    src/app/app.cpp
+    src/app/session.cpp
+    src/core/game_loop.cpp
     src/core/paths.cpp
     src/gfx/context.cpp
     src/gfx/swapchain.cpp

@@ -133,19 +133,19 @@ range (ch. 9).
 ## 1.3 Code: what calls what
 
 ```
-main()                                  main.cpp: parse options
-└─ run(options)                         app.cpp: create everything, then loop
-   ├─ Context, Renderer, DevUI          Vulkan device; GPU resources and shaders; ImGui
-   ├─ Physics, World, Player, PlayerCamera
-   └─ per frame:
-      ├─ SDL events → PlayerCamera.look/zoom, key toggles
-      ├─ FramePacer.step                smooth the frame time dt
-      ├─ Player.update(dt, input)       movement (Jolt character)
-      ├─ World.applyWaterForces, Physics.step(dt)
-      ├─ Player.animate, PlayerCamera.update
-      ├─ DevUI.build                    sliders write into RenderSettings
-      ├─ World.collectDraws → FrameInput (camera, settings, draws, joints)
-      └─ Renderer.render(frameInput)
+main()                                  main.cpp: start; command_line.cpp parses options
+└─ run(options)                         app.cpp: SDL and the window, then a Session
+   └─ Session.run()                      game_loop.cpp: paced frames, fixed updates
+      ├─ Context, Renderer, DevUI        Vulkan device; GPU resources and shaders; ImGui
+      ├─ Physics, World, Player, PlayerCamera
+      └─ per frame (the phases are in session.cpp):
+         ├─ FramePacer.step             smooth the frame time dt
+         ├─ processInput()              SDL events → PlayerCamera.look/zoom, key toggles
+         ├─ update(dt)                  Player.update (Jolt character), World.applyWaterForces,
+         │                              Physics.step(dt)
+         ├─ Player.animate, PlayerCamera.update, DevUI.build
+         ├─ World.collectDraws → FrameInput (camera, settings, draws, joints)
+         └─ Renderer.render(frameInput)
          ├─ RenderGraph.beginFrame      wait for the GPU to finish frame N−2
          ├─ readExposure, acquire a swapchain image
          ├─ updateSceneData             camera, sun, cascades → SceneData buffer
@@ -156,7 +156,7 @@ main()                                  main.cpp: parse options
 
 The game knows nothing about Vulkan, and the renderer knows nothing about the game. They meet in
 `FrameInput`, which the game fills each frame. At startup, `World` uploads its meshes through
-`Renderer::uploadMesh`, and `run` passes the world's grass field and lake to the renderer.
+`Renderer::uploadMesh`, and `Session` passes the world's grass field and lake to the renderer.
 
 ```
 src/

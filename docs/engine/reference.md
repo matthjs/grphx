@@ -21,8 +21,11 @@ how to add things, and the sources of every technique. For explanations, see the
 
 | Path | Contents |
 | --- | --- |
-| `src/main.cpp` | Command-line options → `AppOptions` |
-| `src/app.cpp` | Window, input, game loop, `FramePacer`, character loading, building `FrameInput` |
+| `src/main.cpp` | Entry point: hands the command line to `app/command_line.*` |
+| `src/app/command_line.*` | Command-line options → `CommandLine` (the game's `AppOptions`, or a check that needs no window) |
+| `src/app/app.*` | SDL init and the window; creates the `Session` |
+| `src/app/session.*` | One run of the game: renderer, world, player, character loading, the loop's phases |
+| `src/core/game_loop.*` | The game loop: frame pacing, fixed-step updates, input/update/render phases |
 | `src/core/` | `log.hpp`, `paths.*` (incl. the per-user cache folder), `parallel.hpp` (`parallelFor`), `smoothing.hpp`, `cache.*` (files kept between runs), `hash.*` (FNV-1a cache keys) |
 | `src/gfx/context.*` | Vulkan instance/device/queue, VMA, `Buffer`/`Image` creation, `imageBarrier`, `memoryBarrier` |
 | `src/gfx/swapchain.*` | Presentation images |
