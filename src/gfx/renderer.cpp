@@ -1376,6 +1376,7 @@ void Renderer::setGrassField(GrassField const &field)
         field.heights.data(),
         field.heights.size() * sizeof(float),
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    d_terrainHeights = field.heights;
 
     d_grassTerrain = {
         field.origin.x, field.origin.y, field.spacing, static_cast<float>(field.samples)};
@@ -2520,6 +2521,65 @@ void Renderer::updateJoints(Frame &frame, FrameInput const &input)
 }
 
 // The lake's part of the frame constants, its visibility and its reflection camera.
+// Bilinear terrain height from the CPU copy of the heightmap (the grass field's).
+float Renderer::terrainHeight(float x, float z) const
+{
+    int const samples = static_cast<int>(d_grassTerrain.w);
+    if (samples < 2 or d_terrainHeights.empty())
+        return 0.0f;
+    float const spacing = d_grassTerrain.z;
+    glm::vec2 const grid =
+        (glm::vec2(x, z) - glm::vec2(d_grassTerrain.x, d_grassTerrain.y)) / spacing;
+    glm::ivec2 const cell =
+        glm::clamp(glm::ivec2(glm::floor(grid)), glm::ivec2(0), glm::ivec2(samples - 2));
+    glm::vec2 const f = glm::clamp(grid - glm::vec2(cell), 0.0f, 1.0f);
+    auto const row =
+        static_cast<size_t>(cell.y) * static_cast<size_t>(samples) + static_cast<size_t>(cell.x);
+    float const h00 = d_terrainHeights[row];
+    float const h10 = d_terrainHeights[row + 1];
+    float const h01 = d_terrainHeights[row + samples];
+    float const h11 = d_terrainHeights[row + samples + 1];
+    return glm::mix(glm::mix(h00, h10, f.x), glm::mix(h01, h11, f.x), f.y);
+}
+
+// Whether a horizontal area at `center.y` can be seen from `eye` over the terrain. The frustum
+// test only knows an object's bounds: a hill can hide it entirely while its sphere intersects
+// the view.
+bool Renderer::visibleOverTerrain(glm::vec3 eye, glm::vec3 center, float halfSize) const
+{
+    if (d_terrainHeights.empty())
+        return true;
+    auto const visible = [&](glm::vec3 point)
+    {
+        float const distance = glm::length(point - eye);
+        int const steps = glm::clamp(static_cast<int>(std::ceil(distance / 2.0f)), 8, 96);
+        for (int step = 1; step != steps; ++step)
+        {
+            float const t = static_cast<float>(step) / static_cast<float>(steps);
+            glm::vec3 const at = glm::mix(eye, point, t);
+            if (terrainHeight(at.x, at.z) > at.y + 0.2f)
+                return false;
+        }
+        return true;
+    };
+    if (visible(center))
+        return true;
+    constexpr int kDirections = 12;
+    constexpr std::array<float, 3> kRadii{0.3f, 0.6f, 0.88f};
+    constexpr float kTwoPi = 6.28318530718f;
+    for (float const radius : kRadii)
+        for (int direction = 0; direction != kDirections; ++direction)
+        {
+            float const angle =
+                kTwoPi * static_cast<float>(direction) / static_cast<float>(kDirections);
+            glm::vec2 const offset =
+                glm::vec2(std::cos(angle), std::sin(angle)) * (halfSize * radius);
+            if (visible({center.x + offset.x, center.y, center.z + offset.y}))
+                return true;
+        }
+    return false;
+}
+
 void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
 {
     RenderSettings const &settings = *input.settings;
@@ -2537,8 +2597,9 @@ void Renderer::updateWaterData(SceneData &scene, FrameInput const &input)
     bool const view = settings.debugView == DebugView::Lit or
         settings.debugView == DebugView::Normals or retroFrame(settings); // retro: no debug views
     glm::vec3 const center{d_lake.center.x, d_lake.level, d_lake.center.y};
-    d_waterVisible =
-        view and sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f);
+    d_waterVisible = view and
+        sphereVisible(frustumPlanes(d_viewProj), 4, center, d_lake.halfSize * 1.42f) and
+        visibleOverTerrain(input.cameraPosition, center, d_lake.halfSize);
     glm::vec2 const fromCenter =
         glm::abs(glm::vec2(input.cameraPosition.x, input.cameraPosition.z) - d_lake.center);
     d_cameraUnderwater = view and input.cameraPosition.y < d_lake.level and

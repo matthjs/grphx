@@ -396,10 +396,11 @@ class Renderer
     uint32_t           d_waveSamplerIndex = 0;
     std::vector<Image> d_textures;
 
-    Buffer    d_grassHeights;
-    glm::vec4 d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
-    glm::vec4 d_grassBareArea{0.0f};
-    uint32_t  d_grassCapacity = 0;  // blades per frame buffer
+    Buffer             d_grassHeights;
+    std::vector<float> d_terrainHeights;     // CPU copy, to test whether the lake is in view
+    glm::vec4          d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
+    glm::vec4          d_grassBareArea{0.0f};
+    uint32_t           d_grassCapacity = 0;  // blades per frame buffer
 
     Pipelines                                          d_pipelines;
     std::future<std::expected<Pipelines, std::string>> d_pendingPipelines;
@@ -501,6 +502,9 @@ class Renderer
 
         void updateSceneData(Frame &frame, FrameInput const &input);
         void updateWaterData(SceneData &scene, FrameInput const &input);
+        float terrainHeight(float x, float z) const;
+        // Whether a horizontal area at `center.y` can be seen from `eye` over the terrain.
+        bool visibleOverTerrain(glm::vec3 eye, glm::vec3 center, float halfSize) const;
         glm::vec4 fitCharacterShadow(FrameInput const &input);
         void updateMotionData(SceneData &scene, FrameInput const &input);
         void updateDrawTransforms(Frame &frame, FrameInput const &input);
