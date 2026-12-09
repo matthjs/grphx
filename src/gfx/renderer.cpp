@@ -98,13 +98,15 @@ struct GrassPush
 {
     VkDeviceAddress scene;
     VkDeviceAddress heights;
-    VkDeviceAddress blades;   // this ring's part of the visible blade list
-    VkDeviceAddress command;  // this ring's indirect draw command
-    glm::vec4       terrain;  // origin x, origin z, sample spacing, samples per side
-    glm::vec4       ring;     // inner radius, outer radius, cell size, cells per side
-    glm::vec4       blade;    // width, height, segments, wind strength
-    glm::vec4       bareArea; // center x, center z, half size x, half size z
-    glm::vec4       flowers;  // x: share of blades that flower
+    VkDeviceAddress blades;      // this ring's part of the visible blade list
+    VkDeviceAddress command;     // this ring's indirect draw command
+    glm::vec4       terrain;     // origin x, origin z, sample spacing, samples per side
+    glm::vec4       ring;        // inner radius, outer radius, cell size, cells per side
+    glm::vec4       blade;       // width, height, segments, wind strength
+    glm::vec4       bareArea;    // center x, center z, half size x, half size z
+    glm::vec4       flowers;     // x: share of blades that flower
+    uint32_t        levels;      // max-height pyramid levels (level 0 is the heightmap)
+    uint32_t        cullTerrain; // 1: test the terrain horizon before keeping a blade
 };
 
 struct AoPush
@@ -1372,11 +1374,40 @@ void Renderer::setGrassField(GrassField const &field)
 {
     d_context.waitIdle();
     d_context.destroyBuffer(d_grassHeights);
-    d_grassHeights = d_context.createBufferWithData(
-        field.heights.data(),
-        field.heights.size() * sizeof(float),
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     d_terrainHeights = field.heights;
+
+    // Max-height pyramid: the grass cull uses it to skip terrain that cannot block a blade.
+    std::vector<float> pyramid = field.heights;
+    uint32_t side = field.samples;
+    uint32_t levels = 1;
+    while (side > 1)
+    {
+        uint32_t const next = (side + 1) / 2;
+        size_t const previous = pyramid.size() - static_cast<size_t>(side) * side;
+        size_t const base = pyramid.size();
+        pyramid.resize(base + static_cast<size_t>(next) * next);
+        auto const at = [&](uint32_t x, uint32_t y)
+        { return pyramid[previous + static_cast<size_t>(y) * side + x]; };
+        for (uint32_t y = 0; y != next; ++y)
+            for (uint32_t x = 0; x != next; ++x)
+            {
+                float maximum = at(x * 2, y * 2);
+                if (x * 2 + 1 < side)
+                    maximum = std::max(maximum, at(x * 2 + 1, y * 2));
+                if (y * 2 + 1 < side)
+                {
+                    maximum = std::max(maximum, at(x * 2, y * 2 + 1));
+                    if (x * 2 + 1 < side)
+                        maximum = std::max(maximum, at(x * 2 + 1, y * 2 + 1));
+                }
+                pyramid[base + static_cast<size_t>(y) * next + x] = maximum;
+            }
+        side = next;
+        ++levels;
+    }
+    d_terrainPyramidLevels = levels;
+    d_grassHeights = d_context.createBufferWithData(
+        pyramid.data(), pyramid.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     d_grassTerrain = {
         field.origin.x, field.origin.y, field.spacing, static_cast<float>(field.samples)};
@@ -2955,7 +2986,10 @@ void Renderer::recordGrassCulling(
             {ring.inner, ring.outer, layout.cellSize, static_cast<float>(layout.cells)},
             {layout.width, settings.grassHeight, ring.segments, settings.windStrength},
             d_grassBareArea,
-            {settings.flowerDensity, 0.0f, 0.0f, 0.0f}};
+            {settings.flowerDensity, 0.0f, 0.0f, 0.0f},
+            d_terrainPyramidLevels,
+            // Rings 2-3 are shared with the water reflection, which has its own view.
+            static_cast<uint32_t>(idx < 2)};
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (cellCount + 63) / 64, 1, 1);
@@ -2987,7 +3021,9 @@ void Renderer::recordGrass(
             {ring.inner, ring.outer, layout.cellSize, static_cast<float>(layout.cells)},
             {layout.width, settings.grassHeight, ring.segments, settings.windStrength},
             d_grassBareArea,
-            {settings.flowerDensity, 0.0f, 0.0f, 0.0f}};
+            {settings.flowerDensity, 0.0f, 0.0f, 0.0f},
+            d_terrainPyramidLevels,
+            0u};
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDrawIndirect(

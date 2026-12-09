@@ -43,6 +43,8 @@ struct GrassPush
     float4 blade;     // width, height, segments, wind strength
     float4 bareArea;  // center x, center z, half size x, half size z
     float4 flowers;   // x: share of blades that flower
+    uint levels;      // max-height pyramid levels (level 0 is the heightmap)
+    uint cullTerrain; // 1: test the terrain horizon before keeping a blade
 };
 [[vk::push_constant]] ConstantBuffer<GrassPush> push;
 
@@ -101,6 +103,102 @@ float3 terrainNormal(float2 xz)
     return normalize(float3(-dx, 2.0 * e, -dz));
 }
 
+// --- Terrain horizon culling ---
+// The heightmap mip chain stores the maximum height of each cell, so a clear cell can be skipped
+// in one lookup. Only a gap where the actual terrain is above the line of sight culls a blade.
+
+uint levelSide(uint base, uint level)
+{
+    return (base + (1u << level) - 1u) >> level;
+}
+
+uint levelOffset(uint base, uint level)
+{
+    uint offset = 0;
+    for (uint idx = 0; idx < level; ++idx)
+    {
+        const uint side = levelSide(base, idx);
+        offset += side * side;
+    }
+    return offset;
+}
+
+float terrainMax(uint level, float2 xz)
+{
+    uint base = uint(push.terrain.w);
+    uint side = levelSide(base, level);
+    float cellSize = push.terrain.z * float(1u << level);
+    float2 grid = (xz - push.terrain.xy) / cellSize;
+    int2 at = clamp(int2(floor(grid)), int2(0), int2(side) - 1);
+    uint offset = levelOffset(base, level);
+    return push.heights[offset + uint(at.y) * side + uint(at.x)];
+}
+
+// True when terrain rises above the line of sight from the camera to the blade's top. The ray
+// walks the heightmap pyramid cell by cell: a cell whose maximum height is below the line is
+// skipped whole; cells that might block are refined. Only an actual terrain height at level 0
+// rejects a blade, so a visible blade is never culled.
+bool terrainOccluded(float3 root, SceneData scene)
+{
+    const uint levels = push.levels;
+    if (levels == 0)
+        return false;
+    float3 eye = scene.cameraPos.xyz;
+    float3 target = root + float3(0.0, push.blade.y * 1.9, 0.0); // tall flowers included
+    float2 delta = target.xz - eye.xz;
+    float distance = length(delta);
+    if (distance < 2.0)
+        return false;
+    float2 direction = delta / distance;
+    const float2 origin = push.terrain.xy;
+    const float spacing = push.terrain.z;
+    const float kBias = 0.05;
+
+    float t = 0.0;
+    uint level = levels - 1;
+    for (uint iteration = 0; iteration < 96 && t < distance; ++iteration)
+    {
+        float cellSize = spacing * float(1u << level);
+        uint side = levelSide(uint(push.terrain.w), level);
+        float2 p = eye.xz + direction * (t + 1e-4);
+        int2 cell = int2(floor((p - origin) / cellSize));
+        if (cell.x < 0 || cell.y < 0 || cell.x >= int(side) || cell.y >= int(side))
+            return false; // beyond the heightmap: draw it
+
+        // Where the ray leaves this cell.
+        float tExit = distance;
+        float2 cellMin = origin + float2(cell) * cellSize;
+        if (abs(direction.x) > 1e-6)
+            tExit = min(
+                tExit,
+                (cellMin.x + (direction.x > 0.0 ? cellSize : 0.0) - eye.x) / direction.x);
+        if (abs(direction.y) > 1e-6)
+            tExit = min(
+                tExit,
+                (cellMin.y + (direction.y > 0.0 ? cellSize : 0.0) - eye.z) / direction.y);
+        tExit = clamp(tExit, t + 1e-4, distance);
+
+        float lineNow = lerp(eye.y, target.y, saturate(t / distance));
+        float lineExit = lerp(eye.y, target.y, saturate(tExit / distance));
+        if (terrainMax(level, p) < min(lineNow, lineExit) - kBias)
+        {
+            t = tExit;
+            if (level + 1 < levels)
+                ++level;
+            continue;
+        }
+        if (level > 0)
+        {
+            --level;
+            continue;
+        }
+        if (terrainHeight(p) > lineNow + kBias)
+            return true;
+        t = tExit;
+    }
+    return false;
+}
+
 // Which blade corner this vertex is: level 0..segments (segments = tip), side -1 / +1 (0 at tip).
 // A blade is one triangle strip: left and right corner of each level, then the tip.
 void bladeCorner(uint vertexId, uint segments, out uint level, out float side)
@@ -146,6 +244,8 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     float margin = rootClip.w * 1.1 + 0.8;
     if (rootClip.w < -1.0 || abs(rootClip.x) > margin || abs(rootClip.y) > margin)
         return; // outside the camera's view
+    if (push.cullTerrain != 0 && terrainOccluded(root, scene))
+        return; // behind a hill
 
     uint slot;
     InterlockedAdd(push.command[0].instanceCount, 1u, slot);

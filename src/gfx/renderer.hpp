@@ -397,7 +397,8 @@ class Renderer
     std::vector<Image> d_textures;
 
     Buffer             d_grassHeights;
-    std::vector<float> d_terrainHeights;     // CPU copy, to test whether the lake is in view
+    std::vector<float> d_terrainHeights;     // CPU copy, level 0 of the max-height pyramid
+    uint32_t           d_terrainPyramidLevels = 1;
     glm::vec4          d_grassTerrain{0.0f}; // origin x, origin z, spacing, samples
     glm::vec4          d_grassBareArea{0.0f};
     uint32_t           d_grassCapacity = 0;  // blades per frame buffer
