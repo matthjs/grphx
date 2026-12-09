@@ -313,9 +313,7 @@ void DevUI::frameTimings(DevModeState const &state)
         0.0f,
         33.3f,
         {-1, 50.0f * d_scale});
-    if (state.renderExtent.width != state.windowExtent.width or
-        state.renderExtent.height != state.windowExtent.height)
-        resolutionText(state);
+    resolutionText(state);
     hardwareText(d_hardware.poll());
     ImGui::Spacing();
     for (gfx::PassTiming const &pass : state.passTimings)
