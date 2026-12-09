@@ -82,7 +82,8 @@ The surface colour is blended towards the sky colour in the view direction by *f
 
 ## 5.4 Volumetric clouds (`clouds.slang`)
 
-Raymarched through a slab at 1.4–3.2 km, at half resolution with 64 steps.
+Raymarched through a slab at 1.4–3.2 km, at half resolution with 40 steps (24 in the water
+reflection, where the blur hides them).
 
 **Density.** Large-scale noise (15 km period) thresholded by *coverage*, times a height profile
 (flat base, rounded top), eroded by smaller noise, scrolled by wind. The noise is a 64³ tileable

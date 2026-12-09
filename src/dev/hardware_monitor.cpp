@@ -333,6 +333,10 @@ std::string nvmlUuid(VkPhysicalDevice physicalDevice)
 HardwareMonitor::HardwareMonitor(gfx::Context const &context) :
     d_context(context)
 {
+    // A baseline, so the first sample can already report a CPU load instead of n/a.
+    CpuTicks const ticks = cpuTicks();
+    d_previousBusy = ticks.busy;
+    d_previousIdle = ticks.idle;
 }
 
 HardwareMonitor::~HardwareMonitor()

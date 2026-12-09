@@ -27,7 +27,7 @@ struct AoPush
 };
 [[vk::push_constant]] ConstantBuffer<AoPush> push;
 
-static const uint kSamples = 12;
+static const uint kSamples = 6;
 static const float kPi = 3.14159265;
 
 // Pixels here are full-resolution depth pixels.

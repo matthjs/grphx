@@ -144,6 +144,7 @@ class Session : public GameLoop
     float                             d_mouseDx = 0.0f;
     float                             d_mouseDy = 0.0f;
     double                            d_updateMs = 0.0; // input to submit, for the frame log
+    double                            d_previousCpuSeconds = 0.0; // for the game CPU reading
     uint64_t                          d_physicsTicks = 0;
     uint64_t                          d_lastTrackpadScroll = 0; // timestamp of the last one
     uint64_t                          d_frameStartTicks = 0;

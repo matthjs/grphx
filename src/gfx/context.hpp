@@ -82,7 +82,9 @@ class Context
     bool             d_memoryBudget = false;
     bool             d_bc7 = false;                   // BC7 textures can be sampled
     bool             d_validation = false;            // validation layers are on
-    VmaAllocator     d_allocator = nullptr;
+    // VK_GOOGLE_display_timing: the display reports when each present was shown.
+    PFN_vkGetPastPresentationTimingGOOGLE d_getPastPresentationTiming = nullptr;
+    VmaAllocator                          d_allocator = nullptr;
 
     VkPhysicalDeviceProperties         d_properties{};
     VkPhysicalDeviceVulkan12Properties d_properties12{};
@@ -160,6 +162,12 @@ class Context
         // BC7 textures are supported (createBc7Texture).
         bool bc7() const { return d_bc7; }
         bool validation() const { return d_validation; }
+        // VK_GOOGLE_display_timing: presentation timestamps can be queried.
+        bool displayTiming() const { return d_getPastPresentationTiming != nullptr; }
+        PFN_vkGetPastPresentationTimingGOOGLE getPastPresentationTiming() const
+        {
+            return d_getPastPresentationTiming;
+        }
         VkPhysicalDeviceProperties const &properties() const { return d_properties; }
         VkPhysicalDeviceVulkan12Properties const &properties12() const { return d_properties12; }
         std::string const &gpuName() const { return d_gpuName; }

@@ -271,7 +271,7 @@ struct CloudPush
     uint32_t        sampler; // repeating
     uint32_t        width;
     uint32_t        height;
-    uint32_t        padding; // shape starts at 32 bytes, as in the shader
+    uint32_t        steps;   // raymarch steps; shape starts at 32 bytes, as in the shader
     glm::vec4       shape;   // coverage, base altitude, thickness, density
     glm::vec4       motion;  // x: wind speed
 };
@@ -329,8 +329,8 @@ struct GrassRing
 constexpr std::array<GrassRing, 4> kGrassRings{{
     {0.0f, 18.0f, 0.10f, 6.0f},
     {12.0f, 44.0f, 0.20f, 4.0f},
-    {32.0f, 96.0f, 0.42f, 3.0f},
-    {76.0f, 170.0f, 0.85f, 2.0f},
+    {32.0f, 96.0f, 0.42f, 2.0f},
+    {76.0f, 170.0f, 0.85f, 1.0f},
 }};
 
 // The planar reflections' images, named alike for the render graph and the transient memory:
@@ -1124,6 +1124,7 @@ void Renderer::createRenderTargets(VkExtent2D extent)
 {
     d_renderExtent = extent;
     VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
+    VkExtent2D const quarter{std::max(1u, half.width / 2), std::max(1u, half.height / 2)};
     constexpr VkImageUsageFlags kTarget =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     constexpr VkImageUsageFlags kStorage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1169,7 +1170,9 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     // Ambient occlusion is computed at half resolution and upsampled using the scene depth.
     d_transient.add("Ambient occlusion", {half, kAoFormat, kStorage}, d_aoTarget);
     d_transient.add(
-        "Bloom", {half, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT, 1, kBloomMips}, d_bloom);
+        "Bloom",
+        {quarter, kHdrFormat, kStorage, VK_IMAGE_ASPECT_COLOR_BIT, 1, kBloomMips},
+        d_bloom);
     d_transient.add(
         "Scene copy",
         {extent, kHdrFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
@@ -1639,6 +1642,7 @@ void Renderer::recreateSwapchain(VkExtent2D extent, bool vsync)
 {
     VkFormat const oldFormat = d_swapchain->format();
     d_swapchain->recreate(extent, vsync);
+    d_lastPresentTime = 0; // the display's present timeline starts over
     destroyRenderTargets();
     if (d_swapchain->format() != oldFormat)
     {
@@ -2679,10 +2683,9 @@ void Renderer::recordReflection(
     vkCmdDraw(cmd, 3, 1, 0, 0);
     recordDraws(
         cmd, frame, input, d_pipelines.mesh, d_pipelines.skinned, viewProj, kReflectionPass);
-    // The blades the main camera kept: the reflection mostly shows the same shore, further away
-    // than the nearest, densest ring (half the cost of the reflection).
+    // The blades the main camera kept: the blurred reflection shows only the far rings.
     if (grass)
-        recordGrass(cmd, frame, *input.settings, 1);
+        recordGrass(cmd, frame, *input.settings, 2);
     vkCmdEndRendering(cmd);
 }
 void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInput const &input)
@@ -3087,7 +3090,7 @@ void Renderer::recordAtmosphere(VkCommandBuffer cmd, Frame const &frame, bool re
 void Renderer::recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings)
 {
     ZoneScoped;
-    auto const clouds = [&](VkDeviceAddress scene, uint32_t target, VkExtent2D size)
+    auto const clouds = [&](VkDeviceAddress scene, uint32_t target, VkExtent2D size, uint32_t steps)
     {
         CloudPush const push{
             scene,
@@ -3096,7 +3099,7 @@ void Renderer::recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSetti
             d_repeatSamplerIndex,
             size.width,
             size.height,
-            0,
+            steps,
             {settings.cloudCoverage,
              settings.cloudAltitude,
              settings.cloudThickness,
@@ -3108,13 +3111,14 @@ void Renderer::recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSetti
     };
     VkDeviceAddress const scene = frame.sceneData.address;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.clouds);
-    clouds(scene, d_cloudStorage, d_cloudTarget.extent);
+    clouds(scene, d_cloudStorage, d_cloudTarget.extent, 40);
+    // The reflection is blurred by the water: fewer steps are plenty.
     if (d_waterReflectionVisible)
-        clouds(frame.waterScene.address, d_reflectionCloudStorage, d_reflectionClouds.extent);
+        clouds(frame.waterScene.address, d_reflectionCloudStorage, d_reflectionClouds.extent, 24);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.cloudShadow);
-    clouds(scene, d_cloudShadowStorage, kCloudShadowSize);
+    clouds(scene, d_cloudShadowStorage, kCloudShadowSize, 8);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.cloudEnvironment);
-    clouds(scene, d_cloudEnvironmentStorage, kCloudEnvironmentSize);
+    clouds(scene, d_cloudEnvironmentStorage, kCloudEnvironmentSize, 32);
 }
 
 // The split-sum BRDF table (shaders/environment.slang); only when the shaders changed.
@@ -3428,11 +3432,55 @@ void Renderer::present(uint32_t imageIndex, FrameInput const &input)
     present.swapchainCount = 1;
     present.pSwapchains = &swapchainHandle;
     present.pImageIndices = &imageIndex;
+    VkPresentTimeGOOGLE const time{++d_presentId, 0}; // 0: present as soon as the display can
+    VkPresentTimesInfoGOOGLE const times{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &time};
+    if (d_context.displayTiming())
+        present.pNext = &times;
     VkResult const result = vkQueuePresentKHR(d_context.graphicsQueue(), &present);
+    if (result == VK_SUCCESS or result == VK_SUBOPTIMAL_KHR)
+        collectPresentTimings();
     if (result == VK_ERROR_OUT_OF_DATE_KHR or result == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, input.settings->vsync);
     else if (result != VK_SUCCESS)
         VK_CHECK(result);
+}
+
+// The display's timestamps for recently shown frames. Their intervals are the frame times a
+// platform FPS overlay shows; the render loop's own interval can look steadier than the display.
+void Renderer::collectPresentTimings()
+{
+    if (not d_context.displayTiming())
+        return;
+    std::array<VkPastPresentationTimingGOOGLE, 8> timings{};
+    auto count = static_cast<uint32_t>(timings.size());
+    VkResult const result = d_context.getPastPresentationTiming()(
+        d_context.device(), d_swapchain->handle(), &count, timings.data());
+    if (result != VK_SUCCESS and result != VK_INCOMPLETE)
+        return;
+    std::ranges::sort(
+        timings.begin(),
+        timings.begin() + count,
+        {},
+        &VkPastPresentationTimingGOOGLE::actualPresentTime);
+    for (uint32_t idx = 0; idx != count; ++idx)
+    {
+        uint64_t const time = timings[idx].actualPresentTime;
+        if (time == 0)
+            continue;
+        if (d_lastPresentTime != 0 and time > d_lastPresentTime)
+        {
+            auto const interval =
+                static_cast<float>(static_cast<double>(time - d_lastPresentTime) * 1e-6);
+            if (interval > 0.0f and interval < 1000.0f)
+            {
+                d_presentedFrameMs = interval;
+                ++d_presentedFrames;
+                d_presentTimingSeen = true;
+            }
+        }
+        d_lastPresentTime = time;
+    }
 }
 
 ImageData Renderer::readCapture(VkExtent2D extent, VkFormat format)

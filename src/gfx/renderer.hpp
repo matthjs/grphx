@@ -237,6 +237,13 @@ class Renderer
     std::array<Frame, kFramesInFlight> d_frames{};
     uint64_t                           d_frameNumber = 0;
 
+    // Presentation timing (VK_GOOGLE_display_timing): when the display showed each frame.
+    uint32_t d_presentId = 0;
+    uint64_t d_lastPresentTime = 0;
+    uint64_t d_presentedFrames = 0;
+    float    d_presentedFrameMs = 0.0f;
+    bool     d_presentTimingSeen = false;
+
     // Fixed-size planar reflection, independent of the window resolution.
     // The reflection is rendered at about the size the mirror covers on screen, up to this.
     static constexpr VkExtent2D kMirrorMaxSize{1024, 1536};
@@ -327,7 +334,7 @@ class Renderer
     float  d_meteredEv100 = 15.0f;
     float  d_lastTime = 0.0f;
 
-    // Bloom: a half-resolution chain of mips, each half the size of the previous one.
+    // Bloom: a quarter-resolution chain of mips, each half the size of the previous one.
     Image                               d_bloom;
     std::array<VkImageView, kBloomMips> d_bloomViews{};
     std::array<uint32_t, kBloomMips>    d_bloomTextures{};
@@ -454,6 +461,10 @@ class Renderer
 
         Swapchain const &swapchain() const { return *d_swapchain; }
         float gpuFrameMs() const { return d_graph.gpuFrameMs(); }
+        // True once the display reports presentation times; the FPS reading then uses them.
+        bool presentTiming() const { return d_context.displayTiming() and d_presentTimingSeen; }
+        float presentedFrameMs() const { return d_presentedFrameMs; }
+        uint64_t presentedFrames() const { return d_presentedFrames; }
         std::span<PassTiming const> passTimings() const { return d_graph.timings(); }
         RenderGraph &graph() { return d_graph; }
         Dlss const &dlss() const { return d_dlss; }
@@ -581,6 +592,7 @@ class Renderer
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
         void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);
         void present(uint32_t imageIndex, FrameInput const &input);
+        void collectPresentTimings();
         ImageData readCapture(VkExtent2D extent, VkFormat format);
 };
 

@@ -83,7 +83,7 @@ so on a low-poly mesh the hemisphere, and with it the occlusion, would jump at e
 edge. That one remains the fallback for surfaces that store none (grass blades, whose shading
 normals lean towards the sky).
 
-**SSAO** (default). 12 cosine-weighted samples in the hemisphere within radius $R$, rotated per
+**SSAO** (default). 6 cosine-weighted samples in the hemisphere within radius $R$, rotated per
 pixel. A sample is occluded if the depth buffer shows a surface in front of it. Occluders farther
 than ~$2R$ are ignored, which prevents halos.
 

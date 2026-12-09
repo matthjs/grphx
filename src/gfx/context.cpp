@@ -186,6 +186,9 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
 #ifdef VK_USE_PLATFORM_METAL_EXT
     d_vkbPhysicalDevice.enable_extension_if_present(VK_EXT_METAL_OBJECTS_EXTENSION_NAME);
 #endif
+    // Optional: when the display showed each present, for the FPS reading.
+    bool const displayTiming =
+        d_vkbPhysicalDevice.enable_extension_if_present(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
 
     // --- Logical d_device + queue ---
     auto deviceResult = vkb::DeviceBuilder{d_vkbPhysicalDevice}.build();
@@ -196,6 +199,9 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     d_graphicsQueue = d_vkbDevice.get_queue(vkb::QueueType::graphics).value();
     d_graphicsQueueFamily = d_vkbDevice.get_queue_index(vkb::QueueType::graphics).value();
     selectComputeQueue();
+    if (displayTiming)
+        d_getPastPresentationTiming = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
+            vkGetDeviceProcAddr(d_device, "vkGetPastPresentationTimingGOOGLE"));
 
     // --- Memory d_allocator ---
     VmaAllocatorCreateInfo allocatorInfo{};

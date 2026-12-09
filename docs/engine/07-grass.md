@@ -16,8 +16,8 @@ blades are deterministic and don't move with the camera.
 | --- | --- | --- | --- |
 | 0 | 0–18 | 0.10 | 6 |
 | 1 | 12–44 | 0.20 | 4 |
-| 2 | 32–96 | 0.42 | 3 |
-| 3 | 76–170 | 0.85 | 2 |
+| 2 | 32–96 | 0.42 | 2 |
+| 3 | 76–170 | 0.85 | 1 |
 
 Cell size scales with $1/\sqrt{\text{density}}$; blade width grows with cell size to keep apparent
 coverage. Overlapping rings cross-fade blade height.
@@ -66,4 +66,4 @@ individual blades. Diffuse is wrapped, $(\mathbf{n}\cdot\mathbf{l} + 0.3)/1.3$, 
 term $(-\mathbf{v}\cdot\mathbf{l})^4$ towards the tips. Colour comes from the shared meadow colour
 field, darkened at the roots.
 
-The lake reflection reuses the culled list, skipping ring 0.
+The lake reflection reuses the culled list, skipping the two nearest rings.

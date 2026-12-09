@@ -14,7 +14,7 @@ struct CloudPush
     uint sampler;  // repeating, linear
     uint width;
     uint height;
-    uint padding;  // shape starts at 32 bytes
+    uint steps;    // raymarch steps; shape then starts at 32 bytes
     float4 shape;  // x: coverage, y: base altitude (m), z: thickness (m), w: density
     float4 motion; // x: wind speed
 };
@@ -161,7 +161,7 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     float4 world = mul(scene.invViewProj, float4(uv * 2.0 - 1.0, 0.5, 1.0));
     float3 direction = normalize((world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w));
     float jitter = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
-    gStorageImages[push.target][id.xy] = marchClouds(scene, direction, 64, jitter);
+    gStorageImages[push.target][id.xy] = marchClouds(scene, direction, push.steps, jitter);
 }
 
 // The clouds in every direction, as an octahedral map for the environment lighting

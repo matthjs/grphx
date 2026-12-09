@@ -91,8 +91,24 @@ bool DevUI::wantsKeyboard() const
 
 void DevUI::build(DevModeState &state)
 {
-    d_frameTimes[d_frameTimeCursor] = state.frameMs;
-    d_frameTimeCursor = (d_frameTimeCursor + 1) % d_frameTimes.size();
+    // Once the display reports presentation times, plot those instead of the loop's intervals.
+    if (state.presentedTiming != d_presentedTiming)
+    {
+        d_presentedTiming = state.presentedTiming;
+        d_presentedFrames = state.presentedFrames;
+        d_frameTimes = {};
+        d_frameTimeCount = 0;
+        d_frameTimeCursor = 0;
+    }
+    bool const presented = state.presentedTiming and state.presentedFrames != d_presentedFrames;
+    if (presented)
+        d_presentedFrames = state.presentedFrames;
+    if (presented or not state.presentedTiming)
+    {
+        d_frameTimes[d_frameTimeCursor] = presented ? state.presentedFrameMs : state.frameMs;
+        d_frameTimeCursor = (d_frameTimeCursor + 1) % d_frameTimes.size();
+        d_frameTimeCount = std::min(d_frameTimeCount + 1, d_frameTimes.size());
+    }
 
     d_hasFrame = true;
     ImGui_ImplVulkan_NewFrame();
@@ -232,17 +248,18 @@ static std::string readout(std::optional<double> value, char const *unit)
 
 static void processorText(char const *name, ProcessorStats const &stats)
 {
-    ImGui::TextWrapped(
-        "%s  Load %s  |  Temp %s  |  Power %s",
-        name,
-        readout(stats.load, "%").c_str(),
-        readout(stats.temperature, " °C").c_str(),
-        readout(stats.watts, " W").c_str());
+    // macOS has no public temperature or power counters, so only the load is shown there.
+    std::string line = std::format("{}  Load {}", name, readout(stats.load, "%"));
+    if (stats.temperature)
+        line += std::format("  |  Temp {:.0f} °C", *stats.temperature);
+    if (stats.watts)
+        line += std::format("  |  Power {:.0f} W", *stats.watts);
+    ImGui::TextWrapped("%s", line.c_str());
 }
 
 static void hardwareText(HardwareSample const &sample)
 {
-    processorText("CPU", sample.cpu);
+    processorText("CPU (system)", sample.cpu);
     processorText("GPU (system)", sample.gpu);
     constexpr double kBytesPerGib = 1073741824.0;
     char const *ramLabel = sample.deviceMemory.unified ? "Shared RAM" : "RAM";
@@ -271,20 +288,27 @@ static void hardwareText(HardwareSample const &sample)
 // Frame history, hardware readings and GPU timings for the individual render passes.
 void DevUI::frameTimings(DevModeState const &state)
 {
-    float const average = std::accumulate(d_frameTimes.begin(), d_frameTimes.end(), 0.0f) /
-        static_cast<float>(d_frameTimes.size());
+    float const samples = static_cast<float>(std::max<size_t>(d_frameTimeCount, 1));
+    float const average = std::accumulate(d_frameTimes.begin(), d_frameTimes.end(), 0.0f) / samples;
     ImGui::TextWrapped("%s", state.gpuName.c_str());
+    ImGui::TextWrapped("Frame %.2f ms (%.0f FPS)", average, average > 0 ? 1000.0f / average : 0.0f);
+    // Vulkan pass time only: MetalFX runs outside Vulkan, on its own Metal command buffer.
+    char const *metalFx =
+        state.settings.antiAliasing == gfx::AntiAliasing::MetalFx ? " (+ MetalFX)" : "";
     ImGui::TextWrapped(
-        "Frame %.2f ms (%.0f FPS)   GPU %.2f ms (%.0f%% busy)",
-        average,
-        average > 0 ? 1000.0f / average : 0.0f,
-        state.gpuFrameMs,
-        average > 0 ? 100.0f * state.gpuFrameMs / average : 0.0f);
+        "Game CPU %.2f ms   Vulkan GPU %.2f ms (%.0f%% of frame)%s",
+        static_cast<double>(state.gameCpuMs),
+        static_cast<double>(state.gpuFrameMs),
+        average > 0 ? 100.0f * state.gpuFrameMs / average : 0.0f,
+        metalFx);
+    int const plotted = static_cast<int>(d_frameTimeCount);
+    int const offset =
+        d_frameTimeCount == d_frameTimes.size() ? static_cast<int>(d_frameTimeCursor) : 0;
     ImGui::PlotLines(
         "##frametimes",
         d_frameTimes.data(),
-        static_cast<int>(d_frameTimes.size()),
-        static_cast<int>(d_frameTimeCursor),
+        plotted,
+        offset,
         nullptr,
         0.0f,
         33.3f,

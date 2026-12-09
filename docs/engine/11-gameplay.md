@@ -14,6 +14,10 @@ input → Player::update → World::applyWaterForces → Physics::step → Playe
 wake-up times jitter. `FramePacer` rounds the step to a multiple of $T$ and carries the rounding
 error into the next frame, which removes judder.
 
+**FPS and frame time** (F1/F2) come from the display's presentation timestamps
+(`VK_GOOGLE_display_timing`, where the driver reports them), so they measure shown frames. Without
+them they fall back to the render loop's interval.
+
 **Smoothing** (`core/smoothing.hpp`). Easing towards a target uses
 $x \leftarrow \operatorname{mix}(x, x^*, 1 - e^{-k\Delta t})$, the exact solution of
 $\dot x = k(x^* - x)$ over $\Delta t$, so it is frame-rate independent.

@@ -31,10 +31,10 @@ applies only the remaining ratio.
 ## 9.2 Bloom (`bloom.slang`)
 
 Bright light spreads into its surroundings, as in lenses and eyes. The image is downsampled through
-6 half-size mips (13-tap filter, i.e. 13 texture reads per pixel; Jimenez 2014, stable under
-motion), then upsampled with a 3×3 tent filter, adding each level onto the next larger one. Mip 0
-thus holds blur at all scales. Extremely bright pixels are tamed first to avoid flickering
-"fireflies". The result is mixed in at a few percent.
+6 mips at a quarter of the render size, each half the previous one (13-tap filter; Jimenez 2014),
+then upsampled with a 3×3 tent filter, adding each level onto the next larger one. Mip 0 thus
+holds blur at all scales. Extremely bright pixels are tamed first to avoid flickering "fireflies".
+The result is mixed in at a few percent.
 
 ## 9.3 Tonemapping (`present.slang`)
 

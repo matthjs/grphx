@@ -2,8 +2,8 @@
 
 #include "dev/hardware_monitor.hpp"
 #include "gfx/context.hpp"
+#include "gfx/render_graph.hpp"
 #include "gfx/render_settings.hpp"
-#include "gfx/renderer.hpp"
 
 #include <array>
 #include <functional>
@@ -20,14 +20,19 @@ struct FlyCamera;
 // Everything the dev panels show or control.
 struct DevModeState
 {
-    gfx::RenderSettings              &settings;
-    FlyCamera                        &camera;
-    std::string const                &gpuName;
-    std::string const                &shaderError;
-    float                             frameMs = 0.0f; // paced: whole display refreshes with vsync
-    float                             gpuFrameMs = 0.0f;
+    gfx::RenderSettings &settings;
+    FlyCamera           &camera;
+    std::string const   &gpuName;
+    std::string const   &shaderError;
+    float                frameMs = 0.0f; // measured: what the last frame took
+    // The display's timings, when the driver reports them; the FPS reading uses these.
+    bool                              presentedTiming = false;
+    float                             presentedFrameMs = 0.0f;
+    uint64_t                          presentedFrames = 0;
+    float                             gameCpuMs = 0.0f;   // its update and render, no GPU wait
+    float                             gpuFrameMs = 0.0f;  // the Vulkan passes; not MetalFX
     std::span<gfx::PassTiming const>  passTimings;
-    gfx::RenderGraph                 *graph = nullptr; // its switches and last frame's numbers
+    gfx::RenderGraph                 *graph = nullptr;    // its switches and last frame's numbers
     float                             transientMb = 0.0f; // frame-local images, sharing memory
     // what they would take without sharing
     float transientUnsharedMb = 0.0f;
@@ -54,16 +59,19 @@ struct DevModeState
 class DevUI
 {
     SDL_Window             *d_window;
-    float                   d_scale = 1.0f; // the display's content scale (e.g. 2 at 200%)
+    float                   d_scale = 1.0f;       // the display's content scale (e.g. 2 at 200%)
     VkFormat                d_colorFormat;
     HardwareMonitor         d_hardware;
     std::array<float, 120>  d_frameTimes{};
+    size_t                  d_frameTimeCount = 0; // filled entries, for the average
     size_t                  d_frameTimeCursor = 0;
+    bool                    d_presentedTiming = false;
+    uint64_t                d_presentedFrames = 0;
     bool                    d_hasFrame = false;
     bool                    d_visible = false;
     bool                    d_fpsVisible = false;
     bool                    d_crosshairVisible = false;
-    std::string             d_notice;       // shown briefly at the top of the screen
+    std::string             d_notice;             // shown briefly at the top of the screen
     float                   d_noticeSeconds = 0.0f;
 
     public:

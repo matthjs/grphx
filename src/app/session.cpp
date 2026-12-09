@@ -13,6 +13,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <future>
@@ -21,6 +22,12 @@
 #include <optional>
 #include <string>
 #include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <ctime>
+#endif
 
 namespace grphx
 {
@@ -276,6 +283,29 @@ std::filesystem::path screenshotPath()
         "screenshots/grphx_{:%Y%m%d_%H%M%S}.png", std::chrono::floor<std::chrono::seconds>(now));
 }
 
+// The process's CPU time over all threads. Wall-clock time spent waiting (a blocking submit or
+// present) is not work and does not count.
+double processCpuSeconds()
+{
+#if defined(_WIN32)
+    FILETIME creation{};
+    FILETIME exit{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (not GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
+        return 0.0;
+    auto const ticks = [](FILETIME const &time)
+    { return (static_cast<uint64_t>(time.dwHighDateTime) << 32u) | time.dwLowDateTime; };
+    constexpr double kSecondsPerTick = 1e-7;
+    return static_cast<double>(ticks(kernel) + ticks(user)) * kSecondsPerTick;
+#else
+    timespec stamp{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &stamp) != 0)
+        return 0.0;
+    return static_cast<double>(stamp.tv_sec) + static_cast<double>(stamp.tv_nsec) * 1e-9;
+#endif
+}
+
 } // namespace
 
 void CpuProfile::start()
@@ -338,6 +368,7 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
             ? ""
             : kControlsHint}
 {
+    d_previousCpuSeconds = processCpuSeconds();
     gfx::RenderGraphOptions &graphOptions = d_renderer.graph().options();
     if (options.asyncCompute)
         graphOptions.asyncCompute = *options.asyncCompute and d_renderer.graph().hasAsyncQueue();
@@ -711,8 +742,15 @@ void Session::render(FrameTime const &time)
             d_renderer.requestShaderReload();
     }
 
-    d_devState.frameMs = static_cast<float>(time.seconds) * 1000.0f;
+    // Measured frame time, not the paced step, which can claim refreshes the GPU misses.
+    d_devState.frameMs = static_cast<float>(time.rawSeconds) * 1000.0f;
+    double const cpuSeconds = processCpuSeconds();
+    d_devState.gameCpuMs = static_cast<float>((cpuSeconds - d_previousCpuSeconds) * 1000.0);
+    d_previousCpuSeconds = cpuSeconds;
     d_devState.gpuFrameMs = d_renderer.gpuFrameMs();
+    d_devState.presentedTiming = d_renderer.presentTiming();
+    d_devState.presentedFrameMs = d_renderer.presentedFrameMs();
+    d_devState.presentedFrames = d_renderer.presentedFrames();
     d_devState.passTimings = d_renderer.passTimings();
     d_devState.graph = &d_renderer.graph();
     d_devState.transientMb = static_cast<float>(d_renderer.transientMemory()) / 1048576.0f;
