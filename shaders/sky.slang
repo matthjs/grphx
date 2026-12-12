@@ -27,6 +27,12 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 }
 
 [shader("fragment")]
+float4 reflectionMain(VSOut input) : SV_Target0
+{
+    return shade(input).color;
+}
+
+[shader("fragment")]
 SceneOutput fragmentMain(VSOut input)
 {
     SceneOutput output = shade(input);
@@ -36,7 +42,7 @@ SceneOutput fragmentMain(VSOut input)
     float4 world = mul(scene.invViewProj, float4(input.ndc, 0.5, 1.0));
     float3 direction = (world.xyz / world.w - scene.cameraPos.xyz) * sign(world.w);
     float4 previous = mul(scene.previousViewProj, float4(direction, 0.0));
-    output.motion.xy = motionVector(float4(input.ndc - scene.jitter.xy, 0.0, 1.0), previous);
+    output.motion.xy = motionVector(scene, input.position.xy, previous.xyw);
     return output;
 }
 

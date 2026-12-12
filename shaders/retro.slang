@@ -107,9 +107,16 @@ public RetroLight retroLight(
 
 // One pixel: the (texture or vertex) colour modulated by the interpolated light, then fog.
 // Takes and returns linear light, like the rest of the renderer.
-public float3 retroShade(SceneData scene, float3 albedo, float3 diffuse, float3 specular, float fog)
+// `emission`: GL_EMISSION, a colour added before the clamp (gamma space).
+public float3 retroShade(
+    SceneData scene,
+    float3 albedo,
+    float3 diffuse,
+    float3 specular,
+    float fog,
+    float3 emission = float3(0.0))
 {
-    float3 color = saturate(toGamma(albedo) * diffuse + specular);
+    float3 color = saturate(toGamma(albedo) * diffuse + specular + emission);
     return fromGamma(lerp(retroFogColor(scene), color, fog));
 }
 

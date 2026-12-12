@@ -56,6 +56,8 @@ class TransientMemory
 
         // Off: every image gets memory of its own. Takes effect at the next create().
         void setEnabled(bool enabled) { d_enabled = enabled; }
+        // The first graph with aliasing enabled is discarded after learning lifetimes.
+        bool planning() const { return d_enabled and not d_learned; }
         bool enabled() const { return d_enabled; }
         VkDeviceSize size() const { return d_size; }
         VkDeviceSize separateSize() const { return d_separate; }

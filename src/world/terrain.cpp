@@ -36,7 +36,8 @@ Terrain::Terrain(TerrainSettings const &settings) :
 
     uint32_t const n = settings.samples;
     float const half = halfSize();
-    d_origin = {-half, 0.0f, -half};
+    glm::vec3 const center = settings.center;
+    d_origin = {center.x - half, 0.0f, center.z - half}; // heights hold center.y
     d_heights.resize(static_cast<size_t>(n) * n);
 
     // Every height is independent: rows are spread over the CPU cores.
@@ -48,8 +49,9 @@ Terrain::Terrain(TerrainSettings const &settings) :
             {
                 for (uint32_t x = 0; x < n; ++x)
                 {
-                    float const wx = d_origin.x + static_cast<float>(x) * settings.spacing;
-                    float const wz = d_origin.z + static_cast<float>(z) * settings.spacing;
+                    // From the middle: the shape doesn't depend on where the terrain lies.
+                    float const wx = static_cast<float>(x) * settings.spacing - half;
+                    float const wz = static_cast<float>(z) * settings.spacing - half;
 
                     // Broad rolling hills plus a little small-scale variation.
                     float const hills =
@@ -74,7 +76,7 @@ Terrain::Terrain(TerrainSettings const &settings) :
                         settings.rimHeight;
 
                     d_heights[static_cast<size_t>(z) * n + x] =
-                        teaHill + (hills + detail) * surroundings + rim;
+                        center.y + teaHill + (hills + detail) * surroundings + rim;
                 }
             }
         });
@@ -97,7 +99,7 @@ float Terrain::shoreRadius(PerlinNoise const &noise, glm::vec2 offset) const
 // above the surface.
 void Terrain::carveLake(PerlinNoise const &noise)
 {
-    glm::vec2 const center = d_settings.lakeCenter;
+    glm::vec2 const center = lakeCenter();
     float lowest = std::numeric_limits<float>::max();
     constexpr size_t kAngles = 180;
     for (size_t idx = 0; idx != kAngles; ++idx)
@@ -137,6 +139,11 @@ void Terrain::carveLake(PerlinNoise const &noise)
             height = smoothMin(height, target, 0.8f);
         }
     }
+}
+
+glm::vec2 Terrain::lakeCenter() const
+{
+    return glm::vec2(d_settings.center.x, d_settings.center.z) + d_settings.lakeCenter;
 }
 
 float Terrain::halfSize() const

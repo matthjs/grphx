@@ -16,6 +16,9 @@ struct Material
     float clearcoatRoughness = 0.05f;
     float sheen = 0.0f;     // velvet-like rim light from fibres (0 = none)
     float sheenRoughness = 0.5f;
+    // Light given off in the surface's colour (cd/m^2 for white). Sunlit white is about 30000;
+    // well above that glows and blooms in daylight, far less is enough at night.
+    float emission = 0.0f;
 };
 
 // Builds simple procedural meshes, mostly with flat (faceted) shading: a stylized low-poly look.
@@ -55,6 +58,10 @@ class MeshBuilder
         void smoothSphere(glm::vec3 center, float radius, size_t segments, glm::vec3 color);
 
         std::vector<glm::vec3> positions() const; // for building collision shapes
+        size_t vertexCount() const { return d_data.vertices.size(); }
+        // Moves the vertices from `firstVertex` on by `model` (a rotation and translation): shapes
+        // built around the origin, then placed.
+        void place(size_t firstVertex, glm::mat4 const &model);
 
     private:
         gfx::Vertex vertex(glm::vec3 position, glm::vec3 normal, glm::vec3 color) const;

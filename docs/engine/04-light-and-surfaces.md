@@ -103,7 +103,7 @@ close to $|g|$ (**importance sampling**) reduces variance. grphx uses this only 
 
 | Part | Approximation |
 | --- | --- |
-| $L_e$ | Only the sun and sky emit. |
+| $L_e$ | The sun and sky, and emissive surfaces (below). |
 | Sun | Effectively a delta light: the integral collapses to $f_r\,E_{sun}\,(\mathbf{n}\cdot\mathbf{l})\cdot\text{shadow}$. |
 | Sky, diffuse | Precomputed irradiance, 9 spherical-harmonic coefficients (ch. 5). |
 | Sky, specular | Split-sum approximation (ch. 5). |
@@ -211,6 +211,14 @@ Optional layers:
 
 Each layer attenuates those below it by the energy it reflects.
 
+**Emission** is the $L_e$ term: `Material::emission` is a luminance in cd/m² (nits), stored per
+vertex as colour × luminance and added to the reflected light, dimmed by fog like it. It sits
+with the sunlight, not the sky light, so ambient occlusion leaves it alone. Emissive surfaces
+light nothing else; their glow comes from bloom (ch. 9) wherever they are much brighter than the
+exposure. For scale, white paper in full sun is about 30000 cd/m²: neon at 10000 looks dim by
+day and glows at night, while 160000 blooms even in daylight. Retro shading has no HDR, so there
+an emissive surface is fully bright in its own colour (`GL_EMISSION`).
+
 ## 4.7 White furnace test
 
 An energy-conserving white material under uniform white illumination reflects exactly 1 and becomes
@@ -243,6 +251,7 @@ normal's screen-space variance (Tokuyoshi and Kaplanyan; `antiAliasedRoughness`)
 3. Diffuse sky: SH irradiance at $\mathbf{n}$ × diffuse reflectance.
 4. Specular sky (PBR): prefiltered sky at $\mathbf{r}$ × BRDF table.
 5. Height fog.
-6. Write sun and sky terms to separate targets.
+6. Emission, added to the sun term.
+7. Write sun and sky terms to separate targets.
 
 Shading models implement `IShadingModel` (`direct()`, `ambient()`) in `shading.slang` (ch. 10).

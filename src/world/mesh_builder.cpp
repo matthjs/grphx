@@ -197,7 +197,20 @@ gfx::Vertex MeshBuilder::vertex(glm::vec3 position, glm::vec3 normal, glm::vec3 
             d_material.clearcoat,
             d_material.clearcoatRoughness,
             d_material.sheen,
-            d_material.sheenRoughness)};
+            d_material.sheenRoughness),
+        glm::vec4(color * d_material.emission, 0.0f)};
+}
+
+void MeshBuilder::place(size_t firstVertex, glm::mat4 const &model)
+{
+    for (size_t idx = firstVertex; idx != d_data.vertices.size(); ++idx)
+    {
+        gfx::Vertex &vertex = d_data.vertices[idx];
+        glm::vec3 const position = model * glm::vec4(glm::vec3(vertex.position), 1.0f);
+        glm::vec3 const normal = model * glm::vec4(glm::vec3(vertex.normal), 0.0f);
+        vertex.position = glm::vec4(position, vertex.position.w);           // w: metallic
+        vertex.normal = glm::vec4(glm::normalize(normal), vertex.normal.w); // w: roughness
+    }
 }
 
 std::vector<glm::vec3> MeshBuilder::positions() const

@@ -67,20 +67,21 @@ public struct SceneData
     public float4 lake;            // xy: centre (x, z), z: half the side of its square
     // Motion vectors for TAA (taa.slang). viewProj above includes the frame's sub-pixel jitter;
     // these don't, so that motion is only what really moved.
-    public float4x4 viewProjNoJitter;
+    public float4 pixelToNdc; // xy scale and zw offset remove jitter from fragment positions
     public float4x4 previousViewProj; // last frame's camera, without jitter
     public float4 previousCamera;     // xyz: last frame's camera position, w: last frame's time
     public float4 previousPlayer;     // last frame's `player`
     public float4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
 };
 
-// Screen-space motion since last frame, in UV units (current minus previous), from a point's
-// clip positions without jitter. TAA finds a pixel's history at uv - motion.
-public float2 motionVector(float4 current, float4 previous)
+// SV_Position already gives the current pixel. Removing jitter here saves a matrix
+// multiply and an interpolated clip position per vertex. Reflections discard motion.
+public float2 motionVector(SceneData scene, float2 pixel, float3 previous)
 {
-    if (previous.w <= 0.0) // behind last frame's camera: no meaningful history
+    if (previous.z <= 0.0) // previous clip w: behind last frame's camera
         return float2(0.0);
-    return (current.xy / current.w - previous.xy / previous.w) * 0.5;
+    float2 current = pixel * scene.pixelToNdc.xy + scene.pixelToNdc.zw;
+    return (current - previous.xy / previous.z) * 0.5;
 }
 
 // Is this point within the lake's square, where the ground below the water level is lake bed?
@@ -96,6 +97,7 @@ public struct Vertex
     public float4 normal;   // w: roughness
     public float4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
     public float4 surface;  // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
+    public float4 emission; // rgb: light the surface gives off (cd/m^2), a: unused
 };
 
 // A draw's object-to-world transform, this frame and the last (matches DrawTransforms in

@@ -23,8 +23,11 @@ clipped. The trick is to make the mirror plane the camera's near plane:
   the plane while x and y stay untouched. The scale $a$ is chosen so depth stays non-negative over
   the whole frustum (grphx adapts this to infinite reverse-Z).
 
-Both reuse the normal scene shaders with a mirrored `SceneData`. The water reflection is rendered
-at half resolution with a mip chain, so rough water can read a blurred version.
+Both use a mirrored `SceneData` and share the main view's lighting functions. Reflection
+entry points write a single colour attachment. They skip the previous pose, motion vectors
+and separate indirect lighting outputs. The mirror discards depth after drawing. The water
+reflection keeps depth for ray hits and uses a half-resolution colour image with a mip chain
+so rough water can read a blurred version.
 
 ## 8.2 FFT ocean waves (`waves.slang`, `wave_simulation.*`)
 

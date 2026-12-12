@@ -50,7 +50,6 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0; // displaced
-    float4 currentClip : POSITION1;  // without jitter, for the motion vector
     float4 previousClip : POSITION2; // the same point through last frame's camera
     float2 gridPos : TEXCOORD0;  // still-water position (x, z): where the waves are looked up
     float depth : TEXCOORD1;     // still-water depth above the lake bed (m)
@@ -120,7 +119,6 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     output.position = mul(scene.viewProj, float4(output.worldPos, 1.0));
     // Only the camera's motion: last frame's waves are gone (the wave textures hold this
     // frame's). TAA's neighbourhood clipping takes care of the waves' own movement.
-    output.currentClip = mul(scene.viewProjNoJitter, float4(output.worldPos, 1.0));
     output.previousClip = mul(scene.previousViewProj, float4(output.worldPos, 1.0));
     output.gridPos = xz;
     output.depth = depth;
@@ -351,7 +349,8 @@ SurfaceOutput fragmentMain(VSOut input)
 {
     SurfaceOutput output;
     output.color = shade(input);
-    output.motion = float4(motionVector(input.currentClip, input.previousClip), -1.0, -1.0);
+    output.motion = float4(
+        motionVector(push.scene[0], input.position.xy, input.previousClip.xyw), -1.0, -1.0);
     return output;
 }
 

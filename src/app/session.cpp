@@ -4,6 +4,7 @@
 #include "anim/vrm.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
+#include "core/smoothing.hpp"
 
 #include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
@@ -54,6 +55,7 @@ constexpr char const *kControlsHint =
 
 constexpr float kGunInterval = 0.2f; // seconds between balls while firing
 constexpr float kGunSpeed = 30.0f;   // m/s
+constexpr float kSunEase = 0.35f;    // 1/s: a level's sun moves to its new place over seconds
 
 // Fires a ball through the middle of the screen. It starts on the camera's line of sight just
 // past the player (so the player doesn't block it), or just in front of a free camera.
@@ -379,8 +381,8 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
     log::info("Startup: {:.1f} ms", static_cast<double>(SDL_GetTicksNS() - d_startTicks) * 1e-6);
 
     // --- Game world ---
-    d_renderer.setGrassField(d_world.grassField());
-    d_renderer.setLake(d_world.lake());
+    d_world.applyScenery(d_renderer);
+    d_sceneryLevel = d_world.level();
     d_player.tuning().softTissue = options.softTissue;
     d_player.tuning().garments = options.garments;
     if (options.simpleAnimation)
@@ -428,8 +430,6 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
     }
     if (options.cameraDistance)
         d_playerCamera.setDistance(*options.cameraDistance);
-    if (options.cameraYaw)
-        d_playerCamera.turn(*options.cameraYaw - d_playerCamera.yawDegrees());
     if (options.cameraPitch)
         d_playerCamera.setPitch(*options.cameraPitch);
     if (options.cameraPan)
@@ -512,6 +512,13 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
 
     if (options.level != Level::Meadow)
         travel(options.level);
+    if (options.checkpoint)
+    {
+        d_world.reachCheckpoints(static_cast<size_t>(*options.checkpoint));
+        restart();
+    }
+    if (options.cameraYaw)
+        d_playerCamera.turn(*options.cameraYaw - d_playerCamera.yawDegrees());
 }
 
 Session::~Session()
@@ -721,8 +728,8 @@ void Session::update(double fixedSeconds)
     d_cpuProfile.stop(CpuProfile::Physics);
     d_player.animate(step);
     d_cpuProfile.stop(CpuProfile::Animation);
-    if (d_player.position().y < d_world.fallLimit())
-        respawn();
+    if (d_world.fellOff(d_player.position()))
+        restart(); // from the last checkpoint reached
     if (std::optional<char const *> const checkpoint = d_world.reachCheckpoint(d_player.position()))
         d_devUI.notify(*checkpoint);
 }
@@ -851,8 +858,23 @@ void Session::prepareDraws(FrameTime const &time)
     d_lastFrame = d_options.frameLimit and time.frame + 1 >= *d_options.frameLimit;
 }
 
+void Session::syncScenery(float dt)
+{
+    std::optional<SunPosition> const sun = d_world.sun();
+    if (d_sceneryLevel != d_world.level())
+    {
+        d_world.applyScenery(d_renderer);
+        d_sceneryLevel = d_world.level();
+        if (sun)
+            d_sunElevation = sun->elevation; // arrive with the sun already in place
+    }
+    if (sun)
+        d_sunElevation = glm::mix(d_sunElevation, sun->elevation, smoothingFactor(kSunEase, dt));
+}
+
 void Session::drawFrame(FrameTime const &time)
 {
+    syncScenery(static_cast<float>(std::min(time.seconds, 1.0 / 20.0)));
     VkExtent2D const extent = windowPixelSize(d_window);
     float const aspect =
         static_cast<float>(extent.width) / static_cast<float>(std::max(1u, extent.height));
@@ -862,13 +884,27 @@ void Session::drawFrame(FrameTime const &time)
     frameInput.cameraPosition = d_view.position;
     frameInput.time = static_cast<float>(time.gameSeconds);
     frameInput.windowExtent = extent;
-    // The meadow's grass and lake are not part of the other levels, and nothing hides the feet
-    // or reflects the body in a contact sheet.
+    // Grass and water need a level with terrain, and nothing hides the feet or reflects the
+    // body in a contact sheet. A level may also set the sun (Cloudbreak's sets as you climb) and
+    // bring its own clouds (Cloudbreak's are a sea of clouds to climb through).
     gfx::RenderSettings levelSettings = d_settings;
-    if (d_world.level() != Level::Meadow or d_contactSheet)
+    if (not d_world.hasTerrain() or d_contactSheet)
     {
         levelSettings.grass = false;
         levelSettings.water = false;
+    }
+    if (std::optional<SunPosition> const sun = d_world.sun(); sun and not d_contactSheet)
+    {
+        levelSettings.sunAzimuthDegrees = sun->azimuth;
+        levelSettings.sunElevationDegrees = d_sunElevation;
+    }
+    if (std::optional<CloudLayer> const clouds = d_world.clouds(); clouds and not d_contactSheet)
+    {
+        levelSettings.cloudAltitude = clouds->altitude;
+        levelSettings.cloudThickness = clouds->thickness;
+        levelSettings.cloudScale = clouds->scale;
+        levelSettings.cloudCoverage = clouds->coverage;
+        levelSettings.cloudDensity = clouds->density;
     }
     frameInput.settings = &levelSettings;
     frameInput.draws = d_draws;
@@ -876,8 +912,11 @@ void Session::drawFrame(FrameTime const &time)
     frameInput.player = glm::vec4(d_player.position(), 1.2f); // grass bends within 1.2 m
     // The player first (a capsule from the feet up), then the balls.
     d_waterBodies.clear();
-    d_waterBodies.push_back({d_player.position(), 1.8f, 0.3f});
-    d_world.collectWaterBodies(d_waterBodies);
+    if (levelSettings.water)
+    {
+        d_waterBodies.push_back({d_player.position(), 1.8f, 0.3f});
+        d_world.collectWaterBodies(d_waterBodies);
+    }
     frameInput.waterBodies = d_waterBodies;
     frameInput.overlay = [this](VkCommandBuffer cmd) { d_devUI.record(cmd); };
     if (d_screenshotRequested)
@@ -1095,6 +1134,8 @@ void Session::respawn()
 void Session::restart()
 {
     d_player.teleport(d_world.restartPoint());
+    if (d_world.level() == Level::Cloudbreak)
+        d_playerCamera.turn(d_world.restartYaw() - d_playerCamera.yawDegrees());
     d_world.resetDynamicObjects();
     d_playerCamera.dropIn(kDropIn);
 }

@@ -3,12 +3,14 @@
 #include "gfx/mesh.hpp"
 #include "gfx/renderer.hpp"
 #include "physics/physics.hpp"
+#include "world/course_layout.hpp"
 #include "world/level.hpp"
 #include "world/mesh_builder.hpp"
 #include "world/terrain.hpp"
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <optional>
 #include <random>
 #include <vector>
@@ -22,8 +24,8 @@ namespace grphx
 {
 
 // The levels: the meadow (rolling hills, a few rocks, a tea table on a hilltop and balls to kick
-// around) and the parkour arena far beside it. Builds both the render meshes and the physics
-// bodies.
+// around), the parkour arena far beside it and the Cloudbreak course in a valley of its own.
+// Builds the render meshes and the physics bodies.
 class World
 {
     struct StaticInstance
@@ -33,12 +35,13 @@ class World
         Level       level = Level::Meadow;
     };
 
-    // A pad on the course: standing on it makes falling off start over from there.
-    struct Checkpoint
+    // A mirror's glass (Renderer::setMirror), in the level it stands in.
+    struct Mirror
     {
-        glm::vec3   min{0.0f}; // the space above the pad
-        glm::vec3   max{0.0f};
-        char const *name = "";
+        gfx::MeshId glass;
+        glm::vec3   center{0.0f};
+        glm::vec2   halfSize{0.0f};
+        Level       level = Level::Meadow;
     };
 
     struct DynamicInstance
@@ -49,19 +52,24 @@ class World
         glm::quat   spawnRotation;
     };
 
-    Physics                      &d_physics;
-    Terrain                       d_terrain;
-    glm::vec3                     d_spawn{0.0f};
-    glm::vec3                     d_landmark{0.0f};
-    glm::vec3                     d_testBed{0.0f};
-    glm::vec3                     d_parkour{0.0f};  // where the wall-running course starts
-    glm::vec3                     d_arenaSpawn{0.0f};
-    std::vector<Checkpoint>       d_checkpoints;    // in course order
-    size_t                        d_checkpoint = 0; // 1 + the last one reached, 0 for none
-    Level                         d_level = Level::Meadow;
-    std::vector<gfx::MeshId>      d_terrainChunks;
-    std::vector<StaticInstance>   d_statics;
-    std::vector<DynamicInstance>  d_dynamics;
+    Physics      &d_physics;
+    Terrain       d_terrain;
+    Terrain       d_cloudbreakTerrain; // the valley around the Cloudbreak course
+    CourseLayout  d_cloudbreak;        // without its pieces, once built
+    glm::vec3     d_spawn{0.0f};
+    glm::vec3     d_landmark{0.0f};
+    glm::vec3     d_testBed{0.0f};
+    glm::vec3     d_parkour{0.0f};     // where the wall-running course starts
+    glm::vec3     d_arenaSpawn{0.0f};
+    // Per level, in course order: standing on one makes falling off start over from there.
+    std::array<std::vector<CourseCheckpoint>, kLevels.size()> d_checkpoints;
+    size_t                       d_checkpoint = 0; // in the current level: 1 + the last reached
+    Level                        d_level = Level::Meadow;
+    std::vector<gfx::MeshId>     d_terrainChunks;
+    std::vector<gfx::MeshId>     d_cloudbreakChunks;
+    std::vector<Mirror>          d_mirrors;
+    std::vector<StaticInstance>  d_statics;
+    std::vector<DynamicInstance> d_dynamics;
     // The ball gun's balls: the same balls, created when fired and reused oldest first.
     static constexpr size_t  kMaxShots = 24;
     JPH::ShapeRefC           d_ballShape;
@@ -87,23 +95,33 @@ class World
         glm::vec3 spawnPoint() const;
         // Where respawning on request (R) goes: the last checkpoint reached, else the spawn point.
         glm::vec3 restartPoint() const;
+        float restartYaw() const;
         // Reaching a checkpoint further along the course makes it the restart point. Returns its
         // name when one is reached.
         std::optional<char const *> reachCheckpoint(glm::vec3 position);
         // Back to the start of the course.
         void clearCheckpoint() { d_checkpoint = 0; }
+        // As if the first `count` checkpoints of the current level were reached (for testing).
+        void reachCheckpoints(size_t count);
         Level level() const { return d_level; }
-        // Below this height the player has fallen out of the current level.
-        float fallLimit() const;
+        // Whether the player at `position` has fallen off the current level (or its course).
+        bool fellOff(glm::vec3 position) const;
         // Only the current level is drawn; the others stay in the physics world, far away.
         void setLevel(Level level);
+        // Gives the renderer the current level's grass, lake and mirror.
+        void applyScenery(gfx::Renderer &renderer) const;
+        // Whether the current level has terrain (and with it grass and a lake).
+        bool hasTerrain() const { return levelTerrain() != nullptr; }
+        // Where the current level puts the sun, if it decides that.
+        std::optional<SunPosition> sun() const;
+        // The current level's own cloud layer, if it has one.
+        std::optional<CloudLayer> clouds() const;
         glm::vec3 landmark() const { return d_landmark; }
         // Where the material test bed stands (spheres for judging the shading).
         glm::vec3 testBed() const { return d_testBed; }
         // The start of the wall-running course, facing along it (+z).
         glm::vec3 parkour() const { return d_parkour; }
-        // Where grass grows.
-        gfx::GrassField grassField() const;
+        // The current level's lake (the meadow's in levels without one).
         gfx::Lake lake() const;
         // The dynamic objects, as shapes that make ripples (appended, in a fixed order).
         void collectWaterBodies(std::vector<gfx::WaterBody> &out) const;
@@ -111,6 +129,15 @@ class World
         void applyWaterForces(float deltaSeconds);
 
     private:
+        // The current level's terrain, if it has one.
+        Terrain const *levelTerrain() const;
+        std::vector<CourseCheckpoint> const &checkpoints() const;
+        // Uploads a terrain's mesh in chunks and adds its heightfield to the physics world.
+        std::vector<gfx::MeshId> addTerrain(gfx::Renderer &renderer, Terrain const &terrain);
+        // Turns a course's pieces into one mesh per zone and their physics bodies.
+        void addCourse(gfx::Renderer &renderer, CourseLayout const &layout, Level level);
+        // A mirror's glass, facing -z, centred on `center`.
+        void addMirror(gfx::Renderer &renderer, glm::vec3 center, glm::vec2 halfSize, Level level);
         void buildRocks(gfx::Renderer &renderer, uint32_t seed);
         void buildMirror(gfx::Renderer &renderer);
         void buildTeaParty(gfx::Renderer &renderer);

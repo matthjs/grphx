@@ -86,10 +86,17 @@ std::vector<uint8_t> generateCloudNoise(uint32_t size)
                         size_t const texel = ((z * size + y) * size + x) * 4;
                         texels[texel + 0] = toByte(billows(position, 4, 0));
                         texels[texel + 1] = toByte(billows(position, 8, 10));
-                        texels[texel + 2] = toByte(billows(position, 16, 20));
-                        texels[texel + 3] = 255;
                     }
         });
+    // After all workers finish, pair each slice with its successor for one filtered fetch.
+    size_t const stride = static_cast<size_t>(size) * size * 4;
+    for (size_t texel = 0; texel < texels.size(); texel += 4)
+    {
+        size_t const next =
+            texel + stride < texels.size() ? texel + stride : texel + stride - texels.size();
+        texels[texel + 2] = texels[next];
+        texels[texel + 3] = texels[next + 1];
+    }
     return texels;
 }
 

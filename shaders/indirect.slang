@@ -32,12 +32,9 @@ static const int kTileSize = int(kGroupSize / 2) + 2;
 groupshared float4 aoTile[kTileSize * kTileSize];
 groupshared float depthTile[kTileSize * kTileSize];
 
-float4 upsampleAo(int2 pixel, int2 tileOrigin, int2 maxTap)
+float4 upsampleAo(int2 pixel, int2 tileOrigin, int2 maxTap, float center)
 {
     float4 open = float4(0.0, 0.0, 0.0, 1.0);
-    float center = gTextures[push.depth].Load(int3(pixel, 0)).r;
-    if (center <= 0.0)
-        return open;
 
     int2 origin = min(pixel / 2, maxTap);
     float4 sum = float4(0.0);
@@ -84,11 +81,16 @@ void computeMain(
 
     if (id.x >= push.width || id.y >= push.height)
         return;
+    // The sky already holds its final colour and alpha. All lanes must reach the tile
+    // barrier above before any can leave.
+    float depth = gTextures[push.depth].Load(int3(id.xy, 0)).r;
+    if (depth <= 0.0)
+        return;
     float4 diffuse = gTextures[push.diffuse].Load(int3(id.xy, 0));
     float4 specular = gTextures[push.specular].Load(int3(id.xy, 0));
     float4 ao = float4(0.0, 0.0, 0.0, 1.0); // rgb: bounce light, a: visibility
     if (push.aoEnabled != 0)
-        ao = upsampleAo(int2(id.xy), tileOrigin, maxTap);
+        ao = upsampleAo(int2(id.xy), tileOrigin, maxTap, depth);
     float3 sky = diffuse.rgb * ao.a + specular.rgb * specularOcclusion(diffuse.a, ao.a, specular.a);
     if (push.bounce > 0.0)
         sky += gTextures[push.reflectance].Load(int3(id.xy, 0)).rgb * ao.rgb * push.bounce;

@@ -12,6 +12,7 @@ enum class Level
 {
     Meadow,
     Parkour,
+    Cloudbreak,
 };
 
 struct LevelInfo
@@ -21,9 +22,10 @@ struct LevelInfo
     char const *description;
 };
 
-inline constexpr std::array<LevelInfo, 2> kLevels{{
+inline constexpr std::array<LevelInfo, 3> kLevels{{
     {Level::Meadow, "Meadow", "Rolling hills, a lake and a tea table"},
     {Level::Parkour, "Parkour arena", "A course of blocks that tests every move"},
+    {Level::Cloudbreak, "Cloudbreak", "From a lakeshore to a neon summit as the sun sets"},
 }};
 
 inline LevelInfo const &levelInfo(Level level)

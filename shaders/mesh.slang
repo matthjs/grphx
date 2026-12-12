@@ -17,18 +17,38 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
-    float4 currentClip : POSITION1;  // without jitter, for the motion vector
-    float4 previousClip : POSITION2; // where this point was last frame
     float3 normal : NORMAL0;
     float4 color : COLOR0;
     float2 material : TEXCOORD0; // x: roughness, y: metallic
     float4 layers : TEXCOORD1;   // clearcoat and sheen, see Vertex::surface
+    float3 emission : COLOR3;    // cd/m^2, see Vertex::emission
     float3 retroDiffuse : COLOR1;  // Retro shading: Gouraud lighting (retro.slang)
     float4 retroSpecular : COLOR2; // rgb: specular, a: fog
 };
 
+// Only the main view needs the previous pose. In reflections the compiler can drop it.
+struct MotionVertex
+{
+    VSOut surface;
+    float3 previousClip : POSITION2;
+};
+
 [shader("vertex")]
-VSOut vertexMain(uint vertexId : SV_VertexID)
+MotionVertex vertexMain(uint vertexId : SV_VertexID)
+{
+    MotionVertex result;
+    result.surface = buildVertex(vertexId, result.previousClip);
+    return result;
+}
+
+[shader("vertex")]
+VSOut reflectionVertex(uint vertexId : SV_VertexID)
+{
+    float3 unused;
+    return buildVertex(vertexId, unused);
+}
+
+VSOut buildVertex(uint vertexId, out float3 previousClip)
 {
     Vertex v = push.vertices[vertexId];
     SceneData scene = push.scene[0];
@@ -39,12 +59,12 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     VSOut output;
     output.position = mul(scene.viewProj, world);
     output.worldPos = world.xyz;
-    output.currentClip = mul(scene.viewProjNoJitter, world);
-    output.previousClip = mul(scene.previousViewProj, previous);
+    previousClip = mul(scene.previousViewProj, previous).xyw;
     output.normal = mul(transforms.model, float4(v.normal.xyz, 0.0)).xyz;
     output.color = v.color;
     output.material = float2(v.normal.w, v.position.w);
     output.layers = v.surface;
+    output.emission = v.emission.rgb;
     output.retroDiffuse = float3(0.0);
     output.retroSpecular = float4(0.0);
     if (retroFrame(scene))
@@ -67,10 +87,16 @@ float2 mirrorUv(SceneData scene, float2 uv)
 }
 
 [shader("fragment")]
-SceneOutput fragmentMain(VSOut input)
+float4 reflectionMain(VSOut input) : SV_Target0
 {
-    SceneOutput output = shade(input);
-    output.motion.xy = motionVector(input.currentClip, input.previousClip);
+    return shade(input).color;
+}
+
+[shader("fragment")]
+SceneOutput fragmentMain(MotionVertex input)
+{
+    SceneOutput output = shade(input.surface);
+    output.motion.xy = motionVector(push.scene[0], input.surface.position.xy, input.previousClip);
     return output;
 }
 
@@ -107,10 +133,25 @@ SceneOutput shade(VSOut input)
         roughness = lerp(roughness, 0.4, wet);
     }
     if (retroFrame(scene))
+    {
+        // No HDR to glow with: a glowing surface is fully bright in its own colour.
+        float3 emission = any(input.emission > 0.0) ? toGamma(albedo) : float3(0.0);
         return unlitOutput(retroShade(
-            scene, albedo, input.retroDiffuse, input.retroSpecular.rgb, input.retroSpecular.a));
+            scene,
+            albedo,
+            input.retroDiffuse,
+            input.retroSpecular.rgb,
+            input.retroSpecular.a,
+            emission));
+    }
     Surface surface = {
-        albedo, input.normal, input.worldPos, roughness, input.material.y, input.layers};
+        albedo,
+        input.normal,
+        input.worldPos,
+        roughness,
+        input.material.y,
+        input.layers,
+        input.emission};
     return shadeSurface(scene, surface, scene.shadingStyle);
 }
 

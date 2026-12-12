@@ -30,6 +30,12 @@ counter update that is safe when thousands of threads do it at once, so each get
 atomic counter is the `instanceCount` of an **indirect draw command** in GPU memory;
 `vkCmdDrawIndirect` reads it on the GPU, so the count never goes back to the CPU.
 
+The dispatch covers a square, but the output buffer only needs space for the ring. In cell
+units, expand the outer radius by two and shrink the inner radius by two, clamping it to zero.
+Every cell containing an accepted root fits entirely inside this enlarged ring because its
+diagonal is shorter than two. Rounding the area up bounds the blade count even when every
+blade is visible. At default density the two frame slots use 46.0 MiB instead of 63.7 MiB.
+
 The same thread also works out everything about the blade that is the same for all its corners:
 height, lean, wind and player push (for this frame and the last, see 7.3), meadow colour, terrain
 normal and whether it flowers. It writes them into the list entry (48 bytes per blade). Doing this
@@ -55,9 +61,11 @@ The vertex shader places each corner twice, bent by this frame's offset and by l
 difference is the blade's motion vector for TAA.
 
 On Apple GPUs, which sort triangles into screen tiles before shading, every vertex's outputs are
-written to memory and read back. So grass keeps them small: clip positions as x, y, w and only the
-normal's x and z (its y is positive). Retro shading lights grass per pixel instead of per vertex; the
-normal is constant over a blade, so this looks the same.
+written to memory and read back. Grass passes only the previous clip position's x, y and w and
+one packed terrain normal, constant across the blade. The fragment shader recovers the current
+position from the pixel centre (ch. 12). It scales the normal's horizontal components by the
+stem weight before recovering its positive y from unit length. Retro shading lights grass per pixel.
+The normal stays constant across a blade.
 
 ## 7.4 Shading
 
@@ -66,4 +74,6 @@ individual blades. Diffuse is wrapped, $(\mathbf{n}\cdot\mathbf{l} + 0.3)/1.3$, 
 term $(-\mathbf{v}\cdot\mathbf{l})^4$ towards the tips. Colour comes from the shared meadow colour
 field, darkened at the roots.
 
-The lake reflection reuses the culled list, skipping the two nearest rings.
+The lake reflection reuses the two outer rings. For rings used only by the main view, a
+second culling test bounds each curved blade between its root and bent tip, expanded by its
+maximum width. It skips flower heads and shared rings so a second camera can still see them.

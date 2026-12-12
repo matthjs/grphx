@@ -85,10 +85,22 @@ The surface colour is blended towards the sky colour in the view direction by *f
 Raymarched through a slab at 1.4–3.2 km, at half resolution with 40 steps (24 in the water
 reflection, where the blur hides them).
 
+Cloudbreak compresses the layer to 24 m. Noise periods and light steps shrink in proportion,
+and extinction increases by the inverse factor to preserve optical depth. Rays can enter from
+either side or start inside. Within 400 m below the layer and anywhere above that threshold,
+`overlayMain` reconstructs each visible surface from reverse-Z depth and stops the march there.
+A surface beyond the layer reuses the half-resolution cloud image. Only surfaces inside
+the layer need a second march, with fewer samples for short paths. The overlay multiplies the surface
+colour by transmittance and adds the scattered light. Sky pixels skip this pass because the sky
+already includes the half-resolution clouds.
+
 **Density.** Large-scale noise (15 km period) thresholded by *coverage*, times a height profile
 (flat base, rounded top), eroded by smaller noise, scrolled by wind. The noise is a 64³ tileable
 inverted-Worley texture (`gfx/cloud_noise.cpp`; Worley = distance to the nearest random feature
-point, giving blobby cells).
+point, giving blobby cells). Each RGBA texel holds the shape and erosion fields in RG and
+the next slice's values in BA. One bilinear fetch and a blend along z give a trilinear sample.
+The last slice wraps to the first. The sky triangle draws at reverse-Z zero after geometry so
+covered pixels can skip sky shading.
 
 **Lighting per step:**
 

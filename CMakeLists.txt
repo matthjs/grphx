@@ -131,6 +131,7 @@ add_executable(grphx
     src/anim/motion_check.cpp
     src/anim/motion_matching.cpp
     src/anim/retarget.cpp
+    src/world/cloudbreak_course.cpp
     src/world/mesh_builder.cpp
     src/world/perlin_noise.cpp
     src/world/terrain.cpp

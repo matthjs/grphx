@@ -12,7 +12,9 @@ input → Player::update → World::applyWaterForces → Physics::step → Playe
 
 **Frame pacing.** With vsync, frames are displayed for whole refresh intervals $T$, but CPU
 wake-up times jitter. `FramePacer` rounds the step to a multiple of $T$ and carries the rounding
-error into the next frame, which removes judder.
+error into the next frame. The camera, fixed-step accumulator and interpolated positions use
+this same clock. The correction stays within one refresh interval even if the display runs
+faster than its reported rate.
 
 **FPS and frame time** (F1/F2) come from the display's presentation timestamps
 (`VK_GOOGLE_display_timing`, where the driver reports them), so they measure shown frames. Without
@@ -39,11 +41,28 @@ h = h_{\text{tea hill}} + \big(18\cdot\text{fBm}_4(\mathbf{x}/260) + 0.4\cdot\te
 
 The same heights feed rendering, physics, grass and water.
 
-**Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow and a
-parkour arena. Both are built at startup in one physics world, the arena 600 m east and 150 m up,
-so travelling is a teleport, not a reload. Only the current level's objects are drawn, and the
-meadow's grass and lake are off elsewhere. The arena is a course of plain blocks, one colour per
-move: 0.6 m steps (jumps), 3/5/7 m platform gaps (running and sprinting jumps), a 3 m block
+**Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow, a
+parkour arena and Cloudbreak. All are built at startup in one physics world, the arena 600 m east
+and 150 m up, Cloudbreak in its own valley 1600 m north, so travelling is a teleport, not a reload.
+Only the current level's objects are drawn. A level with terrain gives the renderer its grass, lake
+and mirror when you arrive (`World::applyScenery`); the arena has neither grass nor water. Falling
+off restarts from the last checkpoint reached.
+
+**Cloudbreak** (`world/cloudbreak_course.*`) is a course in five zones, each built around one move
+set and one rendering technique: stepping stones and a ruined wall to run along across a lake
+(grass, waves, ripples), a marble hall with pits, wall-run walls, a slatted roof and a tall mirror
+(planar reflection, clearcoat, ambient occlusion, velvet banners), a foundry of beams, copper and
+brass tiers and a chrome shaft over glowing molten metal (metals, emission), floating sky stairs
+with a wall-run chain, and a neon summit with a slide to the finish. Four wall-jump shafts
+climb 34 m through the clouds between the stairs and the summit. The bridge, summit and finish
+all sit above the cloud tops. The sun sets as
+you climb: each checkpoint lowers it, eased over a few seconds (`World::sun`), from afternoon at
+the lake to sunset at the summit, where the neon (emissive surfaces, ch. 4) glows. Glowing strips
+mark the route: cyan along walls to run on, amber along ledges to catch. Past the hall, landing on
+the valley floor counts as falling off. The course is built as data (`CourseLayout`: boxes and
+cylinders, one mesh per zone), and its jumps reuse the arena's tested distances.
+
+The arena is a course of plain blocks, one colour per move: 0.6 m steps (jumps), 3/5/7 m platform gaps (running and sprinting jumps), a 3 m block
 (vault or double jump), an 18 m gap beside a wall (wall run), a shaft climbed by wall jumps, a
 15° ramp down (slide), a lane of 1 m boxes, pillars over the void, a two-tier climbing wall
 (ledges), two walls (wall run, wall jump across, wall run), and a 10 m slide to the finish. Off

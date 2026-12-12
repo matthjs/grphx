@@ -50,6 +50,10 @@ let the LLVM installer add it; on macOS, link Homebrew's `clangd` into a directo
 build/windows-debug/grphx.exe
 ```
 
+Use `--level cloudbreak` to climb from the lake through the clouds. Add `--checkpoint 4` to
+start at the foot of the cloud tower, `--checkpoint 5` for the bridge above the clouds, or
+`--checkpoint 6` for the neon summit. The other levels are `meadow` (default) and `parkour`.
+
 Shaders in `shaders/` hot-reload when you save them while the game is running.
 
 Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`, `--frames <n>`, `--capture <file.png>`;

@@ -44,7 +44,7 @@ struct GrassPush
     float4 bareArea;  // center x, center z, half size x, half size z
     float4 flowers;   // x: share of blades that flower
     uint levels;      // max-height pyramid levels (level 0 is the heightmap)
-    uint cullTerrain; // 1: test the terrain horizon before keeping a blade
+    uint mainViewOnly; // 0: the water reflection also consumes this ring
 };
 [[vk::push_constant]] ConstantBuffer<GrassPush> push;
 
@@ -52,9 +52,7 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
-    float3 currentClip : POSITION1;  // x, y, w without jitter, for the motion vector
-    float3 previousClip : POSITION2; // x, y, w of where this point of the blade was last frame
-    float2 normal : NORMAL0;         // x and z of the normal (its y is positive)
+    nointerpolation uint normal : NORMAL0; // the packed terrain normal is constant per blade
     float3 color : COLOR0;
     float2 shape : TEXCOORD0;        // x: 0 at the root, 1 at the tip; y: 1 on flower heads
 };
@@ -114,6 +112,12 @@ uint levelSide(uint base, uint level)
 
 uint levelOffset(uint base, uint level)
 {
+    // Power-of-two heightfields lose three quarters of their texels at each level.
+    if ((base & (base - 1)) == 0)
+    {
+        uint side = base >> level;
+        return (base * base - side * side) / 3u * 4u;
+    }
     uint offset = 0;
     for (uint idx = 0; idx < level; ++idx)
     {
@@ -121,17 +125,6 @@ uint levelOffset(uint base, uint level)
         offset += side * side;
     }
     return offset;
-}
-
-float terrainMax(uint level, float2 xz)
-{
-    uint base = uint(push.terrain.w);
-    uint side = levelSide(base, level);
-    float cellSize = push.terrain.z * float(1u << level);
-    float2 grid = (xz - push.terrain.xy) / cellSize;
-    int2 at = clamp(int2(floor(grid)), int2(0), int2(side) - 1);
-    uint offset = levelOffset(base, level);
-    return push.heights[offset + uint(at.y) * side + uint(at.x)];
 }
 
 // True when terrain rises above the line of sight from the camera to the blade's top. The ray
@@ -180,7 +173,8 @@ bool terrainOccluded(float3 root, SceneData scene)
 
         float lineNow = lerp(eye.y, target.y, saturate(t / distance));
         float lineExit = lerp(eye.y, target.y, saturate(tExit / distance));
-        if (terrainMax(level, p) < min(lineNow, lineExit) - kBias)
+        uint index = levelOffset(uint(push.terrain.w), level) + uint(cell.y) * side + uint(cell.x);
+        if (push.heights[index] < min(lineNow, lineExit) - kBias)
         {
             t = tExit;
             if (level + 1 < levels)
@@ -205,6 +199,19 @@ void bladeCorner(uint vertexId, uint segments, out uint level, out float side)
 {
     level = min(vertexId / 2, segments);
     side = vertexId == 2 * segments ? 0.0 : ((vertexId & 1) != 0 ? 1.0 : -1.0);
+}
+
+// A bent blade stays between the root and its horizontal tip displacement. Bound the
+// entire quadratic curve, including its width, before submitting any of its vertices.
+bool outsideView(Blade blade, float4x4 viewProj)
+{
+    float3 span = float3(blade.bend.x, 1.0, blade.bend.y) * blade.height;
+    float3 extent = abs(span) * 0.5;
+    extent.xz += push.blade.x * 0.625 + 0.001;
+    float4 center = mul(viewProj, float4(blade.root + span * 0.5, 1.0));
+    float maxW = center.w + dot(abs(viewProj[3].xyz), extent);
+    float2 reach = float2(dot(abs(viewProj[0].xyz), extent), dot(abs(viewProj[1].xyz), extent));
+    return any(abs(center.xy) > maxW + reach);
 }
 
 // Tests one grid cell: is there a blade, is it inside this ring and inside the camera's view?
@@ -244,12 +251,18 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     float margin = rootClip.w * 1.1 + 0.8;
     if (rootClip.w < -1.0 || abs(rootClip.x) > margin || abs(rootClip.y) > margin)
         return; // outside the camera's view
-    if (push.cullTerrain != 0 && terrainOccluded(root, scene))
+    if (push.mainViewOnly != 0 && uint(push.blade.z) >= 4 && terrainOccluded(root, scene))
         return; // behind a hill
+
+    Blade blade = makeBlade(root, seed, ringScale, scene);
+    // Flowers have a wider head. Shared rings must also cover the reflected camera.
+    if (push.mainViewOnly != 0 && (blade.color & 0x80000000u) == 0 &&
+        outsideView(blade, scene.viewProj))
+        return;
 
     uint slot;
     InterlockedAdd(push.command[0].instanceCount, 1u, slot);
-    push.blades[slot] = makeBlade(root, seed, ringScale, scene);
+    push.blades[slot] = blade;
 }
 
 // How far the wind and the player bend a blade's tip at `time`, on top of its own lean.
@@ -328,9 +341,9 @@ float3 upwardNormal(float2 xz)
     return float3(xz.x, sqrt(saturate(1.0 - dot(xz, xz))), xz.y);
 }
 
-float3 unpackNormal(uint bits)
+float2 normalXZ(uint bits)
 {
-    return upwardNormal(float2(int2(int(bits << 16) >> 16, int(bits) >> 16)) / 32767.0);
+    return float2(int2(int(bits << 16) >> 16, int(bits) >> 16)) / 32767.0;
 }
 
 // One corner of a blade, bent by `bend`: where it is, how far up the blade, on a flower head?
@@ -398,8 +411,29 @@ BladeVertex bladeVertex(Blade blade, uint vertexId, float2 bend, float3 cameraPo
     return result;
 }
 
+// Only the main view needs the previous pose. In reflections the compiler can drop it.
+struct MotionVertex
+{
+    VSOut surface;
+    float3 previousClip : POSITION2;
+};
+
 [shader("vertex")]
-VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+MotionVertex vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    MotionVertex result;
+    result.surface = buildVertex(vertexId, instanceId, result.previousClip);
+    return result;
+}
+
+[shader("vertex")]
+VSOut reflectionVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    float3 unused;
+    return buildVertex(vertexId, instanceId, unused);
+}
+
+VSOut buildVertex(uint vertexId, uint instanceId, out float3 previousClip)
 {
     SceneData scene = push.scene[0];
     Blade blade = push.blades[instanceId];
@@ -418,7 +452,6 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     tip = lerp(tip, tip * 1.45 + float3(0.04, 0.05, 0.02), saturate(blade.gust) * t);
     float3 rootColor = tip * float3(0.42, 0.48, 0.52);
     output.color = lerp(rootColor, tip, pow(t, 0.8));
-    float3 normal = unpackNormal(blade.normal);
     if (now.flower)
     {
         float3 colors[4] = {
@@ -429,35 +462,39 @@ VSOut vertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
         };
         uint pick = random(seed, 9) < 0.4 ? 0 : 1 + uint(random(seed, 10) * 2.99);
         output.color = lerp(colors[pick], meadow, 0.2) * 0.8;
-        normal = float3(0.0, 1.0, 0.0);
     }
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
-    output.currentClip = mul(scene.viewProjNoJitter, float4(position, 1.0)).xyw;
-    output.previousClip = mul(scene.previousViewProj, float4(before.position, 1.0)).xyw;
+    previousClip = mul(scene.previousViewProj, float4(before.position, 1.0)).xyw;
     output.worldPos = position;
-    output.normal = normal.xz;
+    output.normal = blade.normal;
     output.shape = float2(t, flower);
     return output;
 }
 
 [shader("fragment")]
-SceneOutput fragmentMain(VSOut input)
+float4 reflectionMain(VSOut input) : SV_Target0
 {
-    SceneOutput output = shade(input);
+    return shade(input).color;
+}
+
+[shader("fragment")]
+SceneOutput fragmentMain(MotionVertex input)
+{
+    SceneOutput output = shade(input.surface);
     // Blades keep the normal AO rebuilds from depth: their shading normals lean towards the sky.
-    float4 current = float4(input.currentClip.xy, 0.0, input.currentClip.z);
-    float4 previous = float4(input.previousClip.xy, 0.0, input.previousClip.z);
-    output.motion = float4(motionVector(current, previous), kNoNormal, kNoNormal);
+    float2 motion = motionVector(push.scene[0], input.surface.position.xy, input.previousClip);
+    output.motion = float4(motion, kNoNormal, kNoNormal);
     return output;
 }
 
 SceneOutput shade(VSOut input)
 {
     SceneData scene = push.scene[0];
-    float3 n = upwardNormal(input.normal); // the terrain's below the blade, up on flower heads
     float height = input.shape.x;
     float flower = input.shape.y;
+    // Flower heads point up. Their existing blend weight also interpolates the normal.
+    float3 n = upwardNormal(normalXZ(input.normal) * (1.0 - flower));
     if (retroFrame(scene)) // lit like the ground below it, without highlights
     {
         RetroLight light = retroLight(scene, input.worldPos, n, float3(0.0), 1.0);

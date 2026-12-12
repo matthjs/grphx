@@ -33,8 +33,10 @@ the upscaling factor (output width / render width), so that each output pixel st
 (NVIDIA's and Apple's guidance).
 
 Only the main camera jitters. The shadow cascades and the planar reflections don't (a jittered
-shadow map would make shadows shimmer). `SceneData` carries both matrices: `viewProj` with the
-jitter, for rasterising, and `viewProjNoJitter`, for motion vectors.
+shadow map would make shadows shimmer). The rasterizer applies the jittered `viewProj` matrix.
+The fragment shader uses `SceneData.pixelToNdc` to scale the pixel centre into normalized device
+coordinates and subtract jitter. This saves the second projection and the interpolated current
+clip position on every mesh, blade and water vertex.
 
 ## 12.2 Motion vectors (the scene pass's fifth target)
 

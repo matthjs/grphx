@@ -133,12 +133,13 @@ struct RenderSettings
     float fogHeightFalloff = 0.03f; // larger: fog hugs the valleys more
 
     // Volumetric clouds
-    float cloudCoverage = 0.45f;    // 0 = clear sky, 1 = overcast
-    float cloudAltitude = 1400.0f;  // metres, cloud base
+    float cloudCoverage = 0.45f; // 0 = clear sky, 1 = overcast
+    float cloudAltitude = 1400.0f; // metres, cloud base
     float cloudThickness = 1800.0f; // metres
     float cloudDensity = 1.0f;
     float cloudSpeed = 1.0f;
-    float cloudShadows = 0.6f;      // how dark cloud shadows on the ground are (0 = off)
+    float cloudScale = 1.0f; // < 1: a miniature of the sky (a low cloud sea to climb through)
+    float cloudShadows = 0.6f; // how dark cloud shadows on the ground are (0 = off)
 
     // Shadows: cascaded shadow maps from the sun
     bool        shadows = true;

@@ -41,8 +41,6 @@ struct VSOut
 {
     float4 position : SV_Position;
     float3 worldPos : POSITION0;
-    float4 currentClip : POSITION1;  // without jitter, for the motion vector
-    float4 previousClip : POSITION2; // where this point was last frame
     float3 normal : NORMAL0;
     float4 color : COLOR0;
     float2 uv : TEXCOORD0;
@@ -151,8 +149,29 @@ float4x4 skinMatrix(float4x4 *joints, SkinnedVertex v)
         + joints[v.joints.z] * v.weights.z + joints[v.joints.w] * v.weights.w;
 }
 
+// Only the main view needs the previous pose. In reflections the compiler can drop it.
+struct MotionVertex
+{
+    VSOut surface;
+    float3 previousClip : POSITION2;
+};
+
 [shader("vertex")]
-VSOut vertexMain(uint vertexId : SV_VertexID)
+MotionVertex vertexMain(uint vertexId : SV_VertexID)
+{
+    MotionVertex result;
+    result.surface = buildVertex(vertexId, result.previousClip);
+    return result;
+}
+
+[shader("vertex")]
+VSOut reflectionVertex(uint vertexId : SV_VertexID)
+{
+    float3 unused;
+    return buildVertex(vertexId, unused);
+}
+
+VSOut buildVertex(uint vertexId, out float3 previousClip)
 {
     SkinnedVertex v = loadVertex(vertexId);
     SceneData scene = push.scene[0];
@@ -174,9 +193,7 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
     VSOut output;
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
-    output.currentClip = mul(scene.viewProjNoJitter, worldPos);
-    output.previousClip =
-        mul(scene.previousViewProj, previousWorld);
+    previousClip = mul(scene.previousViewProj, previousWorld).xyw;
     float3 normal = v.normal + v.blinkNormal * transforms.expression.x;
     output.normal = mul(world, float4(normal, 0.0)).xyz;
     output.color = v.color;
@@ -201,10 +218,16 @@ VSOut vertexMain(uint vertexId : SV_VertexID)
 }
 
 [shader("fragment")]
-SceneOutput fragmentMain(VSOut input)
+float4 reflectionMain(VSOut input) : SV_Target0
 {
-    SceneOutput output = shade(input);
-    output.motion.xy = motionVector(input.currentClip, input.previousClip);
+    return shade(input).color;
+}
+
+[shader("fragment")]
+SceneOutput fragmentMain(MotionVertex input)
+{
+    SceneOutput output = shade(input.surface);
+    output.motion.xy = motionVector(push.scene[0], input.surface.position.xy, input.previousClip);
     return output;
 }
 
@@ -227,7 +250,8 @@ SceneOutput shade(VSOut input)
     float3 normal = input.normal;
     if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
         normal = -normal;
-    Surface surface = {albedo.rgb, normal, input.worldPos, kCharacterRoughness, 0.0, float4(0.0)};
+    Surface surface = {
+        albedo.rgb, normal, input.worldPos, kCharacterRoughness, 0.0, float4(0.0), float3(0.0)};
     return shadeSurface(scene, surface, scene.characterShadingStyle);
 }
 

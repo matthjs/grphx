@@ -53,12 +53,14 @@ struct AppOptions
     // Characters show the body regions their garments bind to (paintGarmentBindings).
     bool showBindings = false;
     // Start next to the landmark (tea table) instead of the spawn point.
-    bool       startAtLandmark = false;
-    bool       startAtMirror = false;
-    bool       startAtTestBed = false;
-    bool       startAtLake = false;
-    bool       startAtParkour = false;
-    Level      level = Level::Meadow; // the level to start in
+    bool  startAtLandmark = false;
+    bool  startAtMirror = false;
+    bool  startAtTestBed = false;
+    bool  startAtLake = false;
+    bool  startAtParkour = false;
+    Level level = Level::Meadow; // the level to start in
+    std::optional<uint64_t>
+        checkpoint; // start at this checkpoint of the level's course (1 = first)
     bool       vsync = true;
     WindowMode windowMode = WindowMode::Windowed;
     // Initial player camera distance (0 = first person).

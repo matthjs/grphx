@@ -229,7 +229,9 @@ available as a switch.
 same time can share memory (*aliasing*): the mirror's targets are dead before the scene pass, the
 indirect-light targets after it. The graph reports which images a frame keeps alive together;
 `TransientMemory` places the images in one allocation (first fit, largest first) so that those
-never overlap. Until a frame has shown the lifetimes, nothing is shared. When a frame shows two
+never overlap. Until a frame has shown the lifetimes, nothing is shared. The initial planning graph
+includes water and reflections even when off screen. This keeps the first view of the lake or
+mirror from forcing a render target rebuild. Only visible passes execute. When a frame shows two
 sharing images alive together (e.g. the AO debug view keeps AO until present), the images are
 placed again before that frame runs. An image's first write waits for the images it overlaps, and
 starts from the `UNDEFINED` layout so the driver resets what it keeps per image (such as
@@ -240,9 +242,9 @@ measurable GPU cost.
 ![Memory shared between frame-local images](images/memory-aliasing.svg)
 
 *The shared memory over one frame (2418 × 1360). Each box is an image: as wide as it lives, as
-tall as it is big. Boxes at the same height use the same memory at different times. The reflections'
-unused outputs, the HDR image and bloom all use the bottom 35 MB; the scene copy reuses the indirect
-diffuse target once the indirect-light pass is done.*
+tall as it is big. Boxes at the same height use the same memory at different times. This example predates
+the single-colour reflection pipelines, which removed the unused outputs. The scene copy
+can still reuse the indirect diffuse target once the indirect-light pass is done.*
 
 Because a frame may be declared twice (when images are placed again), declaring a pass must not
 change renderer state; only recording it may.

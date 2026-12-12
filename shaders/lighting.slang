@@ -134,6 +134,7 @@ public struct Surface
     public float roughness; // PBR only, see shading.slang
     public float metallic;
     public float4 layers;   // PBR only: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
+    public float3 emission; // light given off (cd/m^2), added to the reflected light
 };
 
 static const int kFurnaceView = 6; // DebugView::Furnace
@@ -256,12 +257,18 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
 
     input.clearcoat = surface.layers.x;
     input.clearcoatRoughness = antiAliasedRoughness(n, surface.layers.y);
-    float3 coatTable = brdfTable(scene, nv, input.clearcoatRoughness);
-    input.clearcoatAlbedo = (0.04 * coatTable.x + coatTable.y) * input.clearcoat;
+    input.clearcoatAlbedo = 0.0;
+    if (input.clearcoat > 0.0)
+    {
+        float3 coatTable = brdfTable(scene, nv, input.clearcoatRoughness);
+        input.clearcoatAlbedo = (0.04 * coatTable.x + coatTable.y) * input.clearcoat;
+    }
     // Sheen takes the base colour, lightened: fibres scatter their own colour, but brighter.
     input.sheenColor = surface.layers.z * sqrt(input.albedo);
     input.sheenRoughness = max(surface.layers.w, 0.05);
-    input.sheenAlbedo = brdfTable(scene, nv, input.sheenRoughness).z;
+    input.sheenAlbedo = 0.0;
+    if (surface.layers.z > 0.0)
+        input.sheenAlbedo = brdfTable(scene, nv, input.sheenRoughness).z;
 
     if (furnace)
         return unlitOutput(furnaceReflectance(input, style));
@@ -269,6 +276,7 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     float fog = fogAmount(scene, worldPos);
     LitSurface lit;
     lit.direct = lerp(sunLight(scene) * shadow * reflectedSun(style, input), fogColor(scene, worldPos), fog);
+    lit.direct += surface.emission * (1.0 - fog); // not ambient light: occlusion leaves it alone
     lit.reflectance = reflectedSky(style, input) * (1.0 - fog);
     lit.diffuse = ambientLight(scene, n) * lit.reflectance;
     lit.specular = float3(0.0);

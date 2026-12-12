@@ -135,6 +135,10 @@ truncated pyramid, the **view frustum**. Each plane is $(\mathbf{a}, b)$ with
 $\mathbf{a}\cdot\mathbf{p} + b$ the signed distance (positive inside); the planes are rows of $VP$
 combined (Gribb and Hartmann). An object with **bounding sphere** $(\mathbf{c}, \rho)$ (a sphere
 enclosing it) is skipped if $\mathbf{a}\cdot\mathbf{c} + b < -\rho$ for some plane (`frustumPlanes`,
-`sphereVisible` in `renderer.cpp`).
+`sphereVisible` in `renderer.cpp`). For mesh draws, the renderer transforms the bounding box
+once per frame and shares it across camera, reflection and shadow passes. A box with world-space
+half extents $\mathbf{h}$ has support radius $|\mathbf{a}|\cdot\mathbf{h}$ along the plane
+normal. This gives a tighter test for terrain chunks and long walls. Animated meshes retain
+extra room around their bind pose.
 
 How the CPU hands all this to the GPU through Vulkan is chapter 3.

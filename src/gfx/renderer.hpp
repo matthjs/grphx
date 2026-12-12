@@ -128,6 +128,10 @@ class Renderer
         VkPipeline    skinned = VK_NULL_HANDLE;
         VkPipeline    skinnedWireframe = VK_NULL_HANDLE;
         VkPipeline    grass = VK_NULL_HANDLE;
+        VkPipeline    reflectedSky = VK_NULL_HANDLE;
+        VkPipeline    reflectedMesh = VK_NULL_HANDLE;
+        VkPipeline    reflectedSkinned = VK_NULL_HANDLE;
+        VkPipeline    reflectedGrass = VK_NULL_HANDLE;
         VkPipeline    grassCulling = VK_NULL_HANDLE;
         VkPipeline    shadowMesh = VK_NULL_HANDLE;
         VkPipeline    shadowSkinned = VK_NULL_HANDLE;
@@ -143,6 +147,7 @@ class Renderer
         VkPipeline    clouds = VK_NULL_HANDLE;
         VkPipeline    cloudShadow = VK_NULL_HANDLE;
         VkPipeline    cloudEnvironment = VK_NULL_HANDLE;
+        VkPipeline    cloudOverlay = VK_NULL_HANDLE;
         VkPipeline    environmentCapture = VK_NULL_HANDLE;
         VkPipeline    environmentPrefilter = VK_NULL_HANDLE;
         VkPipeline    skyIrradiance = VK_NULL_HANDLE;
@@ -155,29 +160,28 @@ class Renderer
         WavePipelines waves;
     };
 
-    // Where a planar reflection is rendered. The scene shaders write five colour outputs; a
-    // reflection keeps only the first and discards the others (its shaders put all light
-    // there, and it needs no motion vectors).
+    // Reflections combine all lighting in one colour target and need no motion history.
     struct ReflectionTargets
     {
-        Image                color; // with a mip chain if blurred for rough surfaces
-        VkImageView          colorTarget = VK_NULL_HANDLE; // its mip 0, rendered into
-        std::array<Image, 4> discard; // the last for the motion vectors
-        Image                depth;
+        Image       color;                        // with a mip chain if blurred for rough surfaces
+        VkImageView colorTarget = VK_NULL_HANDLE; // its mip 0, rendered into
+        Image       depth;
     };
 
     // A planar reflection's images as the render graph knows them this frame.
     struct ReflectionHandles
     {
-        ImageHandle                color;
-        std::array<ImageHandle, 4> discard;
-        ImageHandle                depth;
+        ImageHandle color;
+        ImageHandle depth;
     };
 
     // This frame's images and buffers as the render graph knows them. Handles of what doesn't
     // take part this frame stay invalid; passes ignore those.
     struct FrameResources
     {
+        bool                       mirrorPass = false;
+        bool                       waterPass = false;
+        bool                       waterReflectionPass = false;
         ImageHandle                transmittance;
         ImageHandle                skyView;
         ImageHandle                clouds;
@@ -212,6 +216,12 @@ class Renderer
         BufferHandle               capture;
     };
 
+    struct DrawBounds
+    {
+        glm::vec3 center;
+        glm::vec3 halfSize;
+    };
+
     struct GpuMesh
     {
         Buffer      vertices; // skinned: PackedSkinnedVertex (gfx/vertex_packing.hpp)
@@ -220,7 +230,8 @@ class Renderer
         VkIndexType indexType = VK_INDEX_TYPE_UINT32; // 16-bit where the vertices allow
         uint32_t    indexCount = 0;
         bool        skinned = false;
-        glm::vec3   boundsCenter{0.0f}; // bounding sphere in mesh space
+        glm::vec3   boundsCenter{0.0f}; // in mesh space
+        glm::vec3   boundsHalfSize{0.0f};
         float       boundsRadius = 0.0f;
     };
 
@@ -322,6 +333,7 @@ class Renderer
     glm::vec4                              d_previousCamera{0.0f};
     glm::vec4                              d_previousPlayer{0.0f};
     bool                                   d_hasPrevious = false;
+    std::vector<DrawBounds>                d_drawBounds;
     std::unordered_map<uint64_t, DrawItem> d_previousDraws;
     std::vector<glm::mat4>                 d_previousJoints;
 
@@ -515,7 +527,7 @@ class Renderer
         FrameResources
         importResources(Frame const &frame, RenderSettings const &settings, uint32_t imageIndex);
         ReflectionHandles importReflection(
-            std::array<char const *, 6> const &names, ReflectionTargets const &targets);
+            std::array<char const *, 2> const &names, ReflectionTargets const &targets);
         ImageHandle importTransient(char const *name, Image const &image, bool storage);
         void readSceneInputs(
             RenderGraph::PassBuilder &pass,
@@ -544,7 +556,7 @@ class Renderer
         void recordWater(VkCommandBuffer cmd, Frame const &frame);
         void recordSceneCopy(VkCommandBuffer cmd);
         void addReflectionTargets(
-            std::array<char const *, 6> const &names,
+            std::array<char const *, 2> const &names,
             ReflectionTargets &targets,
             VkExtent2D extent,
             uint32_t mips);
@@ -571,7 +583,7 @@ class Renderer
             VkCommandBuffer cmd,
             Frame const &frame,
             RenderSettings const &settings,
-            size_t firstRing = 0);
+            bool reflection);
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd, RenderSettings const &settings);
@@ -593,6 +605,9 @@ class Renderer
         void recordEnvironment(VkCommandBuffer cmd, Frame const &frame);
         void recordAtmosphere(VkCommandBuffer cmd, Frame const &frame, bool rebuildTransmittance);
         void recordClouds(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
+        // Clouds in front of geometry, over the lit scene; only near a low cloud layer.
+        void
+        recordCloudOverlay(VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBrdfLut(VkCommandBuffer cmd);
         void recordPresentPass(VkCommandBuffer cmd, FrameInput const &input, uint32_t imageIndex);
         void recordCapture(VkCommandBuffer cmd, uint32_t imageIndex);

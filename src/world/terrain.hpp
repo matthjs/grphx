@@ -22,14 +22,15 @@ struct TerrainSettings
     float     teaHillHeight = 16.0f; // the hill in the middle, with the tea table on top
     float     teaHillRadius = 40.0f; // how far its slopes reach
     float     teaHillPlateau = 7.0f; // radius of its flat top
-    glm::vec2 lakeCenter{-30.0f, 85.0f}; // a lake in the meadow north of the tea hill (x, z)
+    glm::vec3 center{0.0f}; // world position of the middle (and of height 0)
+    glm::vec2 lakeCenter{-30.0f, 85.0f}; // from the middle: north of the tea hill (x, z)
     float     lakeRadius = 24.0f; // average; the shore wanders in and out around it
     float     lakeDepth = 3.0f; // metres below the surface in the middle
     uint32_t  seed = 1337;
 };
 
-// Heightmap terrain centred on the origin, with a lake carved into it. The same height samples
-// feed the mesh and the physics heightfield.
+// Heightmap terrain around `TerrainSettings::center`, with a lake carved into it. The same height
+// samples feed the mesh and the physics heightfield.
 class Terrain
 {
     TerrainSettings    d_settings;
@@ -52,7 +53,7 @@ class Terrain
         glm::vec3 origin() const { return d_origin; } // world position of sample (0, 0)
         float halfSize() const;
         float waterLevel() const { return d_waterLevel; } // height of the lake's still surface
-        glm::vec2 lakeCenter() const { return d_settings.lakeCenter; }
+        glm::vec2 lakeCenter() const;                     // world x, z
         // Half the side of a square around the lake centre that holds all of its water.
         float lakeHalfSize() const { return d_settings.lakeRadius * 1.3f; }
 

@@ -30,7 +30,9 @@ class FramePacer
             double const owed = rawSeconds + d_error;
             double const paced = std::max(1.0, std::round(owed / refreshSeconds)) * refreshSeconds;
             d_error = std::clamp(owed - paced, -refreshSeconds, refreshSeconds);
-            return paced;
+            // A variable-refresh display can run faster than its reported refresh rate.
+            // Carry at most one interval of debt so simulation never gains time indefinitely.
+            return owed - d_error;
         }
 };
 
@@ -76,7 +78,9 @@ void GameLoop::run()
         // Keep elapsed time across short frames. Catch up at most a few steps per frame: when
         // steps cost more than they simulate, catching up fully would make every frame longer
         // than the last. Fall behind (slow motion) instead.
-        double const owed = d_fixedStep ? d_fixedSeconds : std::min(rawSeconds, 0.25);
+        // Interpolate movement on the same clock as the camera and scene. Using wake-up
+        // time here made the player jitter even when every frame hit its refresh interval.
+        double const owed = std::min(seconds, 0.25);
         accumulator = std::min(accumulator + owed, d_maxCatchUp);
         while (accumulator >= d_fixedSeconds)
         {

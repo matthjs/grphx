@@ -18,6 +18,7 @@ struct Vertex
     glm::vec4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
     // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness.
     glm::vec4 surface{0.0f};
+    glm::vec4 emission{0.0f}; // rgb: light the surface gives off (cd/m^2), a: unused
 };
 
 // A vertex's offsets (bind space) for one kind of soft tissue's size, per unit of growth from the
