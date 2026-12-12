@@ -174,6 +174,7 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
 
     d_previousPosition = position();
     d_ledgeCooldown = std::max(0.0f, d_ledgeCooldown - dt);
+    d_redirect = std::max(0.0f, d_redirect - dt);
     if (updateLedge(input, wish, dt))
         return;
     d_character->UpdateGroundVelocity();
@@ -463,6 +464,7 @@ glm::vec3 Player::jumpVelocity(
         velocity = {horizontal.x, d_tuning.wallJumpSpeed, horizontal.z};
         d_usedWall = d_wallNormal;
         d_wallGrace = 0.0f;
+        d_redirect = d_tuning.air.redirectTime;
         d_wallRunning = false;
         d_jumpBuffered = 0.0f;
         d_flightPhase = 0.08f;
@@ -476,6 +478,7 @@ glm::vec3 Player::jumpVelocity(
             horizontal = glm::normalize(wish) * std::max(speed, glm::length(desired));
         velocity = {horizontal.x, d_tuning.doubleJumpSpeed, horizontal.z};
         --d_airJumpsLeft;
+        d_redirect = d_tuning.air.redirectTime;
         d_jumpBuffered = 0.0f;
         d_flightPhase = 0.08f;
         d_jumpRising = true;
@@ -666,13 +669,40 @@ glm::vec3 Player::slideVelocity(
 
 glm::vec3 Player::airVelocity(glm::vec3 horizontal, glm::vec3 desired, float dt) const
 {
-    // Steer towards the input, but never slow down below the current speed: jumps keep momentum.
-    float const speed = glm::length(horizontal);
-    if (glm::length(desired) < 0.1f)
+    // Momentum first: turning keeps the speed, pushing forwards only speeds up to the running
+    // speed, and only a deliberate pull backwards brakes.
+    AirControl const &air = d_tuning.air;
+    float const desiredSpeed = glm::length(desired);
+    if (desiredSpeed < 0.1f)
         return horizontal;
-    glm::vec3 const steered = horizontal + glm::normalize(desired) * d_tuning.airControl * dt;
-    float const limit = std::max(speed, glm::length(desired));
-    return glm::length(steered) > limit ? glm::normalize(steered) * limit : steered;
+    glm::vec3 const direction = desired / desiredSpeed;
+    float const speed = glm::length(horizontal);
+    if (speed < 0.5f) // nearly still: no direction to turn, push towards the input
+    {
+        glm::vec3 const pushed = horizontal + direction * air.acceleration * dt;
+        float const limit = std::max(speed, desiredSpeed);
+        return glm::length(pushed) > limit ? glm::normalize(pushed) * limit : pushed;
+    }
+    glm::vec3 const heading = horizontal / speed;
+    float const alignment = glm::dot(heading, direction);
+    if (alignment < std::cos(glm::radians(air.brakeAngle)))
+        return heading * std::max(0.0f, speed - air.brake * dt);
+
+    // Turn at an angular rate, at least as quickly as a sideways push of `acceleration` would.
+    float const sprint = d_tuning.sprintSpeed;
+    float const falloff = std::pow(sprint / std::max(speed, sprint), air.turnFalloff);
+    float const boost = d_redirect > 0.0f ? air.redirectTurn : 1.0f;
+    float const rate =
+        std::max(glm::radians(air.turnRate) * falloff * boost, air.acceleration / speed);
+    float const step = std::min(std::acos(std::clamp(alignment, -1.0f, 1.0f)), rate * dt);
+    glm::vec3 const side = direction - heading * alignment;
+    float const sideLength = glm::length(side);
+    glm::vec3 const turned = sideLength > 1e-5f
+        ? heading * std::cos(step) + side / sideLength * std::sin(step)
+        : heading;
+
+    float const gain = air.acceleration * dt * std::max(0.0f, glm::dot(turned, direction));
+    return turned * (speed < desiredSpeed ? std::min(desiredSpeed, speed + gain) : speed);
 }
 
 void Player::animate(float dt)

@@ -45,6 +45,25 @@ struct AnimationMethods
     bool operator==(AnimationMethods const &) const = default;
 };
 
+// Steering in the air, split by where the input points relative to the velocity: sideways turns
+// without losing speed, forwards speeds up to the running speed, backwards brakes.
+// `upgraded` is the stronger set, for an air control upgrade.
+struct AirControl
+{
+    float turnRate = 360.0f;    // degrees per second at sprint speed
+    float turnFalloff = 0.25f;  // 0: as fast at any speed; 1: turning slows in step with speed
+    float acceleration = 45.0f; // towards the running speed (m/s^2); never beyond it
+    float brake = 35.0f;        // pulling back (m/s^2)
+    float brakeAngle = 120.0f;  // degrees from the velocity where input starts to brake
+    float redirectTime = 0.15f; // after a double jump or wall jump: turning is stronger
+    float redirectTurn = 2.0f;  // how much stronger
+
+    static AirControl upgraded()
+    {
+        return {.turnRate = 720.0f, .turnFalloff = 0.1f, .acceleration = 70.0f, .brake = 60.0f};
+    }
+};
+
 // Gameplay feel. All of it is tweakable live in dev mode.
 struct PlayerTuning
 {
@@ -63,8 +82,8 @@ struct PlayerTuning
     float groundBraking = 12.0f;
     // how quickly running turns; turning keeps the speed (1/s)
     float turnGrip = 12.0f;
-    // steering in the air (m/s^2); never brakes the speed
-    float airControl = 16.0f;
+    // steering in the air; AirControl::upgraded() for the upgrade
+    AirControl air;
     // how fast the character rotates to face its movement
     float turnSpeed = 14.0f;
 
@@ -162,6 +181,7 @@ class Player
     float     d_coyote = 0.0f;        // time left to jump after leaving the ground
     float     d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
     int       d_airJumpsLeft = 0;
+    float     d_redirect = 0.0f;      // time left of stronger air turning after a jump in the air
     bool      d_jumpRising = false;   // rising from a jump that is still held
     float     d_squash = 0.0f;        // squash (< 0) and stretch (> 0) of the model, a spring
     float     d_squashVelocity = 0.0f;
@@ -267,7 +287,7 @@ class Player
 
         // Moves the character. `cameraYaw` makes input relative to where the camera looks.
         // Momentum carries over: slides keep their speed, jumps keep the horizontal speed, and
-        // air control steers without braking.
+        // air control turns without losing speed.
         void update(
             float deltaSeconds, PlayerInput const &input, float cameraYawDegrees, bool faceCamera);
         // Advances animations and computes this frame's skinning matrices.

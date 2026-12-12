@@ -1252,7 +1252,6 @@ void Session::buildGamePanels()
         ImGui::SliderFloat("Run speed", &t.runSpeed, 2.0f, 15.0f);
         ImGui::SliderFloat("Sprint speed", &t.sprintSpeed, 4.0f, 30.0f);
         ImGui::SliderFloat("Acceleration", &t.groundAcceleration, 1.0f, 40.0f);
-        ImGui::SliderFloat("Air control", &t.airControl, 0.0f, 30.0f);
         ImGui::SliderFloat("Momentum bleed", &t.groundDeceleration, 0.1f, 15.0f);
         ImGui::SeparatorText("Slide");
         ImGui::SliderFloat("Min speed", &t.slideMinSpeed, 0.0f, 10.0f);
@@ -1263,6 +1262,19 @@ void Session::buildGamePanels()
         ImGui::SliderFloat("Max speed", &t.maxSpeed, 10.0f, 60.0f);
         ImGui::SliderFloat("Ground braking", &t.groundBraking, 1.0f, 40.0f);
         ImGui::SliderFloat("Turn grip", &t.turnGrip, 1.0f, 40.0f);
+        ImGui::SeparatorText("Air control");
+        if (ImGui::Button("Base##air"))
+            t.air = {};
+        ImGui::SameLine();
+        if (ImGui::Button("Upgraded##air"))
+            t.air = AirControl::upgraded();
+        ImGui::SliderFloat("Turn rate", &t.air.turnRate, 0.0f, 1000.0f, "%.0f deg/s");
+        ImGui::SliderFloat("Turn falloff", &t.air.turnFalloff, 0.0f, 1.0f);
+        ImGui::SliderFloat("Air acceleration", &t.air.acceleration, 0.0f, 120.0f);
+        ImGui::SliderFloat("Air brake", &t.air.brake, 0.0f, 120.0f);
+        ImGui::SliderFloat("Brake angle", &t.air.brakeAngle, 90.0f, 170.0f, "%.0f deg");
+        ImGui::SliderFloat("Redirect time", &t.air.redirectTime, 0.0f, 0.5f);
+        ImGui::SliderFloat("Redirect turn", &t.air.redirectTurn, 1.0f, 4.0f);
         ImGui::SeparatorText("Jump");
         ImGui::SliderFloat("Jump speed", &t.jumpSpeed, 2.0f, 20.0f);
         ImGui::SliderFloat("Double jump speed", &t.doubleJumpSpeed, 0.0f, 20.0f);
