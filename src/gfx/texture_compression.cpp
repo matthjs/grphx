@@ -25,7 +25,7 @@ namespace
 {
 
 // Bump when the encoder or its settings change: cached textures were made the old way.
-constexpr uint64_t kCacheVersion = 1;
+constexpr uint64_t kCacheVersion = 2;
 constexpr uint32_t kCacheMagic = 0x37434247; // "GBC7"
 constexpr size_t kBlockBytes = 16;
 
@@ -58,13 +58,21 @@ uint8_t toSrgb(float linear)
     return static_cast<uint8_t>(std::lround(encoded * 255.0f));
 }
 
-// Every level as RGBA8, each half the size of the one above. Texels are averaged in linear
-// light, as the GPU filters, so that the smaller levels don't turn darker; alpha is linear.
+// Every level as RGBA8, each half the size of the one above. Colour texels are averaged in
+// linear light, as the GPU filters, so that the smaller levels don't turn darker; data texels
+// (normals, roughness) are already linear and are averaged as they are. Alpha is linear.
 std::vector<std::vector<uint8_t>> mipChain(ImageData const &image)
 {
     std::array<float, 256> table{};
     for (size_t idx = 0; idx != table.size(); ++idx)
-        table[idx] = toLinear(static_cast<uint8_t>(idx));
+        table[idx] =
+            image.linear ? static_cast<float>(idx) / 255.0f : toLinear(static_cast<uint8_t>(idx));
+    auto const encode = [linear = image.linear](float value) -> uint8_t
+    {
+        if (linear)
+            return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+        return toSrgb(value);
+    };
 
     uint32_t width = image.width;
     uint32_t height = image.height;
@@ -102,9 +110,9 @@ std::vector<std::vector<uint8_t>> mipChain(ImageData const &image)
         std::vector<uint8_t> rgba(next.size() * 4);
         for (size_t idx = 0; idx != next.size(); ++idx)
         {
-            rgba[idx * 4] = toSrgb(next[idx].r);
-            rgba[idx * 4 + 1] = toSrgb(next[idx].g);
-            rgba[idx * 4 + 2] = toSrgb(next[idx].b);
+            rgba[idx * 4] = encode(next[idx].r);
+            rgba[idx * 4 + 1] = encode(next[idx].g);
+            rgba[idx * 4 + 2] = encode(next[idx].b);
             rgba[idx * 4 + 3] = static_cast<uint8_t>(std::lround(next[idx].a * 255.0f));
         }
         levels.push_back(std::move(rgba));
@@ -156,7 +164,7 @@ void encodeLevel(
 ImageData compress(ImageData const &image)
 {
     std::vector<std::vector<uint8_t>> const levels = mipChain(image);
-    ImageData result{.width = image.width, .height = image.height};
+    ImageData result{.width = image.width, .height = image.height, .linear = image.linear};
     result.mipLevels = static_cast<uint32_t>(levels.size());
     result.bc7.resize(bc7Size(image.width, image.height, result.mipLevels));
     size_t offset = 0;
@@ -214,16 +222,22 @@ size_t bc7Size(uint32_t width, uint32_t height, uint32_t mipLevels)
 }
 
 std::optional<ImageData> compressedTexture(
-    std::span<std::byte const> source, std::function<std::optional<ImageData>()> const &decode)
+    std::span<std::byte const> source,
+    bool linear,
+    std::function<std::optional<ImageData>()> const &decode)
 {
     Hash hash;
     hash.add(kCacheVersion);
     hash.add(source);
+    hash.add(linear ? 1 : 0);
     uint64_t const key = hash.value();
     std::filesystem::path const name =
         std::filesystem::path("textures") / std::format("{:016x}.bc7", key);
     if (std::optional<ImageData> cached = readCache(name, key))
+    {
+        cached->linear = linear;
         return cached;
+    }
 
     std::optional<ImageData> const image = decode();
     if (not image or image->width == 0 or image->height == 0)

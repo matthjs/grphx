@@ -115,7 +115,10 @@ rather than forces) for precise control of feel. All parameters are tunable in d
   keeps everything along the face: the part into it is removed, gravity pulls down it, and the
   input's part across the motion pushes up it, but only up to a small speed along itself (as CS
   air strafing). Holding into the ramp keeps the player on; speed comes from descending. A small
-  push into the face and 0.05 s of grace keep the contact from step to step.
+  push into the face and 0.05 s of grace keep the contact from step to step. The ride starts only
+  when falling or moving into the face, or already moving along it: brushing a steep face at low
+  speed does nothing. A jump off the face is an ordinary jump, up and away from it, followed by a
+  short cooldown before a face can catch the player again.
 - **Ledges:** in the air, moving towards a wall, a downward ray just past the capsule finds a top
   within the hands' reach, a horizontal ray below it finds the wall's face, and an upward ray
   checks room to stand. A top up to 1.2 m above the feet is vaulted onto; a higher one is hung

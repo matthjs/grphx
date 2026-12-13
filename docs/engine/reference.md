@@ -37,7 +37,7 @@ how to add things, and the sources of every technique. For explanations, see the
 | `src/gfx/transient_memory.*` | `TransientMemory`: frame-local images placed to share memory |
 | `src/gfx/render_settings.hpp` | `RenderSettings`: everything the dev mode tweaks; `ShadingStyle`, `DebugView`, `Tonemapper`, `AoMethod`, `ShadowDepth` |
 | `src/gfx/mesh.hpp` | `Vertex`, `SkinnedVertex`, `MeshData`, `DrawItem` |
-| `src/gfx/texture_compression.*` | BC7 encoding of character textures (linear-light mip chain), cached on disk |
+| `src/gfx/texture_compression.*` | BC7 encoding of textures, colour and data (linear-light mip chain), cached on disk |
 | `src/gfx/vertex_packing.*` | `packSkinnedVertices`: 48-byte character vertices and sparse expression offsets for the GPU |
 | `src/gfx/wave_simulation.*` | Lake FFT and ripple simulation (CPU planning, GPU recording) |
 | `src/gfx/cloud_noise.*` | Tileable 3D Worley noise for clouds |

@@ -61,6 +61,8 @@ constexpr float kWallLean = 0.35f;      // radians the model tilts away from a w
 constexpr float kWallSlideClearance = 0.15f; // the model's extra distance from a wall it slides
 constexpr float kSurfStick = 3.0f;           // metres per second into a surfed face
 constexpr float kSurfGrace = 0.05f;          // seconds a surf lasts without contact
+constexpr float kSurfJumpPush = 2.5f;        // metres per second away from the face when jumping
+constexpr float kSurfJumpCooldown = 0.15f;   // seconds before a face can be surfed again
                                              // down, so the jump pose's heels stay out of it
 constexpr float kHangReach = 0.92f;          // share of its reach a character hangs below a ledge:
                                              // arms nearly straight, hands over the edge
@@ -187,7 +189,7 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     bool const standing = onGround and current.GetY() - groundVelocity.GetY() < 0.1f;
     JPH::Vec3 const gravity = d_physics.system().GetGravity() * d_tuning.gravityScale;
 
-    // Riding a ramp too steep to stand on: no walking, sliding, jumping or wall moves.
+    // Riding a ramp too steep to stand on: no walking, sliding or wall moves.
     glm::vec3 const groundNormal = toGlm(d_character->GetGroundNormal());
     // Jolt reports such a face as steep ground or, depending on the contact, as not supporting.
     // The contact can drop for a step at speed: a moment's grace keeps the ride smooth.
@@ -195,21 +197,49 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     bool const touching = (groundState == JPH::CharacterVirtual::EGroundState::OnSteepGround or
                            groundState == JPH::CharacterVirtual::EGroundState::NotSupported) and
         surfable(groundNormal);
-    if (touching)
+    // Start only on a real ride: falling or moving into the face, or already moving along it,
+    // and never while rising out of a jump. Brushing a steep face at low speed does nothing.
+    d_surfCooldown = std::max(0.0f, d_surfCooldown - dt);
+    glm::vec3 const velocityNow = toGlm(current);
+    glm::vec3 const alongFace = velocityNow - groundNormal * glm::dot(velocityNow, groundNormal);
+    bool const riding = current.GetY() <= 0.5f and
+        (glm::dot(velocityNow, groundNormal) < -0.5f or glm::length(alongFace) > 2.0f);
+    if (touching and (d_surfing or (d_surfCooldown == 0.0f and riding)))
     {
         d_surfNormal = groundNormal;
         d_surfGrace = kSurfGrace;
     }
     else
         d_surfGrace = std::max(0.0f, d_surfGrace - dt);
-    d_surfing = touching or (d_surfGrace > 0.0f and not onGround);
+    d_surfing = d_surfGrace > 0.0f and (touching or not onGround);
     if (d_surfing)
     {
-        glm::vec3 const velocity =
-            surfVelocity(toGlm(current), wish, d_surfNormal, toGlm(gravity), dt);
+        glm::vec3 velocity = surfVelocity(velocityNow, wish, d_surfNormal, toGlm(gravity), dt);
         d_sliding = false;
         d_wallRunning = false;
         d_wallSliding = false;
+        // The face is ground you can jump from: a buffered jump leaves it up and away, and the
+        // grace must not pull the player straight back onto it.
+        d_coyote = d_tuning.coyoteTime;
+        d_airJumpsLeft = d_tuning.airJumps;
+        d_jumpBuffered =
+            input.jumpPressed ? d_tuning.jumpBuffer : std::max(0.0f, d_jumpBuffered - dt);
+        if (d_jumpBuffered > 0.0f)
+        {
+            glm::vec3 const out = glm::normalize(glm::vec3(d_surfNormal.x, 0.0f, d_surfNormal.z));
+            velocity = {
+                velocity.x + out.x * kSurfJumpPush,
+                d_tuning.jumpSpeed,
+                velocity.z + out.z * kSurfJumpPush};
+            d_jumpBuffered = 0.0f;
+            d_coyote = 0.0f;
+            d_surfing = false;
+            d_surfGrace = 0.0f;
+            d_surfCooldown = kSurfJumpCooldown;
+            d_jumpRising = true;
+            d_flightPhase = 0.08f;
+            d_squashVelocity += 4.0f;
+        }
         // Feet on the face, body leaning out over the drop, as on a wall run.
         glm::vec3 const away = glm::normalize(glm::vec3(d_surfNormal.x, 0.0f, d_surfNormal.z));
         d_lean = glm::mix(d_lean, away, smoothingFactor(8.0f, dt));

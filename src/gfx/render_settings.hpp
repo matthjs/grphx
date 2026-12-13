@@ -160,9 +160,10 @@ struct RenderSettings
 
     // Exposure, as a camera would set it. EV100 15 is a sunny day ("sunny 16"). The stylized
     // sky (skyBrightness) lights the meadow about 2.7 EV brighter than a real one; the default
-    // compensation brings that back to the intended look, at about EV100 15.
+    // compensation brings that back to a bright look, about one stop above life (EV100 16), so
+    // sunlit white surfaces keep their shading instead of clipping flat.
     bool  autoExposure = true;
-    float exposureCompensation = 2.7f; // EV: positive brightens
+    float exposureCompensation = 1.7f; // EV: positive brightens
     float manualEv100 = 17.7f;         // when auto exposure is off (before compensation)
     float minEv100 = 10.0f;            // the metered value stays within this range
     float maxEv100 = 20.0f;

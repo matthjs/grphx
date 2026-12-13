@@ -169,7 +169,7 @@ std::optional<gfx::ImageData> loadImage(std::span<std::byte const> file, bool co
         return decodeImage(file);
     if (file.empty())
         return std::nullopt;
-    return gfx::compressedTexture(file, [file] { return decodeImage(file); });
+    return gfx::compressedTexture(file, false, [file] { return decodeImage(file); });
 }
 
 // Without a VRM table, recognise the usual bone names (VRoid, Mixamo, Blender rigify-style).

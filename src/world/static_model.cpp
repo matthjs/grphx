@@ -2,6 +2,7 @@
 
 #include "core/parallel.hpp"
 #include "gfx/renderer.hpp"
+#include "gfx/texture_compression.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/glm_element_traits.hpp>
@@ -13,8 +14,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <optional>
@@ -366,22 +369,54 @@ void addPrimitive(
     computeTangents(mesh, firstVertex, firstIndex);
 }
 
-// One texture file, as a texture.
+// A file's bytes, read in one go (an istreambuf_iterator reads a byte at a time).
+std::vector<char> readFile(std::filesystem::path const &file)
+{
+    std::ifstream stream(file, std::ios::binary | std::ios::ate);
+    if (not stream)
+        return {};
+    std::streamsize const size = stream.tellg();
+    if (size <= 0)
+        return {};
+    std::vector<char> bytes(static_cast<size_t>(size));
+    stream.seekg(0);
+    if (not stream.read(bytes.data(), size))
+        return {};
+    return bytes;
+}
+
+// One texture file, as a texture: BC7-compressed when the GPU supports it, from the cache keyed
+// by the file's bytes.
 uint32_t loadTexture(std::filesystem::path const &file, bool linear, gfx::Renderer &renderer)
 {
-    int width = 0;
-    int height = 0;
-    int channels = 0;
-    stbi_uc *pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 4);
-    if (pixels == nullptr)
+    auto const decode = [&file, linear] -> std::optional<gfx::ImageData>
+    {
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        stbi_uc *pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 4);
+        if (pixels == nullptr)
+            return std::nullopt;
+        gfx::ImageData image{
+            .width = static_cast<uint32_t>(width),
+            .height = static_cast<uint32_t>(height),
+            .linear = linear,
+            .rgba = std::vector<uint8_t>(pixels, pixels + static_cast<size_t>(width) * height * 4)};
+        stbi_image_free(pixels);
+        return image;
+    };
+    std::optional<gfx::ImageData> image;
+    if (renderer.compressedTextures())
+    {
+        std::vector<char> const bytes = readFile(file);
+        if (not bytes.empty())
+            image = gfx::compressedTexture(std::as_bytes(std::span(bytes)), linear, decode);
+    }
+    if (not image)
+        image = decode();
+    if (not image)
         return gfx::TexturedMaterial::kNoTexture;
-    gfx::ImageData image{
-        .width = static_cast<uint32_t>(width),
-        .height = static_cast<uint32_t>(height),
-        .linear = linear,
-        .rgba = std::vector<uint8_t>(pixels, pixels + static_cast<size_t>(width) * height * 4)};
-    stbi_image_free(pixels);
-    return renderer.uploadTexture(image);
+    return renderer.uploadTexture(*image);
 }
 
 } // namespace

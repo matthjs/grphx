@@ -214,11 +214,16 @@ Context::Context(SDL_Window *window, bool enableValidation, bool syncValidation)
     allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_4;
     VK_CHECK(vmaCreateAllocator(&allocatorInfo, &d_allocator));
 
-    VkFormatProperties bc7{};
-    vkGetPhysicalDeviceFormatProperties(d_physicalDevice, VK_FORMAT_BC7_SRGB_BLOCK, &bc7);
     VkFormatFeatureFlags const sampled =
         VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    d_bc7 = d_bc7 and (bc7.optimalTilingFeatures & sampled) == sampled;
+    auto const samplesBc7 = [&](VkFormat format)
+    {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(d_physicalDevice, format, &properties);
+        return (properties.optimalTilingFeatures & sampled) == sampled;
+    };
+    d_bc7 =
+        d_bc7 and samplesBc7(VK_FORMAT_BC7_SRGB_BLOCK) and samplesBc7(VK_FORMAT_BC7_UNORM_BLOCK);
 
     log::info(
         "GPU: {} (Vulkan {}.{}.{})",
@@ -409,11 +414,11 @@ Image Context::createTextureWithData(
 }
 
 Image Context::createBc7Texture(
-    VkExtent2D extent, uint32_t mipLevels, std::span<uint8_t const> blocks)
+    VkExtent2D extent, uint32_t mipLevels, std::span<uint8_t const> blocks, bool linear)
 {
     Image image = createImage(
         extent,
-        VK_FORMAT_BC7_SRGB_BLOCK,
+        linear ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_BC7_SRGB_BLOCK,
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT,
         1,

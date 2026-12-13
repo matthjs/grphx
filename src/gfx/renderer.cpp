@@ -1417,7 +1417,8 @@ uint32_t Renderer::uploadTexture(ImageData const &image)
               {image.width, image.height},
               image.linear ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB,
               image.rgba.data())
-        : d_context.createBc7Texture({image.width, image.height}, image.mipLevels, image.bc7);
+        : d_context.createBc7Texture(
+              {image.width, image.height}, image.mipLevels, image.bc7, image.linear);
     uint32_t const index = d_bindless.addTexture(texture.view);
     d_textures.emplace(index, texture);
     if (d_scope)

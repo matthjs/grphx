@@ -105,14 +105,15 @@ do this ahead of time: a chain of successively half-size, averaged copies of the
 levels**). The GPU picks the level whose texel size matches the pixel's footprint. Mip chains also
 serve as a cheap blur: rough reflections read a smaller mip.
 
-**Texture compression.** A character's textures are stored **BC7**-compressed where the GPU
-supports it (`gfx/texture_compression.*`): each block of 4×4 texels becomes 16 bytes (endpoint
-colours plus an index per texel), a quarter of RGBA8. The GPU decodes blocks as it samples, so
-compressed textures also need less memory bandwidth. Encoding is slow, so it runs once per texture,
-on a background thread when a character first loads. The mip chain is made on the CPU, averaged in
-linear light rather than in sRGB so that smaller levels don't darken. The result is cached on disk,
-keyed by a hash of the image file, and later loads read the blocks directly without decoding the
-image.
+**Texture compression.** Textures are stored **BC7**-compressed where the GPU supports it
+(`gfx/texture_compression.*`): each block of 4×4 texels becomes 16 bytes (endpoint colours plus an
+index per texel), a quarter of RGBA8. The GPU decodes blocks as it samples, so compressed textures
+also need less memory bandwidth. Colour is stored as BC7 sRGB and data (normals, roughness) as BC7
+UNORM, without the sRGB transfer functions. Encoding is slow, so it runs once per texture, cached
+on disk and keyed by a hash of the image file; a character's textures are encoded on a background
+thread when it first loads, the world's when a level first loads. The mip chain is made on the CPU,
+colour averaged in linear light rather than in sRGB so that smaller levels don't darken. Later
+loads read the blocks directly without decoding the image.
 
 **Vertex compression.** On the CPU a character's vertex is 160 bytes of plain floats, which is easy
 to edit while loading. On upload it is packed to 48 bytes (`gfx/vertex_packing.*`), as shipped games

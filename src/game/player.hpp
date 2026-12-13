@@ -193,6 +193,7 @@ class Player
     bool      d_surfing = false; // on a face too steep to stand on (SurfControl)
     glm::vec3 d_surfNormal{0.0f, 1.0f, 0.0f}; // the face surfed last
     float     d_surfGrace = 0.0f; // time left to keep surfing without contact
+    float     d_surfCooldown = 0.0f; // after jumping off: time before surfing can start again
     float     d_slideCooldown = 0.0f; // time until a slide can boost again
     float     d_coyote = 0.0f; // time left to jump after leaving the ground
     float     d_jumpBuffered = 0.0f; // time left for a jump pressed before landing
