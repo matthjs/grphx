@@ -82,6 +82,8 @@ class Physics
             glm::quat rotation,
             float massKg,
             float friction = 0.6f);
+        // Takes bodies out of the world and destroys them.
+        void removeBodies(std::vector<JPH::BodyID> &bodies);
         glm::mat4 bodyTransform(JPH::BodyID body) const;
 
         // Fraction (0..1) along from->to of the first hit, or 1 if nothing was hit.

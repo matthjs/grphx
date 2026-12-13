@@ -14,7 +14,6 @@ struct IndirectPush
     uint depth;
     uint width;
     uint height;
-    int aoEnabled;
     float bounce; // strength of the bounce light, 0: off
 };
 [[vk::push_constant]] ConstantBuffer<IndirectPush> push;
@@ -39,13 +38,13 @@ float4 upsampleAo(int2 pixel, int2 tileOrigin, int2 maxTap, float center)
     int2 origin = min(pixel / 2, maxTap);
     float4 sum = float4(0.0);
     float weights = 0.0;
+    [unroll]
     for (int y = -1; y <= 1; ++y)
     {
+        [unroll]
         for (int x = -1; x <= 1; ++x)
         {
             int2 tap = origin + int2(x, y);
-            if (any(tap < 0) || any(tap > maxTap))
-                continue;
             int2 local = tap - tileOrigin;
             int index = local.y * kTileSize + local.x;
             float weight = aoTapWeight(center, depthTile[index], tap * 2 - pixel);
@@ -65,19 +64,17 @@ void computeMain(
 {
     int2 maxTap = max(int2(push.width, push.height) / 2, 1) - 1;
     int2 tileOrigin = min(int2(group.xy) * int(kGroupSize / 2), maxTap) - 1;
-    if (push.aoEnabled != 0)
+    if (index < kTileSize * kTileSize)
     {
-        if (index < kTileSize * kTileSize)
-        {
-            int2 tap = tileOrigin + int2(index % kTileSize, index / kTileSize);
-            if (all(tap >= 0) && all(tap <= maxTap))
-            {
-                depthTile[index] = gTextures[push.depth].Load(int3(tap * 2, 0)).r;
-                aoTile[index] = gTextures[push.ao].Load(int3(tap, 0));
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
+        int2 tap = tileOrigin + int2(index % kTileSize, index / kTileSize);
+        // Reverse-Z zero gets zero weight for every non-sky centre. Pad once per tile
+        // so the nine taps per pixel need no edge branches.
+        bool valid = all(tap >= 0) && all(tap <= maxTap);
+        tap = clamp(tap, int2(0), maxTap);
+        depthTile[index] = valid ? gTextures[push.depth].Load(int3(tap * 2, 0)).r : 0.0;
+        aoTile[index] = gTextures[push.ao].Load(int3(tap, 0));
     }
+    GroupMemoryBarrierWithGroupSync();
 
     if (id.x >= push.width || id.y >= push.height)
         return;
@@ -88,9 +85,7 @@ void computeMain(
         return;
     float4 diffuse = gTextures[push.diffuse].Load(int3(id.xy, 0));
     float4 specular = gTextures[push.specular].Load(int3(id.xy, 0));
-    float4 ao = float4(0.0, 0.0, 0.0, 1.0); // rgb: bounce light, a: visibility
-    if (push.aoEnabled != 0)
-        ao = upsampleAo(int2(id.xy), tileOrigin, maxTap, depth);
+    float4 ao = upsampleAo(int2(id.xy), tileOrigin, maxTap, depth);
     float3 sky = diffuse.rgb * ao.a + specular.rgb * specularOcclusion(diffuse.a, ao.a, specular.a);
     if (push.bounce > 0.0)
         sky += gTextures[push.reflectance].Load(int3(id.xy, 0)).rgb * ao.rgb * push.bounce;

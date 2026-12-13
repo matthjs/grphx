@@ -278,6 +278,13 @@ Buffer Context::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory
     if (memory == MemoryUsage::Upload)
         allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
             VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    else if (memory == MemoryUsage::StaticUpload)
+    {
+        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+            VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    }
     else if (memory == MemoryUsage::Readback)
         allocInfo.flags =
             VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
@@ -336,7 +343,13 @@ void Context::submitNow(std::function<void(VkCommandBuffer)> const &record)
 Buffer Context::createBufferWithData(void const *data, VkDeviceSize size, VkBufferUsageFlags usage)
 {
     Buffer buffer =
-        createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly);
+        createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::StaticUpload);
+    if (buffer.mapped)
+    {
+        std::memcpy(buffer.mapped, data, size);
+        flush(buffer);
+        return buffer;
+    }
     Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
     std::memcpy(staging.mapped, data, size);
     flush(staging);

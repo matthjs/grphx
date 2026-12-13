@@ -25,8 +25,11 @@ VkShaderModule createModule(VkDevice device, Spirv const &spirv)
 
 } // namespace
 
-VkPipeline
-createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelineDesc const &desc)
+VkPipeline createGraphicsPipeline(
+    VkDevice device,
+    VkPipelineCache cache,
+    VkPipelineLayout layout,
+    GraphicsPipelineDesc const &desc)
 {
     bool const hasFragment = desc.fragment != nullptr;
     VkShaderModule vertexModule = createModule(device, *desc.vertex);
@@ -135,7 +138,7 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
     info.layout = layout;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VK_CHECK(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
+    VK_CHECK(vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &pipeline));
 
     vkDestroyShaderModule(device, vertexModule, nullptr);
     if (hasFragment)
@@ -144,7 +147,11 @@ createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelin
 }
 
 VkPipeline createComputePipeline(
-    VkDevice device, VkPipelineLayout layout, Spirv const &spirv, char const *entry)
+    VkDevice device,
+    VkPipelineCache cache,
+    VkPipelineLayout layout,
+    Spirv const &spirv,
+    char const *entry)
 {
     VkShaderModule module = createModule(device, spirv);
 
@@ -157,7 +164,7 @@ VkPipeline createComputePipeline(
     info.layout = layout;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VK_CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
+    VK_CHECK(vkCreateComputePipelines(device, cache, 1, &info, nullptr, &pipeline));
     vkDestroyShaderModule(device, module, nullptr);
     return pipeline;
 }

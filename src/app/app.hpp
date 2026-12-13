@@ -80,6 +80,7 @@ struct AppOptions
     // No grass, so it doesn't hide the character in recordings (also in dev mode).
     bool noGrass = false;
     // Renders into a hidden window, so a capture or sheet does not appear on screen.
+    bool offscreen = false;
     bool hiddenWindow = false;
     // The simpler animation methods (see AnimationMethods): spring bones, crossfades, feet as
     // animated, limbs alone for emote contacts.

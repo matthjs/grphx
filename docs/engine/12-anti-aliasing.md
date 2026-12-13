@@ -273,8 +273,9 @@ Measured at 1600 × 900 on an RTX 4090 (GPU time of the pass):
 | DLSS, Ultra Performance (K) | 1.07 ms |
 
 DLSS's own pass costs more than TAA; with upscaling, the scene and lighting passes before it render
-a quarter to a ninth of the pixels. MetalFX runs outside Vulkan, so its cost isn't in the graph's
-pass timings. Measured on an M5 Pro at 2418 × 1360 (autopilot, no vsync, median frame):
+a quarter to a ninth of the pixels. The graph reports MetalFX as External upscale using the Metal command
+buffer's start and end times. This interval sits inside the GPU span. Adding it to that span
+would count it twice. Measured on an M5 Pro at 2418 × 1360 (autopilot, no vsync, median frame):
 
 | | Frame | MetalFX's own GPU time |
 | --- | --- | --- |

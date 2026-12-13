@@ -59,6 +59,8 @@ constexpr float kWallReach = 0.4f;      // beyond the capsule: how close a wall 
 constexpr float kWallSteepness = 0.35f; // a wall's normal may tilt up or down at most this much
 constexpr float kWallLean = 0.35f;      // radians the model tilts away from a wall it runs along
 constexpr float kWallSlideClearance = 0.15f; // the model's extra distance from a wall it slides
+constexpr float kSurfStick = 3.0f;           // metres per second into a surfed face
+constexpr float kSurfGrace = 0.05f;          // seconds a surf lasts without contact
                                              // down, so the jump pose's heels stay out of it
 constexpr float kHangReach = 0.92f;          // share of its reach a character hangs below a ledge:
                                              // arms nearly straight, hands over the edge
@@ -185,6 +187,40 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     bool const standing = onGround and current.GetY() - groundVelocity.GetY() < 0.1f;
     JPH::Vec3 const gravity = d_physics.system().GetGravity() * d_tuning.gravityScale;
 
+    // Riding a ramp too steep to stand on: no walking, sliding, jumping or wall moves.
+    glm::vec3 const groundNormal = toGlm(d_character->GetGroundNormal());
+    // Jolt reports such a face as steep ground or, depending on the contact, as not supporting.
+    // The contact can drop for a step at speed: a moment's grace keeps the ride smooth.
+    JPH::CharacterVirtual::EGroundState const groundState = d_character->GetGroundState();
+    bool const touching = (groundState == JPH::CharacterVirtual::EGroundState::OnSteepGround or
+                           groundState == JPH::CharacterVirtual::EGroundState::NotSupported) and
+        surfable(groundNormal);
+    if (touching)
+    {
+        d_surfNormal = groundNormal;
+        d_surfGrace = kSurfGrace;
+    }
+    else
+        d_surfGrace = std::max(0.0f, d_surfGrace - dt);
+    d_surfing = touching or (d_surfGrace > 0.0f and not onGround);
+    if (d_surfing)
+    {
+        glm::vec3 const velocity =
+            surfVelocity(toGlm(current), wish, d_surfNormal, toGlm(gravity), dt);
+        d_sliding = false;
+        d_wallRunning = false;
+        d_wallSliding = false;
+        // Feet on the face, body leaning out over the drop, as on a wall run.
+        glm::vec3 const away = glm::normalize(glm::vec3(d_surfNormal.x, 0.0f, d_surfNormal.z));
+        d_lean = glm::mix(d_lean, away, smoothingFactor(8.0f, dt));
+        d_wallClearance = glm::mix(d_wallClearance, glm::vec3(0.0f), smoothingFactor(12.0f, dt));
+        d_character->SetLinearVelocity(toJolt(velocity));
+        moveCharacter(dt);
+        turn({velocity.x, 0.0f, velocity.z}, camForward, faceCamera, dt);
+        updateSquash(false, current.GetY(), dt);
+        return;
+    }
+
     glm::vec3 horizontal(current.GetX(), 0.0f, current.GetZ());
     float const speed = glm::length(horizontal);
 
@@ -226,8 +262,13 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
     d_character->SetLinearVelocity(
         (standing ? groundVelocity : JPH::Vec3::sZero()) + toJolt(velocity));
     moveCharacter(dt);
+    turn(horizontal, camForward, faceCamera, dt);
+    updateSquash(onGround, current.GetY(), dt);
+}
 
-    // Turn to face the movement direction (or the camera direction in first person).
+// Turns to face the movement direction (or the camera direction in first person).
+void Player::turn(glm::vec3 horizontal, glm::vec3 camForward, bool faceCamera, float dt)
+{
     float targetYaw = d_facingYaw;
     if (faceCamera)
         targetYaw = std::atan2(camForward.x, camForward.z);
@@ -237,8 +278,44 @@ void Player::update(float dt, PlayerInput const &input, float cameraYawDegrees, 
         targetYaw = std::atan2(horizontal.x, horizontal.z);
     d_facingYaw = wrapAngle(
         d_facingYaw + wrapAngle(targetYaw - d_facingYaw) * smoothingFactor(d_tuning.turnSpeed, dt));
+}
 
-    updateSquash(onGround, current.GetY(), dt);
+bool Player::surfable(glm::vec3 normal) const
+{
+    float const steepness = glm::degrees(std::acos(std::clamp(normal.y, -1.0f, 1.0f)));
+    return steepness >= d_tuning.surf.minSteepness and steepness <= d_tuning.surf.maxSteepness;
+}
+
+glm::vec3 Player::surfVelocity(
+    glm::vec3 velocity, glm::vec3 wish, glm::vec3 normal, glm::vec3 gravity, float dt) const
+{
+    SurfControl const &surf = d_tuning.surf;
+    velocity += gravity * surf.gravity * dt;
+    // The input within the face: pushing into the ramp points up the face, against gravity.
+    // Only its part across the motion counts, so holding forward neither helps nor hurts, and it
+    // adds speed only up to holdSpeed along itself: turning, not pushing, keeps the speed (as air
+    // strafing does in CS).
+    glm::vec3 along = wish - normal * glm::dot(wish, normal);
+    float const speed = glm::length(velocity);
+    if (speed > 1.0f)
+        along -= velocity / speed * glm::dot(along, velocity / speed);
+    float const length = glm::length(along);
+    if (length > 1e-3f)
+    {
+        glm::vec3 const direction = along / length;
+        float const room =
+            surf.holdSpeed * std::min(glm::length(wish), 1.0f) - glm::dot(velocity, direction);
+        if (room > 0.0f)
+            velocity += direction * std::min(room, surf.steer * dt);
+    }
+    float const into = glm::dot(velocity, normal);
+    if (into < 0.0f) // the face carries the player: nothing goes into it, nothing is lost
+        velocity -= normal * into;
+    float const surfSpeed = glm::length(velocity);
+    if (surfSpeed > d_tuning.maxSpeed)
+        velocity *= d_tuning.maxSpeed / surfSpeed;
+    // A little into the face, which stops it, so the contact holds from one step to the next.
+    return velocity - normal * kSurfStick;
 }
 
 void Player::moveCharacter(float dt)
@@ -709,8 +786,8 @@ void Player::animate(float dt)
 {
     float const speed = horizontalSpeed();
 
-    // Running along a wall plays the run cycle, like running on the ground.
-    bool const footing = grounded() or d_wallRunning;
+    // Running along a wall plays the run cycle, like running on the ground; surfing slides.
+    bool const footing = grounded() or d_wallRunning or d_surfing;
     d_offGround = footing ? 0.0f : d_offGround + dt;
     bool const inertialized = d_tuning.methods.inertialization;
     if (inertialized)
@@ -764,7 +841,7 @@ void Player::animate(float dt)
         travel,
         local(d_motionIntent),
         dt,
-        footing and not d_sliding and matched > 0.0f,
+        footing and not d_sliding and not d_surfing and matched > 0.0f,
         inertialized);
     if (matched > 0.0f)
     {
@@ -804,12 +881,12 @@ void Player::animate(float dt)
         }
     }
 
-    float const slide = d_sliding and grounded() ? 1.0f : 0.0f;
+    float const slide = (d_sliding and grounded()) or d_surfing ? 1.0f : 0.0f;
     if (inertialized and slide != d_slide)
         switchMotion(kSlideHalfLife);
     d_slide = inertialized
         ? slide
-        : glm::mix(d_slide, slide, smoothingFactor(d_sliding ? 14.0f : 8.0f, dt));
+        : glm::mix(d_slide, slide, smoothingFactor(slide > 0.0f ? 14.0f : 8.0f, dt));
     if (d_slide > 0.01f and d_slideClip >= 0)
     {
         float const brace = glm::smoothstep(2.0f, 13.0f, speed);

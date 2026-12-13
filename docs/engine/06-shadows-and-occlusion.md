@@ -36,7 +36,12 @@ depth bias at render time (stored depth pushed away, more for surfaces steep to 
 1.5-texel normal offset at lookup (the lookup point moved along the normal).
 
 **Filtering.** Hardware comparison sampling bilinearly blends 2×2 depth tests; near cascades average
-a 3×3 grid of these (**PCF**, percentage-closer filtering). The last 15% of the range fades out.
+a 3×3 grid of these (**PCF**, percentage-closer filtering). At the default one-texel spacing
+each axis spans four texels with weights $[1-f, 1, 1, f]$, where $f$ is the fractional texel
+position. One bilinear lookup can represent each adjacent pair by sampling at the second
+weight divided by the pair's total weight. Combining both axes takes four comparisons with
+bilinear filtering instead of nine. Custom nonzero spacing keeps the original grid.
+The last 15% of the range fades out.
 The result is multiplied by the cloud shadow (ch. 5).
 
 **Depth format.** The map stores 32-bit float depth by default. The dev panel can switch it to

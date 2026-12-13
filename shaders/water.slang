@@ -358,9 +358,8 @@ float4 shade(VSOut input)
 {
     SceneData scene = push.scene[0];
     int2 pixel = int2(input.position.xy);
+    // Water behind the scene already failed the depth test (reverse-Z, GREATER_OR_EQUAL).
     float sceneDepth = gTextures[push.sceneDepth].Load(int3(pixel, 0)).r;
-    if (sceneDepth > input.position.z) // reverse-Z: something stands in front of the water
-        discard;
     if (retroFrame(scene))
         return float4(retroWater(scene, input, pixel), 1.0);
 

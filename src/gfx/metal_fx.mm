@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <format>
+#include <memory>
 
 namespace grphx::gfx
 {
@@ -414,7 +415,8 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
                     log::error("MetalFX did not finish before the next Vulkan submission");
             }
         };
-    submission.encode = [this, frame, value] -> bool
+    submission.gpuMs = std::make_shared<std::atomic<float>>(0.0f);
+    submission.encode = [this, frame, value, duration = submission.gpuMs] -> bool
     {
         @autoreleasepool
         {
@@ -449,7 +451,13 @@ ExternalSubmission MetalFx::schedule(MetalFxFrame const &frame)
             [buffer addCompletedHandler:^(id<MTLCommandBuffer> completed)
             {
                 if (completed.status != MTLCommandBufferStatusError)
+                {
+                    double const start = completed.GPUStartTime;
+                    double const end = completed.GPUEndTime;
+                    if (start > 0.0 and end >= start)
+                        duration->store(static_cast<float>((end - start) * 1000.0));
                     return;
+                }
                 char const *message = completed.error
                     ? completed.error.localizedDescription.UTF8String
                     : "unknown error";

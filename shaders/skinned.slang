@@ -178,22 +178,26 @@ VSOut buildVertex(uint vertexId, out float3 previousClip)
     DrawTransforms transforms = push.transforms[0];
 
     float4x4 world = mul(transforms.model, skinMatrix(push.joints, v));
-    float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
 
     float3 position = v.position + v.blinkPosition * transforms.expression.x +
         v.relaxedPosition * transforms.expression.z + v.mouthPosition * transforms.mouth.x +
         tissueShape(v, transforms.tissueSize.xy);
-    float3 previousPosition = v.position + v.blinkPosition * transforms.expression.y +
-        v.relaxedPosition * transforms.expression.w + v.mouthPosition * transforms.mouth.y +
-        tissueShape(v, transforms.tissueSize.zw);
     float4 worldPos = mul(world, float4(position, 1.0));
     worldPos.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
-    float4 previousWorld = mul(previous, float4(previousPosition, 1.0));
-    previousWorld.y += dot(v.tissueWeights, transforms.tissueOffset.zw);
     VSOut output;
     output.position = mul(scene.viewProj, worldPos);
     output.worldPos = worldPos.xyz;
-    previousClip = mul(scene.previousViewProj, previousWorld).xyw;
+    previousClip = float3(0.0);
+    if (scene.jitter.w != 0.0)
+    {
+        float4x4 previous = mul(transforms.previous, skinMatrix(push.previousJoints, v));
+        float3 previousPosition = v.position + v.blinkPosition * transforms.expression.y +
+            v.relaxedPosition * transforms.expression.w + v.mouthPosition * transforms.mouth.y +
+            tissueShape(v, transforms.tissueSize.zw);
+        float4 previousWorld = mul(previous, float4(previousPosition, 1.0));
+        previousWorld.y += dot(v.tissueWeights, transforms.tissueOffset.zw);
+        previousClip = mul(scene.previousViewProj, previousWorld).xyw;
+    }
     float3 normal = v.normal + v.blinkNormal * transforms.expression.x;
     output.normal = mul(world, float4(normal, 0.0)).xyz;
     output.color = v.color;
@@ -223,8 +227,7 @@ float4 reflectionMain(VSOut input) : SV_Target0
     return shade(input).color;
 }
 
-[shader("fragment")]
-SceneOutput fragmentMain(MotionVertex input)
+SceneOutput shadeScene(MotionVertex input)
 {
     SceneOutput output = shade(input.surface);
     output.motion.xy = motionVector(push.scene[0], input.surface.position.xy, input.previousClip);
@@ -251,7 +254,7 @@ SceneOutput shade(VSOut input)
     if (dot(normal, scene.cameraPos.xyz - input.worldPos) < 0.0)
         normal = -normal;
     Surface surface = {
-        albedo.rgb, normal, input.worldPos, kCharacterRoughness, 0.0, float4(0.0), float3(0.0)};
+        albedo.rgb, normal, input.worldPos, kCharacterRoughness, 0.0, float4(0.0), float3(0.0), 1.0};
     return shadeSurface(scene, surface, scene.characterShadingStyle);
 }
 
@@ -268,4 +271,27 @@ float4 shadowVertexMain(uint vertexId : SV_VertexID) : SV_Position
     float4 position = mul(world, float4(local, 1.0));
     position.y += dot(v.tissueWeights, transforms.tissueOffset.xy);
     return mul(push.scene[0].shadowViewProj[push.cascade], position);
+}
+
+
+[shader("fragment")]
+SceneOutput fragmentMain(MotionVertex input)
+{
+    return shadeScene(input);
+}
+
+[shader("fragment")]
+OccludedOutput occludedMain(MotionVertex input)
+{
+    SceneOutput lit = shadeScene(input);
+    OccludedOutput result = {lit.color, lit.diffuse, lit.specular, lit.motion};
+    return result;
+}
+
+[shader("fragment")]
+DirectOutput directMain(MotionVertex input)
+{
+    SceneOutput lit = shadeScene(input);
+    DirectOutput result = {lit.color, lit.motion};
+    return result;
 }

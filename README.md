@@ -52,7 +52,9 @@ build/windows-debug/grphx.exe
 
 Use `--level cloudbreak` to climb from the lake through the clouds. Add `--checkpoint 4` to
 start at the foot of the cloud tower, `--checkpoint 5` for the bridge above the clouds, or
-`--checkpoint 6` for the neon summit. The other levels are `meadow` (default) and `parkour`.
+`--checkpoint 6` for the neon summit. `--level goldenhour` is an ancient sanctuary in ruins above a
+lake, built from photoscanned CC0 models and textures: run `python3 tools/fetch_assets.py` once
+to download them (about 460 MB, into `assets/downloaded/`). The other levels are `meadow` (default) and `parkour`.
 
 Shaders in `shaders/` hot-reload when you save them while the game is running.
 
@@ -60,6 +62,28 @@ Command line options: `--validation`, `--no-validation`, `--dev`, `--autopilot`,
 anti-aliasing: `--no-taa`, `--taa-box`, `--render-scale <s>`, `--dlss <mode>`, `--dlss-preset <p>`,
 `--metalfx <mode>`
 (`grphx --help` lists them all).
+
+For an uncapped window use `--no-vsync`. The display system can still throttle presentation.
+To measure renderer throughput, run
+`grphx --offscreen --frames 600 --autopilot --fixed-timestep --frame-log bench.csv`.
+This requires a display for window setup. The game renders the final image into GPU memory
+and skips acquiring and presenting display images. Use `--hidden` instead to test presentation
+in a hidden window. Compare the same camera, resolution and AA settings, and skip startup frames.
+On Mac, add `--metalfx dlaa` for MetalFX at native resolution.
+
+For a matched performance comparison, use two separate release builds with their own shader
+directories. The benchmark alternates the order of the builds, records raw frame logs and
+writes `inputs.json` and `summary.csv` in a new directory. For example, to compare native
+resolution with all anti-aliasing off, run
+
+```sh
+python3 tools/benchmark.py path/to/before/grphx path/to/after/grphx build/performance/no-aa \
+    --frames 420 -- --offscreen --no-taa --render-scale 1 --camera-pitch -24
+```
+
+Omit `--offscreen` for presentation tests. Keep the window visible throughout. Use the same
+display and power settings for both builds. Compare FPS and the 99th percentile of `raw_ms`
+together. A higher average can still come with longer hitches.
 
 Custom characters load in the background; the current character stays visible until the model is
 ready.

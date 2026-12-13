@@ -115,18 +115,44 @@ float objectShadow(SceneData scene, float3 worldPos, float3 normal)
     // per texel that one filtered tap looks the same at a ninth of the cost.
     Texture2DArray map = gTextureArrays[scene.shadowMap];
     SamplerComparisonState comparison = gComparisonSamplers[scene.shadowSampler];
-    float spread = scene.shadowParams.z * scene.shadowParams.y;
-    int reach = cascade < 2 ? 1 : 0;
-    float lit = 0.0;
-    for (int y = -reach; y <= reach; ++y)
+    float texel = scene.shadowParams.z;
+    float radius = scene.shadowParams.y;
+    float lit;
+    if (cascade >= 2 || radius == 0.0)
+        lit = map.SampleCmpLevelZero(comparison, float3(uv, float(cascade)), coord.z);
+    else if (radius == 1.0)
     {
-        for (int x = -reach; x <= reach; ++x)
-        {
-            float3 sampleCoord = float3(uv + float2(x, y) * spread, float(cascade));
-            lit += map.SampleCmpLevelZero(comparison, sampleCoord, coord.z);
-        }
+        // Three adjacent bilinear taps have weights [1-f, 1, 1, f] on each axis.
+        // Pair adjacent texels and let the comparison sampler interpolate each pair.
+        float2 pixel = uv / texel - 0.5;
+        float2 f = frac(pixel);
+        float2 base = floor(pixel) + 0.5;
+        float2 left = 2.0 - f;
+        float2 right = 1.0 + f;
+        float2 lo = (base - 1.0 + 1.0 / left) * texel;
+        float2 hi = (base + 1.0 + f / right) * texel;
+        float layer = float(cascade);
+        float a = map.SampleCmpLevelZero(comparison, float3(lo, layer), coord.z);
+        float b = map.SampleCmpLevelZero(comparison, float3(hi.x, lo.y, layer), coord.z);
+        float c = map.SampleCmpLevelZero(comparison, float3(lo.x, hi.y, layer), coord.z);
+        float d = map.SampleCmpLevelZero(comparison, float3(hi, layer), coord.z);
+        lit = ((a * left.x + b * right.x) * left.y +
+            (c * left.x + d * right.x) * right.y) / 9.0;
     }
-    lit /= float((2 * reach + 1) * (2 * reach + 1));
+    else
+    {
+        // Arbitrary spacing no longer gives adjacent pairs.
+        lit = 0.0;
+        for (int y = -1; y <= 1; ++y)
+        {
+            for (int x = -1; x <= 1; ++x)
+            {
+                float3 sampleCoord = float3(uv + float2(x, y) * (texel * radius), float(cascade));
+                lit += map.SampleCmpLevelZero(comparison, sampleCoord, coord.z);
+            }
+        }
+        lit /= 9.0;
+    }
 
     // Fade out towards the end of the shadow range instead of a hard edge.
     return lerp(lit, 1.0, saturate((depth - range * 0.85) / (range * 0.15)));

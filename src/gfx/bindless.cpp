@@ -183,6 +183,11 @@ void Bindless::updateTexture(uint32_t index, VkImageView view, VkImageLayout lay
     write(Binding::Textures, index, view, layout);
 }
 
+void Bindless::releaseTexture(uint32_t index)
+{
+    d_slots[static_cast<size_t>(Binding::Textures)].release(index);
+}
+
 uint32_t Bindless::addTextureArray(VkImageView view, VkImageLayout layout)
 {
     uint32_t const index = d_slots[static_cast<size_t>(Binding::TextureArrays)].allocate();

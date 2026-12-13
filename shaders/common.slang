@@ -71,7 +71,7 @@ public struct SceneData
     public float4x4 previousViewProj; // last frame's camera, without jitter
     public float4 previousCamera;     // xyz: last frame's camera position, w: last frame's time
     public float4 previousPlayer;     // last frame's `player`
-    public float4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
+    public float4 jitter; // xy: jitter in NDC, z: texture LOD bias, w: velocity needed
 };
 
 // SV_Position already gives the current pixel. Removing jitter here saves a matrix
@@ -98,6 +98,26 @@ public struct Vertex
     public float4 color;    // a: 0 = meadow ground, 1 = surface, 2 = mirror glass
     public float4 surface;  // PBR layers: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
     public float4 emission; // rgb: light the surface gives off (cd/m^2), a: unused
+};
+
+// The second stream of a textured static vertex (matches gfx::TexturedVertex).
+public struct TexturedVertex
+{
+    public float4 texcoord; // xy: uv, z: material index, w: unused
+    public float4 tangent;  // xyz: tangent along +u, w: bitangent sign
+};
+
+// A glTF metallic-roughness material (matches gfx::TexturedMaterial).
+public static const uint kNoTexture = 0xffffffffu;
+public static const uint kNoMaterial = 0xffffffffu;
+public struct TexturedMaterial
+{
+    public uint4 textures;        // base colour, normal, metallic-roughness (g, b), occlusion (r)
+    public uint4 emissiveTexture; // x: emissive
+    public float4 baseColor;
+    public float4 factors;        // roughness, metallic, normal scale, occlusion strength
+    public float4 emission;       // rgb: emissive factor in cd/m^2
+    public float4 alpha;          // x: alpha cutoff (masked meshes)
 };
 
 // A draw's object-to-world transform, this frame and the last (matches DrawTransforms in

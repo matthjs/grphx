@@ -6,13 +6,16 @@
 #include "world/course_layout.hpp"
 #include "world/level.hpp"
 #include "world/mesh_builder.hpp"
+#include "world/static_model.hpp"
 #include "world/terrain.hpp"
 
 #include <glm/glm.hpp>
 
 #include <array>
+#include <map>
 #include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace grphx::gfx
@@ -44,6 +47,21 @@ class World
         Level       level = Level::Meadow;
     };
 
+    // A level built as a course in a valley of its own (Cloudbreak, Golden Hour).
+    struct CourseLevel
+    {
+        Terrain                  terrain;
+        CourseLayout             layout; // without its pieces, once built
+        std::vector<gfx::MeshId> chunks;
+    };
+
+    // A downloaded model, loaded once however often it is placed.
+    struct LoadedModel
+    {
+        StaticModel    model;
+        JPH::ShapeRefC shape; // its triangles, for collision
+    };
+
     struct DynamicInstance
     {
         gfx::MeshId mesh;
@@ -52,24 +70,30 @@ class World
         glm::quat   spawnRotation;
     };
 
-    Physics      &d_physics;
-    Terrain       d_terrain;
-    Terrain       d_cloudbreakTerrain; // the valley around the Cloudbreak course
-    CourseLayout  d_cloudbreak;        // without its pieces, once built
-    glm::vec3     d_spawn{0.0f};
-    glm::vec3     d_landmark{0.0f};
-    glm::vec3     d_testBed{0.0f};
-    glm::vec3     d_parkour{0.0f};     // where the wall-running course starts
-    glm::vec3     d_arenaSpawn{0.0f};
+    Physics     &d_physics;
+    Terrain      d_terrain;
+    CourseLevel  d_cloudbreak;
+    CourseLevel  d_goldenHour;
+    glm::vec3    d_spawn{0.0f};
+    glm::vec3    d_landmark{0.0f};
+    glm::vec3    d_testBed{0.0f};
+    glm::vec3    d_parkour{0.0f}; // where the wall-running course starts
+    glm::vec3    d_arenaSpawn{0.0f};
     // Per level, in course order: standing on one makes falling off start over from there.
     std::array<std::vector<CourseCheckpoint>, kLevels.size()> d_checkpoints;
-    size_t                       d_checkpoint = 0; // in the current level: 1 + the last reached
-    Level                        d_level = Level::Meadow;
-    std::vector<gfx::MeshId>     d_terrainChunks;
-    std::vector<gfx::MeshId>     d_cloudbreakChunks;
-    std::vector<Mirror>          d_mirrors;
-    std::vector<StaticInstance>  d_statics;
-    std::vector<DynamicInstance> d_dynamics;
+    // in the current level: 1 + the last reached
+    size_t                             d_checkpoint = 0;
+    Level                              d_level = Level::Meadow;
+    std::vector<gfx::MeshId>           d_terrainChunks;
+    std::vector<Mirror>                d_mirrors;
+    std::map<std::string, LoadedModel> d_models; // by "<name>/<part>", once loaded
+    // Golden Hour's resources while it is loaded, and the bodies made for it.
+    gfx::ResourceScope            d_streamedResources;
+    std::vector<JPH::BodyID>      d_streamedBodies;
+    std::vector<JPH::BodyID>     *d_recordBodies = nullptr; // where new static bodies are noted
+    bool                          d_goldenHourLoaded = false;
+    std::vector<StaticInstance>   d_statics;
+    std::vector<DynamicInstance>  d_dynamics;
     // The ball gun's balls: the same balls, created when fired and reused oldest first.
     static constexpr size_t  kMaxShots = 24;
     JPH::ShapeRefC           d_ballShape;
@@ -104,10 +128,14 @@ class World
         // As if the first `count` checkpoints of the current level were reached (for testing).
         void reachCheckpoints(size_t count);
         Level level() const { return d_level; }
+        // Whether the current level is a course with its own checkpoints' headings and sun.
+        bool onCourse() const { return currentCourse() != nullptr; }
         // Whether the player at `position` has fallen off the current level (or its course).
         bool fellOff(glm::vec3 position) const;
         // Only the current level is drawn; the others stay in the physics world, far away.
-        void setLevel(Level level);
+        // Golden Hour's downloaded models and textures are loaded on entering it and freed on
+        // leaving, so other levels don't carry them.
+        void setLevel(Level level, gfx::Renderer &renderer);
         // Gives the renderer the current level's grass, lake and mirror.
         void applyScenery(gfx::Renderer &renderer) const;
         // Whether the current level has terrain (and with it grass and a lake).
@@ -116,6 +144,7 @@ class World
         std::optional<SunPosition> sun() const;
         // The current level's own cloud layer, if it has one.
         std::optional<CloudLayer> clouds() const;
+        std::optional<float> fogDensity() const; // the level's own, if it has one
         glm::vec3 landmark() const { return d_landmark; }
         // Where the material test bed stands (spheres for judging the shading).
         glm::vec3 testBed() const { return d_testBed; }
@@ -129,13 +158,32 @@ class World
         void applyWaterForces(float deltaSeconds);
 
     private:
+        // The current level's course, or none.
+        CourseLevel const *currentCourse() const;
         // The current level's terrain, if it has one.
         Terrain const *levelTerrain() const;
         std::vector<CourseCheckpoint> const &checkpoints() const;
         // Uploads a terrain's mesh in chunks and adds its heightfield to the physics world.
-        std::vector<gfx::MeshId> addTerrain(gfx::Renderer &renderer, Terrain const &terrain);
+        // The terrain's chunks and its collision; `material` (a texture set) tiles across it
+        // every `tile` metres.
+        std::vector<gfx::MeshId> addTerrain(
+            gfx::Renderer &renderer,
+            Terrain const &terrain,
+            std::optional<uint32_t> material = std::nullopt,
+            float tile = 4.0f);
         // Turns a course's pieces into one mesh per zone and their physics bodies.
         void addCourse(gfx::Renderer &renderer, CourseLayout const &layout, Level level);
+        void loadGoldenHour(gfx::Renderer &renderer);
+        void unloadGoldenHour(gfx::Renderer &renderer);
+        // A static body, noted in d_recordBodies while a level loads.
+        JPH::BodyID addStaticBody(
+            JPH::Shape const *shape,
+            glm::vec3 position,
+            glm::quat rotation = glm::quat(1, 0, 0, 0));
+        // Loads the downloaded models a layout places, each file once (see ModelPlacement).
+        void loadModels(gfx::Renderer &renderer, CourseLayout const &layout);
+        // Places a loaded model; does nothing when it could not be loaded.
+        void addModel(ModelPlacement const &placement, Level level);
         // A mirror's glass, facing -z, centred on `center`.
         void addMirror(gfx::Renderer &renderer, glm::vec3 center, glm::vec2 halfSize, Level level);
         void buildRocks(gfx::Renderer &renderer, uint32_t seed);
@@ -152,6 +200,17 @@ class World
         // that needs the double jump, a wall-run chain into a ledge, a narrow shaft and a drop to
         // its finish.
         void buildHardCourse(gfx::Renderer &renderer);
+        // A surf course (as on CS surf maps) off the left of the start platform: wedge ramps to
+        // ride along, across gaps, from side to side and round a bend, down to its finish.
+        void buildSurfCourse(gfx::Renderer &renderer);
+        // A wedge along the ridge `from` -> `to` (arena coordinates): two faces at kRampSteepness
+        // fall `halfWidth` out to each side.
+        void addRamp(
+            gfx::Renderer &renderer,
+            glm::vec3 from,
+            glm::vec3 to,
+            float halfWidth,
+            glm::vec3 color);
         // A block from below the course's base level up to `top`, spanning x[0]..x[1] and
         // z[0]..z[1] (arena coordinates).
         void

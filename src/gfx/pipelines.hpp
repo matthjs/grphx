@@ -38,10 +38,17 @@ struct GraphicsPipelineDesc
 
 // Creates a compute pipeline from one SPIR-V entry point.
 VkPipeline createComputePipeline(
-    VkDevice device, VkPipelineLayout layout, Spirv const &spirv, char const *entry);
+    VkDevice device,
+    VkPipelineCache cache,
+    VkPipelineLayout layout,
+    Spirv const &spirv,
+    char const *entry);
 
 // Creates a pipeline for dynamic rendering; viewport and scissor are set per frame.
-VkPipeline
-createGraphicsPipeline(VkDevice device, VkPipelineLayout layout, GraphicsPipelineDesc const &desc);
+VkPipeline createGraphicsPipeline(
+    VkDevice device,
+    VkPipelineCache cache,
+    VkPipelineLayout layout,
+    GraphicsPipelineDesc const &desc);
 
 } // namespace grphx::gfx

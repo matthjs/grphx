@@ -117,4 +117,11 @@ FetchContent_Declare(fastgltf
     SYSTEM
     GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(JoltPhysics fastgltf)
+# --- meshoptimizer: simplifies photoscanned models to a triangle budget ---
+FetchContent_Declare(meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG v1.3
+    SYSTEM
+    GIT_SHALLOW TRUE)
+
+FetchContent_MakeAvailable(JoltPhysics fastgltf meshoptimizer)

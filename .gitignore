@@ -10,6 +10,9 @@ assets/private/*
 !assets/private/README.md
 *.private.*
 
+# CC0 models downloaded by tools/fetch_assets.py (too large for the repository).
+assets/downloaded/
+
 # Local release packages (cmake --install ... --prefix package/grphx)
 package/
 

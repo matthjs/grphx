@@ -30,6 +30,21 @@ public struct SceneOutput
     public float4 motion : SV_Target4;
 };
 
+// Only export targets the active lighting pass will read.
+public struct DirectOutput
+{
+    public float4 color : SV_Target0;
+    public float4 motion : SV_Target1;
+};
+
+public struct OccludedOutput
+{
+    public float4 color : SV_Target0;
+    public float4 diffuse : SV_Target1;
+    public float4 specular : SV_Target2;
+    public float4 motion : SV_Target3;
+};
+
 public static const float kNoNormal = -1.0;
 
 // The surface normal as SceneOutput.motion.zw stores it.
@@ -135,6 +150,7 @@ public struct Surface
     public float metallic;
     public float4 layers;   // PBR only: x clearcoat, y clearcoat roughness, z sheen, w sheen roughness
     public float3 emission; // light given off (cd/m^2), added to the reflected light
+    public float occlusion; // baked ambient occlusion: 1 open, 0 closed; dims only ambient light
 };
 
 static const int kFurnaceView = 6; // DebugView::Furnace
@@ -278,10 +294,10 @@ public SceneOutput shadeSurface(SceneData scene, Surface surface, int style)
     lit.direct = lerp(sunLight(scene) * shadow * reflectedSun(style, input), fogColor(scene, worldPos), fog);
     lit.direct += surface.emission * (1.0 - fog); // not ambient light: occlusion leaves it alone
     lit.reflectance = reflectedSky(style, input) * (1.0 - fog);
-    lit.diffuse = ambientLight(scene, n) * lit.reflectance;
+    lit.diffuse = ambientLight(scene, n) * lit.reflectance * surface.occlusion;
     lit.specular = float3(0.0);
     if (style == 3 && (scene.skyLighting & kSkyReflectionsBit) != 0)
-        lit.specular = skyReflection(scene, input) * (1.0 - fog);
+        lit.specular = skyReflection(scene, input) * (1.0 - fog) * surface.occlusion;
     lit.nv = nv;
     lit.roughness = roughness;
     return sceneOutput(scene, lit, n);

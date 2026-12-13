@@ -2,8 +2,10 @@
 
 #include "core/log.hpp"
 #include "core/parallel.hpp"
+#include "core/paths.hpp"
 #include "gfx/renderer.hpp"
 #include "world/cloudbreak_course.hpp"
+#include "world/golden_hour_course.hpp"
 #include "world/mesh_builder.hpp"
 #include "world/perlin_noise.hpp"
 
@@ -12,6 +14,8 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
 #include <glm/gtc/constants.hpp>
@@ -20,7 +24,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <limits>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
 
 namespace grphx
 {
@@ -51,7 +61,10 @@ constexpr glm::vec2 kParkourCenter{70.0f, -45.0f};
 // (beyond its terrain). Its own coordinates start at this origin, at the start platform's top.
 constexpr glm::vec3 kArenaOrigin{600.0f, 150.0f, 0.0f};
 constexpr glm::vec3 kGold{0.95f, 0.85f, 0.45f}; // checkpoints and the finish
-constexpr float kArenaBase = 2.0f; // how far the blocks reach below the start platform's top
+constexpr float kArenaBase = 2.0f;      // how far the blocks reach below the start platform's top
+constexpr float kRampSteepness = 60.0f; // degrees: too steep to stand on, so it is surfed
+constexpr float kSurfStart = 18.0f;     // arena x beyond which the surf course lies
+constexpr float kSurfDepth = 110.0f;    // how far below the start platform it may fall
 
 // Material test bed: rows of spheres this far apart, starting behind the tea hill.
 constexpr float kTestBedZ = 9.0f;
@@ -90,6 +103,42 @@ TerrainSettings cloudbreakTerrain(uint32_t seed)
         .seed = seed + 101};
 }
 
+// The Golden Hour valley, far west of the meadow: a flat-topped hill in the middle for the fort,
+// a lake below it to the south and a high rim to hide the horizon behind.
+TerrainSettings goldenHourTerrain(uint32_t seed)
+{
+    return {
+        .hillHeight = 7.0f,
+        .hillScale = 180.0f,
+        .rimHeight = 70.0f,
+        .rimRidges = 1.0f,
+        .teaHillHeight = 9.0f,
+        .teaHillRadius = 50.0f,
+        .teaHillPlateau = 24.0f,
+        .center = {-1600.0f, 0.0f, 0.0f},
+        .lakeCenter = {0.0f, -85.0f},
+        .lakeRadius = 30.0f,
+        .seed = seed + 202};
+}
+
+// World-space texture coordinates on terrain vertices: u along +x, v along +z. The bitangent
+// points up the image (-v, see computeTangents in static_model.cpp).
+void addGroundTexture(gfx::MeshData &mesh, uint32_t material, float tile)
+{
+    mesh.textured.resize(mesh.vertices.size());
+    for (size_t idx = 0; idx != mesh.vertices.size(); ++idx)
+    {
+        glm::vec3 const p(mesh.vertices[idx].position);
+        glm::vec3 const n(mesh.vertices[idx].normal);
+        glm::vec3 const t = glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f) - n * n.x);
+        float const sign =
+            glm::dot(glm::cross(n, t), glm::vec3(0.0f, 0.0f, -1.0f)) < 0.0f ? -1.0f : 1.0f;
+        mesh.textured[idx] = {
+            glm::vec4(p.x / tile, p.z / tile, static_cast<float>(material), 0.0f),
+            glm::vec4(t, sign)};
+    }
+}
+
 JPH::ShapeRefC createShape(JPH::ShapeSettings const &settings)
 {
     auto result = settings.Create();
@@ -103,10 +152,13 @@ JPH::ShapeRefC createShape(JPH::ShapeSettings const &settings)
 World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     d_physics(physics),
     d_terrain(TerrainSettings{.seed = seed}),
-    d_cloudbreakTerrain(cloudbreakTerrain(seed))
+    d_cloudbreak{Terrain(cloudbreakTerrain(seed)), {}, {}},
+    d_goldenHour{Terrain(goldenHourTerrain(seed)), {}, {}}
 {
     d_terrainChunks = addTerrain(renderer, d_terrain);
-    d_cloudbreakChunks = addTerrain(renderer, d_cloudbreakTerrain);
+    d_cloudbreak.chunks = addTerrain(renderer, d_cloudbreak.terrain);
+    // Golden Hour is only planned here; its models and textures load when it is entered.
+    d_goldenHour.layout = goldenHourCourse(d_goldenHour.terrain);
 
     // Start on the tea hill, a few steps from the table, looking out over the meadow.
     d_spawn = {0.0f, d_terrain.heightAt(0.0f, -3.5f) + 0.2f, -3.5f};
@@ -118,15 +170,16 @@ World::World(gfx::Renderer &renderer, Physics &physics, uint32_t seed) :
     buildTestBed(renderer);
     buildParkour(renderer);
     buildArena(renderer);
-    d_cloudbreak = cloudbreakCourse(d_cloudbreakTerrain);
-    addCourse(renderer, d_cloudbreak, Level::Cloudbreak);
-    d_cloudbreak.pieces.clear();
+    d_cloudbreak.layout = cloudbreakCourse(d_cloudbreak.terrain);
+    addCourse(renderer, d_cloudbreak.layout, Level::Cloudbreak);
+    d_cloudbreak.layout.pieces.clear();
     physics.system().OptimizeBroadPhase();
 
     log::info("World: {} static objects, {} dynamic objects", d_statics.size(), d_dynamics.size());
 }
 
-std::vector<gfx::MeshId> World::addTerrain(gfx::Renderer &renderer, Terrain const &terrain)
+std::vector<gfx::MeshId> World::addTerrain(
+    gfx::Renderer &renderer, Terrain const &terrain, std::optional<uint32_t> material, float tile)
 {
     // The terrain in 8 x 8 chunks, so the renderer can skip those out of view.
     constexpr uint32_t kChunkQuads = 32;
@@ -138,10 +191,14 @@ std::vector<gfx::MeshId> World::addTerrain(gfx::Renderer &renderer, Terrain cons
         [&](size_t begin, size_t end)
         {
             for (size_t idx = begin; idx != end; ++idx)
+            {
                 chunkMeshes[idx] = terrain.buildChunk(
                     static_cast<uint32_t>(idx % chunks),
                     static_cast<uint32_t>(idx / chunks),
                     kChunkQuads);
+                if (material)
+                    addGroundTexture(chunkMeshes[idx], *material, tile);
+            }
         });
     std::vector<gfx::MeshId> meshes;
     meshes.reserve(chunkMeshes.size());
@@ -153,38 +210,161 @@ std::vector<gfx::MeshId> World::addTerrain(gfx::Renderer &renderer, Terrain cons
         toJolt(terrain.origin()),
         JPH::Vec3(terrain.spacing(), 1.0f, terrain.spacing()),
         terrain.samples());
-    d_physics.addStatic(createShape(heightfield), glm::vec3(0.0f));
+    addStaticBody(createShape(heightfield), glm::vec3(0.0f));
     return meshes;
+}
+
+JPH::BodyID World::addStaticBody(JPH::Shape const *shape, glm::vec3 position, glm::quat rotation)
+{
+    JPH::BodyID const body = d_physics.addStatic(shape, position, rotation);
+    if (d_recordBodies != nullptr)
+        d_recordBodies->push_back(body);
+    return body;
 }
 
 void World::addCourse(gfx::Renderer &renderer, CourseLayout const &layout, Level level)
 {
     std::vector<MeshBuilder> zones(layout.zones);
+    // Textured pieces: one mesh per texture set (a mesh is textured throughout or not at all).
+    std::map<std::string, MeshBuilder> textured;
+    std::map<std::string, std::optional<uint32_t>> materials;
     for (CoursePiece const &piece : layout.pieces)
     {
-        MeshBuilder &b = zones[piece.zone];
+        MeshBuilder *builder = &zones[piece.zone];
+        if (char const *name = piece.texture.name)
+        {
+            auto [found, added] = materials.try_emplace(name);
+            if (added)
+            {
+                found->second = loadTextureSet(
+                    paths::assetDirectory() / "downloaded" / "polyhaven" / name, renderer);
+                if (not found->second)
+                    log::warn("Missing texture {}: run tools/fetch_assets.py", name);
+            }
+            if (found->second)
+            {
+                builder = &textured[name];
+                // Each piece starts somewhere else in the texture, so neighbours don't repeat.
+                glm::vec3 const c = piece.center;
+                glm::vec2 const offset = glm::fract(
+                    glm::vec2(
+                        std::sin(glm::dot(c, glm::vec3(12.9898f, 78.233f, 37.719f))) * 43758.5453f,
+                        std::sin(glm::dot(c, glm::vec3(39.346f, 11.135f, 83.155f))) * 24634.6345f));
+                builder->setTexture(TextureMapping{*found->second, piece.texture.tile, offset});
+            }
+        }
+        MeshBuilder &b = *builder;
         b.setMaterial(piece.material);
         size_t const first = b.vertexCount();
         glm::vec3 const half = piece.halfSize;
-        if (piece.shape == PieceShape::Box)
-            b.box({0.0f, 0.0f, 0.0f}, half, piece.color);
-        else
-            b.cylinder({0.0f, -half.y, 0.0f}, half.x, 2.0f * half.y, 20, piece.color);
+        switch (piece.shape)
+        {
+            case PieceShape::Box:
+                if (piece.chamfer > 0.0f)
+                    b.chamferedBox({0.0f, 0.0f, 0.0f}, half, piece.chamfer, piece.color);
+                else
+                    b.box({0.0f, 0.0f, 0.0f}, half, piece.color);
+                break;
+            case PieceShape::Cylinder:
+                b.cylinder({0.0f, -half.y, 0.0f}, half.x, 2.0f * half.y, 20, piece.color);
+                break;
+            case PieceShape::Column:
+                b.column({0.0f, -half.y, 0.0f}, half.x, half.z, 2.0f * half.y, 20, piece.color);
+                break;
+        }
         b.place(
             first, glm::translate(glm::mat4(1.0f), piece.center) * glm::mat4_cast(piece.rotation));
         if (not piece.solid)
             continue;
         JPH::ShapeRefC const shape = piece.shape == PieceShape::Box
             ? createShape(JPH::BoxShapeSettings(toJolt(half)))
-            : createShape(JPH::CylinderShapeSettings(half.y, half.x));
-        d_physics.addStatic(shape, piece.center, piece.rotation);
+            : createShape(JPH::CylinderShapeSettings(half.y, std::max(half.x, half.z)));
+        addStaticBody(shape, piece.center, piece.rotation);
     }
     for (MeshBuilder const &zone : zones)
         if (zone.vertexCount() != 0)
             d_statics.push_back({renderer.uploadMesh(zone.data()), glm::mat4(1.0f), level});
+    for (auto const &[name, builder] : textured)
+        d_statics.push_back({renderer.uploadMesh(builder.data()), glm::mat4(1.0f), level});
+    loadModels(renderer, layout);
+    for (ModelPlacement const &placement : layout.models)
+        addModel(placement, level);
     d_checkpoints[static_cast<size_t>(level)] = layout.checkpoints;
     if (layout.mirror.halfSize.x > 0.0f)
         addMirror(renderer, layout.mirror.center, layout.mirror.halfSize, level);
+}
+
+namespace
+{
+
+std::string modelKey(std::string_view name, std::string_view part)
+{
+    return std::format("{}/{}", name, part);
+}
+
+} // namespace
+
+void World::loadModels(gfx::Renderer &renderer, CourseLayout const &layout)
+{
+    std::map<std::string, std::set<std::string>> parts; // per file, the parts placed
+    for (ModelPlacement const &placement : layout.models)
+        if (not d_models.contains(modelKey(placement.name, placement.part)))
+            parts[placement.name].insert(placement.part);
+    for (auto const &[name, wanted] : parts)
+    {
+        std::filesystem::path const file =
+            paths::assetDirectory() / "downloaded" / "polyhaven" / name / (name + ".gltf");
+        if (not std::filesystem::exists(file))
+        {
+            log::warn("Missing model {}: run tools/fetch_assets.py", name);
+            continue;
+        }
+        auto models = loadStaticModels(file, renderer, wanted);
+        if (not models)
+        {
+            log::warn("{}", models.error());
+            continue;
+        }
+        for (auto &[part, model] : *models)
+        {
+            if (not model.solid) // foliage only: nothing to stand on
+            {
+                d_models.emplace(modelKey(name, part), LoadedModel{std::move(model), nullptr});
+                continue;
+            }
+            JPH::VertexList vertices;
+            for (glm::vec3 const &p : model.positions)
+                vertices.push_back({p.x, p.y, p.z});
+            JPH::IndexedTriangleList triangles;
+            for (size_t idx = 0; idx + 2 < model.indices.size(); idx += 3)
+                triangles.push_back(
+                    {model.indices[idx], model.indices[idx + 1], model.indices[idx + 2]});
+            JPH::ShapeRefC const shape =
+                createShape(JPH::MeshShapeSettings(std::move(vertices), std::move(triangles)));
+            d_models.emplace(modelKey(name, part), LoadedModel{std::move(model), shape});
+        }
+    }
+}
+
+void World::addModel(ModelPlacement const &placement, Level level)
+{
+    auto const found = d_models.find(modelKey(placement.name, placement.part));
+    if (found == d_models.end())
+        return;
+    LoadedModel const &model = found->second;
+    glm::quat const rotation = glm::angleAxis(placement.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 const transform = glm::translate(glm::mat4(1.0f), placement.position) *
+        glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), glm::vec3(placement.scale));
+    if (model.model.solid)
+        d_statics.push_back({model.model.mesh, transform, level});
+    if (model.model.foliage) // leaves: drawn, but walked through
+        d_statics.push_back({*model.model.foliage, transform, level});
+    if (placement.solid and model.shape)
+        addStaticBody(
+            createShape(
+                JPH::ScaledShapeSettings(model.shape, JPH::Vec3::sReplicate(placement.scale))),
+            placement.position,
+            rotation);
 }
 
 glm::vec3 World::spawnPoint() const
@@ -196,7 +376,9 @@ glm::vec3 World::spawnPoint() const
         case Level::Parkour:
             return d_arenaSpawn;
         case Level::Cloudbreak:
-            return d_cloudbreak.spawn;
+            return d_cloudbreak.layout.spawn;
+        case Level::GoldenHour:
+            return d_goldenHour.layout.spawn;
     }
     return d_spawn;
 }
@@ -222,10 +404,46 @@ float World::restartYaw() const
     return d_checkpoint == 0 ? 180.0f : checkpoints()[d_checkpoint - 1].yaw;
 }
 
-void World::setLevel(Level level)
+void World::setLevel(Level level, gfx::Renderer &renderer)
 {
+    if (d_level == Level::GoldenHour and level != Level::GoldenHour)
+        unloadGoldenHour(renderer);
     d_level = level;
     d_checkpoint = 0;
+    if (level == Level::GoldenHour and not d_goldenHourLoaded)
+        loadGoldenHour(renderer);
+}
+
+void World::loadGoldenHour(gfx::Renderer &renderer)
+{
+    renderer.beginResourceScope();
+    d_recordBodies = &d_streamedBodies;
+    std::optional<uint32_t> ground;
+    if (char const *texture = d_goldenHour.layout.groundTexture)
+    {
+        ground = loadTextureSet(
+            paths::assetDirectory() / "downloaded" / "polyhaven" / texture, renderer);
+        if (not ground)
+            log::warn("Missing ground texture {}: run tools/fetch_assets.py", texture);
+    }
+    d_goldenHour.chunks =
+        addTerrain(renderer, d_goldenHour.terrain, ground, d_goldenHour.layout.groundTile);
+    addCourse(renderer, d_goldenHour.layout, Level::GoldenHour);
+    d_recordBodies = nullptr;
+    d_streamedResources = renderer.endResourceScope();
+    d_physics.system().OptimizeBroadPhase();
+    d_goldenHourLoaded = true;
+}
+
+void World::unloadGoldenHour(gfx::Renderer &renderer)
+{
+    std::erase_if(d_statics, [](StaticInstance const &s) { return s.level == Level::GoldenHour; });
+    std::erase_if(d_mirrors, [](Mirror const &m) { return m.level == Level::GoldenHour; });
+    d_models.clear(); // only Golden Hour places downloaded models
+    d_goldenHour.chunks.clear();
+    renderer.releaseResources(d_streamedResources);
+    d_physics.removeBodies(d_streamedBodies);
+    d_goldenHourLoaded = false;
 }
 
 std::optional<char const *> World::reachCheckpoint(glm::vec3 position)
@@ -711,6 +929,8 @@ void World::buildArena(gfx::Renderer &renderer)
         d_checkpoints[static_cast<size_t>(Level::Parkour)],
         {},
         [](CourseCheckpoint const &checkpoint) { return checkpoint.min.z; });
+    // The surf course's own come after them, in the order they are ridden.
+    buildSurfCourse(renderer);
 }
 
 void World::buildArenaFinale(gfx::Renderer &renderer)
@@ -832,6 +1052,119 @@ void World::buildHardCourse(gfx::Renderer &renderer)
     addBlock(renderer, {-18.0f - 146.0f, 16.8f, -72.0f}, {0.3f, 0.3f, 3.1f}, kGold);
 }
 
+// From the start platform's left edge (x = 18) along +x, ridden at z = -72: hold the input into a
+// ramp to stay on it and steer along it; gravity down the ridges and the drop-in build the speed.
+//   a deck and an arch, then a steep drop-in ramp
+//   a long, nearly level ramp across a gap: learn to stay on
+//   two ramps off to either side: cross over in the air
+//   a deck with a checkpoint, then a ramp curving round to the left
+//   a long jump across to the final ramp, and the finish deck
+void World::buildSurfCourse(gfx::Renderer &renderer)
+{
+    glm::vec3 const deck{0.92f, 0.90f, 0.86f};
+    glm::vec3 const dropIn{0.20f, 0.72f, 0.80f};
+    glm::vec3 const learn{0.30f, 0.55f, 0.92f};
+    glm::vec3 const zigzag{0.62f, 0.38f, 0.90f};
+    glm::vec3 const bend{0.95f, 0.45f, 0.62f};
+    glm::vec3 const finale{0.98f, 0.66f, 0.22f};
+    constexpr float kHalfWidth = 4.5f;
+
+    // A flat deck, its top at `top`.
+    auto const platform = [&](glm::vec2 x, glm::vec2 z, float top, glm::vec3 color)
+    {
+        addBlock(
+            renderer,
+            {0.5f * (x[0] + x[1]), top - 1.0f, 0.5f * (z[0] + z[1])},
+            {0.5f * (x[1] - x[0]), 1.0f, 0.5f * (z[1] - z[0])},
+            color);
+    };
+    // An arch across the course at `x`, standing on `top`.
+    auto const arch = [&](float x, float top, glm::vec3 color)
+    {
+        for (float const z : {-74.6f, -69.4f})
+            addBlock(renderer, {x, top + 1.5f, z}, {0.3f, 1.5f, 0.3f}, color);
+        addBlock(renderer, {x, top + 3.2f, -72.0f}, {0.3f, 0.2f, 2.9f}, color);
+    };
+
+    platform({kSurfStart, 25.0f}, {-75.0f, -69.0f}, 0.0f, deck);
+    arch(24.4f, 0.0f, dropIn);
+    addRamp(renderer, {27.0f, -1.0f, -74.5f}, {67.0f, -9.5f, -74.5f}, kHalfWidth, dropIn);
+    addRamp(renderer, {74.0f, -14.0f, -74.5f}, {110.0f, -15.8f, -74.5f}, kHalfWidth, learn);
+    addRamp(renderer, {117.0f, -20.3f, -68.5f}, {147.0f, -21.8f, -68.5f}, kHalfWidth, zigzag);
+    addRamp(renderer, {154.0f, -26.3f, -75.5f}, {184.0f, -27.8f, -75.5f}, kHalfWidth, zigzag);
+
+    platform({190.0f, 202.0f}, {-78.0f, -66.0f}, -32.0f, deck);
+    addCheckpoint(renderer, {196.0f, -72.0f}, {3.0f, 3.0f}, -32.0f, "Checkpoint");
+
+    // The bend: short ridges, each turned 9 degrees further, ridden on the inside of the turn.
+    glm::vec3 ridge{205.0f, -33.5f, -69.5f};
+    float heading = 0.0f;
+    for (size_t idx = 0; idx != 6; ++idx)
+    {
+        glm::vec3 const direction{std::cos(heading), -0.07f, -std::sin(heading)};
+        glm::vec3 const next = ridge + direction * 7.0f;
+        // Each overlaps the next a little, so the faces meet without a gap.
+        addRamp(renderer, ridge - direction * 0.4f, next + direction * 0.4f, kHalfWidth, bend);
+        ridge = next;
+        heading += glm::radians(9.0f);
+    }
+
+    // Across a long gap to the final ramp, then the finish.
+    glm::vec3 const along{std::cos(heading), 0.0f, -std::sin(heading)};
+    glm::vec3 const side{std::sin(heading), 0.0f, std::cos(heading)}; // to the right of `along`
+    // A little to the right: the rider, left of the bend's ridge, lands on the left face.
+    glm::vec3 const start = ridge + along * 16.0f + glm::vec3(0.0f, -7.0f, 0.0f) + side * 1.0f;
+    glm::vec3 const end = start + along * 44.0f + glm::vec3(0.0f, -4.0f, 0.0f);
+    addRamp(renderer, start, end, kHalfWidth, finale);
+
+    glm::vec3 const finish = end + along * 12.0f - side * 1.5f;
+    float const top = end.y - 6.0f;
+    platform({finish.x - 6.0f, finish.x + 6.0f}, {finish.z - 6.0f, finish.z + 6.0f}, top, deck);
+    addCheckpoint(renderer, {finish.x, finish.z}, {3.0f, 3.0f}, top, "Surf course done!");
+    for (float const offset : {-2.9f, 2.9f})
+    {
+        glm::vec3 const post = finish + side * offset;
+        addBlock(renderer, {post.x, top + 2.25f, post.z}, {0.3f, 2.25f, 0.3f}, kGold);
+    }
+}
+
+void World::addRamp(
+    gfx::Renderer &renderer, glm::vec3 from, glm::vec3 to, float halfWidth, glm::vec3 color)
+{
+    glm::vec3 const flat = glm::normalize(glm::vec3(to.x - from.x, 0.0f, to.z - from.z));
+    glm::vec3 const side = glm::cross(flat, glm::vec3(0.0f, 1.0f, 0.0f)) * halfWidth;
+    glm::vec3 const drop{0.0f, halfWidth * std::tan(glm::radians(kRampSteepness)), 0.0f};
+    std::array<glm::vec3, 6> corners{
+        from, from - side - drop, from + side - drop, to, to - side - drop, to + side - drop};
+    glm::vec3 center(0.0f);
+    for (glm::vec3 const &corner : corners)
+        center += corner / 6.0f;
+    for (glm::vec3 &corner : corners)
+        corner -= center;
+
+    MeshBuilder b;
+    b.setMaterial(kPainted);
+    glm::vec3 const inside(0.0f);
+    auto const quad = [&](size_t p0, size_t p1, size_t p2, size_t p3)
+    {
+        b.triangle(corners[p0], corners[p1], corners[p2], color, inside);
+        b.triangle(corners[p0], corners[p2], corners[p3], color, inside);
+    };
+    quad(0, 3, 4, 1); // the faces
+    quad(0, 2, 5, 3);
+    quad(1, 4, 5, 2);                                              // the underside
+    b.triangle(corners[0], corners[1], corners[2], color, inside); // the ends
+    b.triangle(corners[3], corners[4], corners[5], color, inside);
+    glm::vec3 const position = kArenaOrigin + center;
+    d_statics.push_back(
+        {renderer.uploadMesh(b.data()), glm::translate(glm::mat4(1.0f), position), Level::Parkour});
+
+    JPH::Array<JPH::Vec3> points;
+    for (glm::vec3 const &corner : corners)
+        points.push_back(toJolt(corner));
+    d_physics.addStatic(createShape(JPH::ConvexHullShapeSettings(points, 0.02f)), position);
+}
+
 void World::addColumn(gfx::Renderer &renderer, glm::vec2 x, glm::vec2 z, float top, glm::vec3 color)
 {
     constexpr float kBottom = -kArenaBase;
@@ -861,15 +1194,19 @@ bool World::fellOff(glm::vec3 position) const
         case Level::Meadow:
             return position.y < -60.0f;
         case Level::Parkour:
-            return position.y < kArenaOrigin.y - 40.0f;
+            // The surf course descends far below the rest of the arena.
+            return position.y <
+                kArenaOrigin.y - (position.x > kArenaOrigin.x + kSurfStart ? kSurfDepth : 40.0f);
         case Level::Cloudbreak:
+        case Level::GoldenHour:
             break;
     }
-    if (position.y < d_cloudbreakTerrain.waterLevel() - 25.0f)
+    CourseLevel const &course = *currentCourse();
+    if (position.y < course.terrain.waterLevel() - 25.0f)
         return true;
     // High up the course, the ground below is out of bounds.
-    return d_checkpoint >= d_cloudbreak.groundIsOutFrom and
-        position.y < d_cloudbreakTerrain.heightAt(position.x, position.z) + 0.3f;
+    return d_checkpoint >= course.layout.groundIsOutFrom and
+        position.y < course.terrain.heightAt(position.x, position.z) + 0.3f;
 }
 
 Terrain const *World::levelTerrain() const
@@ -881,7 +1218,23 @@ Terrain const *World::levelTerrain() const
         case Level::Parkour:
             return nullptr;
         case Level::Cloudbreak:
-            return &d_cloudbreakTerrain;
+        case Level::GoldenHour:
+            return &currentCourse()->terrain;
+    }
+    return nullptr;
+}
+
+World::CourseLevel const *World::currentCourse() const
+{
+    switch (d_level)
+    {
+        case Level::Cloudbreak:
+            return &d_cloudbreak;
+        case Level::GoldenHour:
+            return &d_goldenHour;
+        case Level::Meadow:
+        case Level::Parkour:
+            break;
     }
     return nullptr;
 }
@@ -891,13 +1244,16 @@ void World::applyScenery(gfx::Renderer &renderer) const
     if (Terrain const *terrain = levelTerrain())
     {
         glm::vec3 const origin = terrain->origin();
+        // A level without grass: the whole field is bare.
+        CourseLevel const *course = currentCourse();
+        bool const grass = course == nullptr or course->layout.grass;
         renderer.setGrassField(
             {terrain->heights(),
              terrain->samples(),
              terrain->spacing(),
              {origin.x, origin.z},
-             {0.0f, 0.0f},
-             {0.0f, 0.0f}});
+             {origin.x, origin.z},
+             grass ? glm::vec2(0.0f) : glm::vec2(1e6f)});
         renderer.setLake(lake());
     }
     for (Mirror const &mirror : d_mirrors)
@@ -907,17 +1263,28 @@ void World::applyScenery(gfx::Renderer &renderer) const
 
 std::optional<CloudLayer> World::clouds() const
 {
-    if (d_level != Level::Cloudbreak or d_cloudbreak.clouds.thickness <= 0.0f)
+    CourseLevel const *course = currentCourse();
+    if (course == nullptr or course->layout.clouds.thickness <= 0.0f)
         return std::nullopt;
-    return d_cloudbreak.clouds;
+    return course->layout.clouds;
+}
+
+std::optional<float> World::fogDensity() const
+{
+    CourseLevel const *course = currentCourse();
+    if (course == nullptr or course->layout.fogDensity < 0.0f)
+        return std::nullopt;
+    return course->layout.fogDensity;
 }
 
 std::optional<SunPosition> World::sun() const
 {
-    if (d_level != Level::Cloudbreak or d_cloudbreak.sunElevations.empty())
+    CourseLevel const *course = currentCourse();
+    if (course == nullptr or course->layout.sunElevations.empty())
         return std::nullopt;
-    size_t const stage = std::min(d_checkpoint, d_cloudbreak.sunElevations.size() - 1);
-    return SunPosition{d_cloudbreak.sunAzimuth, d_cloudbreak.sunElevations[stage]};
+    CourseLayout const &layout = course->layout;
+    size_t const stage = std::min(d_checkpoint, layout.sunElevations.size() - 1);
+    return SunPosition{layout.sunAzimuth, layout.sunElevations[stage]};
 }
 void World::addBlock(
     gfx::Renderer &renderer, glm::vec3 center, glm::vec3 halfSize, glm::vec3 color, float pitch)
@@ -1058,8 +1425,8 @@ void World::collectDraws(std::vector<gfx::DrawItem> &out, float fraction) const
     if (meadow)
         for (gfx::MeshId const chunk : d_terrainChunks)
             out.push_back({chunk, glm::mat4(1.0f), 0});
-    if (d_level == Level::Cloudbreak)
-        for (gfx::MeshId const chunk : d_cloudbreakChunks)
+    if (CourseLevel const *course = currentCourse())
+        for (gfx::MeshId const chunk : course->chunks)
             out.push_back({chunk, glm::mat4(1.0f), 0});
     for (auto const &s : d_statics)
         if (s.level == d_level)

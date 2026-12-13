@@ -73,6 +73,15 @@ struct Lake
     float     level = 0.0f;
 };
 
+// The meshes, textures and materials a scope made (Renderer::beginResourceScope).
+struct ResourceScope
+{
+    std::vector<MeshId>   meshes;
+    std::vector<uint32_t> textures;
+    uint32_t              firstMaterial = 0;
+    uint32_t              materialCount = 0;
+};
+
 // Saves an RGBA image (ImageData::rgba) as a PNG, logging the outcome. False if it failed.
 bool writePng(std::filesystem::path const &path, ImageData const &image);
 
@@ -106,6 +115,7 @@ class Renderer
     static constexpr uint32_t   kBrdfLutSize = 64;
     static constexpr float      kCloudShadowArea = 6000.0f; // metres covered around the camera
     static constexpr uint32_t   kInvalidIndex = ~0u;
+    static constexpr uint32_t   kMaxMaterials = 512;
 
     struct Frame
     {
@@ -120,44 +130,66 @@ class Renderer
         Buffer      exposure;      // this frame's exposure, copied back for the CPU
     };
 
+    // The pipelines one pass draws its meshes with, by kind of mesh.
+    struct DrawPipelines
+    {
+        VkPipeline plain = VK_NULL_HANDLE;    // static meshes with vertex colours
+        VkPipeline textured = VK_NULL_HANDLE; // static meshes with materials
+        VkPipeline masked = VK_NULL_HANDLE;   // the same, cut out by alpha
+        VkPipeline skinned = VK_NULL_HANDLE;
+    };
+
+    struct ScenePipelines
+    {
+        VkPipeline sky = VK_NULL_HANDLE;
+        VkPipeline mesh = VK_NULL_HANDLE;
+        VkPipeline texturedMesh = VK_NULL_HANDLE; // meshes with materials (TexturedVertex)
+        VkPipeline maskedMesh = VK_NULL_HANDLE;   // the same, cut out by alpha (foliage)
+        VkPipeline meshWireframe = VK_NULL_HANDLE;
+        VkPipeline skinned = VK_NULL_HANDLE;
+        VkPipeline skinnedWireframe = VK_NULL_HANDLE;
+        VkPipeline grass = VK_NULL_HANDLE;
+    };
+
     struct Pipelines
     {
-        VkPipeline    sky = VK_NULL_HANDLE;
-        VkPipeline    mesh = VK_NULL_HANDLE;
-        VkPipeline    meshWireframe = VK_NULL_HANDLE;
-        VkPipeline    skinned = VK_NULL_HANDLE;
-        VkPipeline    skinnedWireframe = VK_NULL_HANDLE;
-        VkPipeline    grass = VK_NULL_HANDLE;
-        VkPipeline    reflectedSky = VK_NULL_HANDLE;
-        VkPipeline    reflectedMesh = VK_NULL_HANDLE;
-        VkPipeline    reflectedSkinned = VK_NULL_HANDLE;
-        VkPipeline    reflectedGrass = VK_NULL_HANDLE;
-        VkPipeline    grassCulling = VK_NULL_HANDLE;
-        VkPipeline    shadowMesh = VK_NULL_HANDLE;
-        VkPipeline    shadowSkinned = VK_NULL_HANDLE;
-        VkPipeline    shadowMesh16 = VK_NULL_HANDLE;     // the same, for a 16-bit shadow map
-        VkPipeline    shadowSkinned16 = VK_NULL_HANDLE;
-        VkPipeline    ambientOcclusion = VK_NULL_HANDLE; // SSAO
-        VkPipeline    ambientOcclusionBitmask = VK_NULL_HANDLE;
-        VkPipeline    exposure = VK_NULL_HANDLE;
-        VkPipeline    bloomDownsample = VK_NULL_HANDLE;
-        VkPipeline    bloomUpsample = VK_NULL_HANDLE;
-        VkPipeline    transmittanceLut = VK_NULL_HANDLE;
-        VkPipeline    skyViewLut = VK_NULL_HANDLE;
-        VkPipeline    clouds = VK_NULL_HANDLE;
-        VkPipeline    cloudShadow = VK_NULL_HANDLE;
-        VkPipeline    cloudEnvironment = VK_NULL_HANDLE;
-        VkPipeline    cloudOverlay = VK_NULL_HANDLE;
-        VkPipeline    environmentCapture = VK_NULL_HANDLE;
-        VkPipeline    environmentPrefilter = VK_NULL_HANDLE;
-        VkPipeline    skyIrradiance = VK_NULL_HANDLE;
-        VkPipeline    brdfLut = VK_NULL_HANDLE;
-        VkPipeline    indirect = VK_NULL_HANDLE;
-        VkPipeline    water = VK_NULL_HANDLE;
-        VkPipeline    underwater = VK_NULL_HANDLE;
-        VkPipeline    present = VK_NULL_HANDLE;
-        VkPipeline    taa = VK_NULL_HANDLE;
-        WavePipelines waves;
+        ScenePipelines direct;
+        ScenePipelines occluded;
+        ScenePipelines bounced;
+        VkPipeline     reflectedSky = VK_NULL_HANDLE;
+        VkPipeline     reflectedMesh = VK_NULL_HANDLE;
+        VkPipeline     reflectedTexturedMesh = VK_NULL_HANDLE;
+        VkPipeline     reflectedMaskedMesh = VK_NULL_HANDLE;
+        VkPipeline     reflectedSkinned = VK_NULL_HANDLE;
+        VkPipeline     reflectedGrass = VK_NULL_HANDLE;
+        VkPipeline     grassCulling = VK_NULL_HANDLE;
+        VkPipeline     shadowMesh = VK_NULL_HANDLE;
+        VkPipeline     shadowSkinned = VK_NULL_HANDLE;
+        VkPipeline     shadowMesh16 = VK_NULL_HANDLE;     // the same, for a 16-bit shadow map
+        VkPipeline     shadowMasked = VK_NULL_HANDLE;     // cut out by alpha
+        VkPipeline     shadowMasked16 = VK_NULL_HANDLE;
+        VkPipeline     shadowSkinned16 = VK_NULL_HANDLE;
+        VkPipeline     ambientOcclusion = VK_NULL_HANDLE; // SSAO
+        VkPipeline     ambientOcclusionBitmask = VK_NULL_HANDLE;
+        VkPipeline     exposure = VK_NULL_HANDLE;
+        VkPipeline     bloomDownsample = VK_NULL_HANDLE;
+        VkPipeline     bloomUpsample = VK_NULL_HANDLE;
+        VkPipeline     transmittanceLut = VK_NULL_HANDLE;
+        VkPipeline     skyViewLut = VK_NULL_HANDLE;
+        VkPipeline     clouds = VK_NULL_HANDLE;
+        VkPipeline     cloudShadow = VK_NULL_HANDLE;
+        VkPipeline     cloudEnvironment = VK_NULL_HANDLE;
+        VkPipeline     cloudOverlay = VK_NULL_HANDLE;
+        VkPipeline     environmentCapture = VK_NULL_HANDLE;
+        VkPipeline     environmentPrefilter = VK_NULL_HANDLE;
+        VkPipeline     skyIrradiance = VK_NULL_HANDLE;
+        VkPipeline     brdfLut = VK_NULL_HANDLE;
+        VkPipeline     indirect = VK_NULL_HANDLE;
+        VkPipeline     water = VK_NULL_HANDLE;
+        VkPipeline     underwater = VK_NULL_HANDLE;
+        VkPipeline     present = VK_NULL_HANDLE;
+        VkPipeline     taa = VK_NULL_HANDLE;
+        WavePipelines  waves;
     };
 
     // Reflections combine all lighting in one colour target and need no motion history.
@@ -224,15 +256,20 @@ class Renderer
 
     struct GpuMesh
     {
-        Buffer      vertices; // skinned: PackedSkinnedVertex (gfx/vertex_packing.hpp)
-        Buffer      morphs; // skinned: PackedMorph, for the vertices with expression offsets
-        Buffer      indices;
-        VkIndexType indexType = VK_INDEX_TYPE_UINT32; // 16-bit where the vertices allow
-        uint32_t    indexCount = 0;
-        bool        skinned = false;
-        glm::vec3   boundsCenter{0.0f}; // in mesh space
-        glm::vec3   boundsHalfSize{0.0f};
-        float       boundsRadius = 0.0f;
+        Buffer vertices; // skinned: PackedSkinnedVertex (gfx/vertex_packing.hpp)
+        Buffer textured; // static with materials: TexturedVertex per vertex
+        // skinned: PackedMorph, for the vertices with expression offsets
+        Buffer                morphs;
+        Buffer                indices;
+        VkIndexType           indexType = VK_INDEX_TYPE_UINT32; // 16-bit where the vertices allow
+        uint32_t              indexCount = 0;
+        bool                  skinned = false;
+        bool                  masked = false; // cut out by alpha: its own pipelines
+        std::optional<MeshId> coarser; // drawn instead beyond `coarserFrom` radii away
+        float                 coarserFrom = 0.0f;
+        glm::vec3             boundsCenter{0.0f}; // in mesh space
+        glm::vec3             boundsHalfSize{0.0f};
+        float                 boundsRadius = 0.0f;
     };
 
     Context                    &d_context;
@@ -303,6 +340,7 @@ class Renderer
     Image    d_aoTarget;
     uint32_t d_hdrTextureIndex = kInvalidIndex;
     uint32_t d_depthTextureIndex = kInvalidIndex;
+    uint32_t d_depthReadTexture = kInvalidIndex; // the same, while it is also depth tested
     uint32_t d_aoTextureIndex = kInvalidIndex;
     uint32_t d_aoStorageIndex = kInvalidIndex;
     uint32_t d_hdrStorageIndex = kInvalidIndex;
@@ -404,9 +442,13 @@ class Renderer
     uint32_t  d_materialSamplerIndex = 0;
     // The wave textures: repeating, mipmapped, a little anisotropic (LEAN mapping turns what
     // the filtering averages away into roughness, so little anisotropy is needed).
-    VkSampler          d_waveSampler = VK_NULL_HANDLE;
-    uint32_t           d_waveSamplerIndex = 0;
-    std::vector<Image> d_textures;
+    VkSampler                           d_waveSampler = VK_NULL_HANDLE;
+    uint32_t                            d_waveSamplerIndex = 0;
+    std::unordered_map<uint32_t, Image> d_textures;  // by bindless slot
+    std::optional<ResourceScope>        d_scope;     // being recorded
+    std::vector<MeshId>                 d_freeMeshes;
+    Buffer                              d_materials; // TexturedMaterial[kMaxMaterials], mapped
+    uint32_t                            d_materialCount = 0;
 
     Buffer             d_grassHeights;
     std::vector<float> d_terrainHeights;     // CPU copy, level 0 of the max-height pyramid
@@ -449,7 +491,7 @@ class Renderer
     }};
 
     public:
-        Renderer(Context &context, VkExtent2D windowExtent, bool vsync);
+        Renderer(Context &context, VkExtent2D windowExtent, bool vsync, bool offscreen);
         ~Renderer();
         Renderer(Renderer const &) = delete;
         Renderer &operator=(Renderer const &) = delete;
@@ -458,10 +500,22 @@ class Renderer
 
         // Uploads a mesh to the GPU once; draw it by passing the returned id in a DrawItem.
         MeshId uploadMesh(MeshData const &mesh);
+        // Draws `coarse` in place of `fine` once the camera is more than `ratio` times the
+        // draw's radius away (a level of detail; chains: `coarse` may have its own).
+        void setLevelOfDetail(MeshId fine, MeshId coarse, float ratio);
         // Uploads an sRGB colour texture with mipmaps; returns its bindless index.
         uint32_t uploadTexture(ImageData const &image);
+        // Everything uploaded between these (meshes, textures, materials) belongs to one scope,
+        // freed together: a level's assets, loaded when it is entered.
+        void beginResourceScope();
+        ResourceScope endResourceScope();
+        // Waits for the GPU, then frees the scope's resources. Materials go as a stack: no
+        // other material may have been added after the scope's.
+        void releaseResources(ResourceScope &scope);
+        // Adds a material for textured meshes (TexturedVertex::texcoord.z); returns its index.
+        uint32_t addMaterial(TexturedMaterial const &material);
         // Textures may be given as BC7 mip chains (ImageData::bc7) on this GPU.
-        bool compressedTextures() const { return false; } // TEMP: disable BC7 test
+        bool compressedTextures() const { return d_context.bc7(); }
         void setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize);
         void setGrassField(GrassField const &field);
         void setLake(Lake const &lake);
@@ -572,8 +626,7 @@ class Renderer
             VkCommandBuffer cmd,
             Frame const &frame,
             FrameInput const &input,
-            VkPipeline staticPipeline,
-            VkPipeline skinnedPipeline,
+            DrawPipelines const &pipelines,
             glm::mat4 const &viewProj,
             uint32_t cascade);
         void prepareGrassBuffers(RenderSettings const &settings);
@@ -583,7 +636,8 @@ class Renderer
             VkCommandBuffer cmd,
             Frame const &frame,
             RenderSettings const &settings,
-            bool reflection);
+            VkPipeline pipeline,
+            size_t firstRing);
         void recordAmbientOcclusion(
             VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings);
         void recordBloom(VkCommandBuffer cmd, RenderSettings const &settings);

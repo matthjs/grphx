@@ -261,10 +261,42 @@ barriers cost only about 0.6%: how much barrier precision matters depends strong
 2. `vkAcquireNextImageKHR`: get a swapchain image; recreate the swapchain if the window changed.
 3. Write `SceneData` through its mapped pointer.
 4. Declare the passes and compile the graph; place the transient images again if needed.
-5. Record: per pass, one `vkCmdPipelineBarrier2` if needed, timestamps around it, then its
+5. Record: per pass, one `vkCmdPipelineBarrier2` if needed, then its
    `vkCmdDispatch`, `vkCmdBeginRendering` + draws or copies.
 6. `vkQueueSubmit2` per submission, each raising its queue's timeline; the last one signals the
    swapchain's "rendering finished" semaphore. Then `vkQueuePresentKHR`.
+
+The normal frame uses two timestamps. Opening the developer panel, running async compute or
+reaching the final three frames of a limited run enables per-pass timestamps. The CPU reads
+one contiguous range per queue when the frame slot retires.
+
+In a `--frame-log` CSV, `gpu_ms` spans the first and last GPU timestamps, including gaps
+between submissions. Older logs counted only the union of timed Vulkan passes. The optional
+`external_gpu_ms` measures MetalFX inside that span and reads zero when unavailable. Both
+columns lag CPU measurements by two frames. The current frame's `submit_ms` measures CPU
+time inside `vkQueueSubmit2`, already included in Record + submit. The `submit_cpu_ms` column uses a thread clock on macOS and Linux
+and reads zero where unavailable. It excludes time the thread spends asleep or descheduled.
+Compare it with `submit_ms` to distinguish active work from blocking. Driver workers can run
+on other threads. The `raw_ms` interval ends at the start of the row's frame, so check the
+preceding row for a stall. The `occluded` column records when SDL reports the window as
+covered. Use `--offscreen` to remove presentation waits from a benchmark.
+
+With VSync off the Apple GPU path requests two swapchain images. On the M5 Pro, requesting
+three introduced intermittent waits in the submission that first touched the display image.
+VSync and other GPUs retain the three-image request. The surface can supply more images than
+requested. The startup log records the actual count and presentation mode.
+
+The scene pipelines write two attachments for direct output (HDR and motion), four with AO
+(adding diffuse and specular light) and five when gathering bounced light (adding reflectance).
+Motion is always last. The fragment entry, pipeline formats and rendering attachments must use
+the same order. Only the active targets enter the graph as scene writes, so other passes can
+reuse transient memory. Grass culling rejects whole 8 × 8 patches outside each ring before
+generating the jittered roots. The remaining cells still undergo individual visibility tests.
+
+Static buffers prefer device memory. If the allocator can map that memory, the loader writes
+and flushes it directly. Otherwise it copies through a staging buffer. Pipeline builds reuse
+driver data from a local Vulkan cache keyed by GPU, driver, pointer size and pipeline cache UUID.
+A missing or corrupt entry falls back to a fresh build.
 
 ## 3.9 Debugging and portability
 

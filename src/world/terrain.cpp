@@ -3,6 +3,7 @@
 #include "core/parallel.hpp"
 #include "world/perlin_noise.hpp"
 
+#include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -71,9 +72,14 @@ Terrain::Terrain(TerrainSettings const &settings) :
                     // Hills rise towards the edge of the world, enclosing the meadow in a round
                     // bowl.
                     float const edge = std::sqrt(wx * wx + wz * wz) / half;
-                    float const rim =
-                        std::pow(std::clamp((edge - 0.75f) / 0.3f, 0.0f, 1.0f), 2.0f) *
+                    float rim = std::pow(std::clamp((edge - 0.75f) / 0.3f, 0.0f, 1.0f), 2.0f) *
                         settings.rimHeight;
+                    if (settings.rimRidges > 0.0f) // ridged noise: sharp crests, broad valleys
+                    {
+                        float const ridge =
+                            1.0f - std::abs(noise.fbm(wx / 120.0f + 40.0f, wz / 120.0f, 3));
+                        rim *= glm::mix(1.0f, 0.4f + 1.1f * ridge, settings.rimRidges);
+                    }
 
                     d_heights[static_cast<size_t>(z) * n + x] =
                         center.y + teaHill + (hills + detail) * surroundings + rim;

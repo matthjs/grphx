@@ -12,7 +12,8 @@ controls.
 
 - C++23, Vulkan 1.4, Slang shaders, CMake presets + Ninja + FetchContent
 - Platforms: Windows (primary), macOS (MoltenVK), Linux. Never break the other platforms.
-- Libraries: SDL3, GLM, VMA, vk-bootstrap, Dear ImGui, Tracy, Jolt Physics, fastgltf, stb
+- Libraries: SDL3, GLM, VMA, vk-bootstrap, Dear ImGui, Tracy, Jolt Physics, fastgltf, stb,
+  meshoptimizer
 
 **Animations and emotes:** read `docs/engine/13-emotes-and-models.md` first. Emotes are data
 (`assets/motion/emotes.json`), not code. Check them with `grphx --emote <name> --contact-sheet

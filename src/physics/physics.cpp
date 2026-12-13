@@ -151,6 +151,16 @@ JPH::BodyID Physics::addStatic(JPH::Shape const *shape, glm::vec3 position, glm:
     return bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
 }
 
+void Physics::removeBodies(std::vector<JPH::BodyID> &bodies)
+{
+    if (bodies.empty())
+        return;
+    auto const count = static_cast<int>(bodies.size());
+    this->bodies().RemoveBodies(bodies.data(), count);
+    this->bodies().DestroyBodies(bodies.data(), count);
+    bodies.clear();
+}
+
 JPH::BodyID Physics::addDynamic(
     JPH::Shape const *shape, glm::vec3 position, glm::quat rotation, float massKg, float friction)
 {

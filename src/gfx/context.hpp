@@ -16,9 +16,10 @@ namespace grphx::gfx
 
 enum class MemoryUsage
 {
-    GpuOnly,  // fastest for the GPU, not CPU-accessible
-    Upload,   // CPU writes, GPU reads (persistently mapped)
-    Readback, // GPU writes, CPU reads (persistently mapped)
+    StaticUpload, // prefer device memory, write directly where visible
+    GpuOnly,      // fastest for the GPU, not CPU-accessible
+    Upload,       // CPU writes, GPU reads (persistently mapped)
+    Readback,     // GPU writes, CPU reads (persistently mapped)
 };
 
 struct Buffer

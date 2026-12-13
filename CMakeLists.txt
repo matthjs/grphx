@@ -85,7 +85,7 @@ grphx_configure(grphx_simulation)
 # Keep hot matrix operations inline when the executable also has unoptimised GLM instantiations.
 target_compile_definitions(grphx_simulation PRIVATE $<$<CONFIG:Debug>:GLM_FORCE_INLINE>)
 target_compile_options(grphx_simulation PRIVATE $<$<CONFIG:Debug>:${GRPHX_FAST_OPTIONS}>)
-target_link_libraries(grphx_simulation PUBLIC glm::glm fastgltf::fastgltf stb bc7enc)
+target_link_libraries(grphx_simulation PUBLIC glm::glm fastgltf::fastgltf stb bc7enc meshoptimizer)
 if(TARGET fastgltf::simdjson)
     target_link_libraries(grphx_simulation PRIVATE fastgltf::simdjson)
 else()
@@ -106,6 +106,7 @@ add_executable(grphx
     src/gfx/swapchain.cpp
     src/gfx/bindless.cpp
     src/gfx/shader_compiler.cpp
+    src/gfx/pipeline_cache.cpp
     src/gfx/pipelines.cpp
     src/gfx/renderer.cpp
     src/gfx/render_graph.cpp
@@ -132,8 +133,11 @@ add_executable(grphx
     src/anim/motion_matching.cpp
     src/anim/retarget.cpp
     src/world/cloudbreak_course.cpp
+    src/world/course_builder.cpp
+    src/world/golden_hour_course.cpp
     src/world/mesh_builder.cpp
     src/world/perlin_noise.cpp
+    src/world/static_model.cpp
     src/world/terrain.cpp
     src/world/world.cpp
     src/game/emote_wheel.cpp

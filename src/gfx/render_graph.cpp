@@ -5,6 +5,8 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <string>
 #include <unordered_set>
 
@@ -18,6 +20,17 @@ constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BI
 constexpr VkAccessFlags2 kWriteAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
     VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+double threadSeconds()
+{
+    // Platform clock, unavailable platforms leave the measurement at zero.
+#if defined(__APPLE__) || defined(__linux__)
+    timespec stamp{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &stamp) == 0)
+        return static_cast<double>(stamp.tv_sec) + static_cast<double>(stamp.tv_nsec) * 1e-9;
+#endif
+    return 0.0;
+}
 
 bool writes(Access access)
 {
@@ -71,6 +84,12 @@ Scope scopeOf(Access access, PassType type, bool image, bool reads)
                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+        case Access::DepthRead:
+            return {
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                    VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | shaders,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
         case Access::TransferRead:
             return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
         case Access::TransferWrite:
@@ -273,46 +292,53 @@ void RenderGraph::readTimings(uint32_t slot)
     if (not frame.submitted)
         return;
     float const toMs = d_context.properties().limits.timestampPeriod / 1e6f;
-    std::vector<std::pair<uint64_t, uint64_t>> busy; // when passes ran
+    // Slots retire in queue order. Read the contiguous range once per queue instead of
+    // entering the driver for every pass. Query counts belong to the retired slot.
+    std::array<std::array<uint64_t, 2uz * kMaxPasses>, kQueueCount> stamps{};
+    uint32_t const base = slot * 2 * kMaxPasses;
+    uint64_t first = UINT64_MAX;
+    uint64_t last = 0;
+    for (size_t idx = 0; idx != kQueueCount; ++idx)
+    {
+        uint32_t const count = frame.queryCounts[idx];
+        if (count == 0)
+            continue;
+        VkResult const result = vkGetQueryPoolResults(
+            d_context.device(),
+            d_queues[idx].timestamps,
+            base,
+            count,
+            sizeof(stamps[idx]),
+            stamps[idx].data(),
+            sizeof(uint64_t),
+            VK_QUERY_RESULT_64_BIT);
+        if (result != VK_SUCCESS)
+        {
+            if (result != VK_NOT_READY)
+                VK_CHECK(result);
+            frame.queryCounts[idx] = 0;
+            continue;
+        }
+        for (size_t query = 0; query < count; query += 2)
+        {
+            first = std::min(first, stamps[idx][query]);
+            last = std::max(last, stamps[idx][query + 1]);
+        }
+    }
+    d_gpuFrameMs = last > first ? static_cast<float>(last - first) * toMs : 0.0f;
+    d_externalMs = frame.externalMs ? frame.externalMs->load() : 0.0f;
     d_timings.clear();
     for (size_t idx = 0; idx != frame.names.size(); ++idx)
     {
-        if (frame.firstQuery[idx] == ~0u)
-        {
-            d_timings.push_back({frame.names[idx], 0.0f});
-            continue;
-        }
-        std::array<uint64_t, 2> stamps{};
-        QueueContext const &queue = d_queues[static_cast<size_t>(frame.queues[idx])];
-        if (vkGetQueryPoolResults(
-                d_context.device(),
-                queue.timestamps,
-                frame.firstQuery[idx],
-                2,
-                sizeof(stamps),
-                stamps.data(),
-                sizeof(uint64_t),
-                VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
-            continue;
-        busy.emplace_back(stamps[0], stamps[1]);
-        d_timings.push_back(
-            {frame.names[idx],
-             static_cast<float>(stamps[1] - stamps[0]) * toMs,
-             frame.queues[idx] == QueueType::AsyncCompute});
+        auto const queue = static_cast<size_t>(frame.queues[idx]);
+        uint32_t const query = frame.firstQuery[idx] - base;
+        float ms = 0.0f;
+        if (query < frame.queryCounts[queue])
+            ms = static_cast<float>(stamps[queue][query + 1] - stamps[queue][query]) * toMs;
+        d_timings.push_back({frame.names[idx], ms, frame.queues[idx] == QueueType::AsyncCompute});
     }
-    // GPU time of the frame: the union of the passes' intervals. Overlapping async work counts
-    // once, and gaps (e.g. waiting for a swapchain image) not at all.
-    std::ranges::sort(busy);
-    uint64_t total = 0;
-    uint64_t covered = 0; // end of the time counted so far
-    for (auto const &[begin, end] : busy)
-    {
-        uint64_t const from = std::max(begin, covered);
-        if (end > from)
-            total += end - from;
-        covered = std::max(covered, end);
-    }
-    d_gpuFrameMs = static_cast<float>(total) * toMs;
+    if (frame.externalMs)
+        d_timings.push_back({"External upscale", d_externalMs});
 }
 
 void RenderGraph::beginFrame(uint32_t slot)
@@ -336,6 +362,7 @@ void RenderGraph::beginFrame(uint32_t slot)
     timing.names.clear();
     timing.queues.clear();
     timing.firstQuery.clear();
+    timing.externalMs.reset();
     timing.submitted = false;
     restart();
 }
@@ -413,6 +440,11 @@ VkImageLayout RenderGraph::sampledLayout(bool storage) const
     return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
+VkImageLayout RenderGraph::depthReadLayout() const
+{
+    return unifiedLayouts() ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+}
+
 VkImageLayout RenderGraph::targetLayout(Use const &use) const
 {
     if (use.access == Access::Present)
@@ -427,6 +459,8 @@ VkImageLayout RenderGraph::targetLayout(Use const &use) const
             return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         case Access::DepthAttachment:
             return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        case Access::DepthRead:
+            return depthReadLayout();
         case Access::TransferRead:
             return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         case Access::TransferWrite:
@@ -618,6 +652,15 @@ VkCommandBuffer RenderGraph::commandBuffer(QueueType type)
     {
         vkCmdResetQueryPool(queue.open, queue.timestamps, d_slot * 2 * kMaxPasses, 2 * kMaxPasses);
         queue.queriesReset = true;
+        if (not d_options.timePasses and type == QueueType::Graphics)
+        {
+            vkCmdWriteTimestamp2(
+                queue.open,
+                VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                queue.timestamps,
+                d_slot * 2 * kMaxPasses);
+            queue.queries = 2;
+        }
     }
     if (d_setup)
         d_setup(queue.open, type);
@@ -637,6 +680,8 @@ void RenderGraph::submit(
     queue.externalWaits.clear();
     if (not queue.open)
         return;
+    if (lastOfFrame and not d_options.timePasses)
+        vkCmdWriteTimestamp2(queue.open, kAllStages, queue.timestamps, d_slot * 2 * kMaxPasses + 1);
     VK_CHECK(vkEndCommandBuffer(queue.open));
 
     std::vector<VkSemaphoreSubmitInfo> signals{
@@ -664,8 +709,15 @@ void RenderGraph::submit(
     submitInfo.pCommandBufferInfos = &cmdInfo;
     submitInfo.signalSemaphoreInfoCount = static_cast<uint32_t>(signals.size());
     submitInfo.pSignalSemaphoreInfos = signals.data();
+    double const cpuStart = d_options.measureSubmitCpu ? threadSeconds() : 0.0;
+    auto const start = std::chrono::steady_clock::now();
     VK_CHECK(vkQueueSubmit2(queue.queue, 1, &submitInfo, VK_NULL_HANDLE));
+    d_stats.submitMs +=
+        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 
+    double const cpuEnd = d_options.measureSubmitCpu ? threadSeconds() : 0.0;
+    if (cpuStart > 0.0 and cpuEnd >= cpuStart)
+        d_stats.submitCpuMs += static_cast<float>((cpuEnd - cpuStart) * 1000.0);
     queue.value = queue.openValue;
     queue.open = VK_NULL_HANDLE;
     queue.waits.clear();
@@ -956,7 +1008,7 @@ void RenderGraph::recordPass(uint32_t passIndex)
                 resource.handle ==
                 reinterpret_cast<uint64_t>(d_images[d_swapchainImage.index].desc.image);
         });
-    if (swapchain and not d_acquireWaited)
+    if (swapchain and d_acquired and not d_acquireWaited)
     {
         submit(queueType, false);
         commandBuffer(queueType);
@@ -1082,6 +1134,7 @@ void RenderGraph::recordPass(uint32_t passIndex)
         // The work is not Vulkan's: hand everything recorded so far to the GPU, start the other
         // API's work once that is done, and make the queue's next submission wait for it.
         submit(queueType, false, pass.external->ready, pass.external->readyValue);
+        d_timing[d_slot].externalMs = pass.external->gpuMs;
         if (not pass.external->encode())
             log::error("External pass '{}' could not start its work", pass.name);
         if (pass.external->done)
@@ -1097,7 +1150,8 @@ void RenderGraph::recordPass(uint32_t passIndex)
 
     // Timestamps around the pass, if this queue can take them.
     TimingSlot &timing = d_timing[d_slot];
-    bool const timed = pass.record and queue.queries + 2 <= 2 * kMaxPasses and
+    bool const timed = d_options.timePasses and pass.record and
+        queue.queries + 2 <= 2 * kMaxPasses and
         (queueType == QueueType::Graphics or d_context.computeTimestamps());
     uint32_t const firstQuery = d_slot * 2 * kMaxPasses + queue.queries;
     if (timed)
@@ -1114,7 +1168,7 @@ void RenderGraph::recordPass(uint32_t passIndex)
         vkCmdWriteTimestamp2(cmd, kAllStages, queue.timestamps, firstQuery + 1);
         queue.queries += 2;
     }
-    if (pass.record)
+    if (d_options.timePasses and pass.record)
     {
         timing.names.push_back(pass.name);
         timing.queues.push_back(queueType);
@@ -1154,7 +1208,10 @@ void RenderGraph::execute()
     submit(QueueType::Graphics, true);
     TimingSlot &timing = d_timing[d_slot];
     for (size_t idx = 0; idx != kQueueCount; ++idx)
+    {
         timing.lastValue[idx] = d_queues[idx].value;
+        timing.queryCounts[idx] = d_queues[idx].queries;
+    }
     timing.submitted = true;
 }
 

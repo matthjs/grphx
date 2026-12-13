@@ -32,8 +32,7 @@ float4 reflectionMain(VSOut input) : SV_Target0
     return shade(input).color;
 }
 
-[shader("fragment")]
-SceneOutput fragmentMain(VSOut input)
+SceneOutput shadeScene(VSOut input)
 {
     SceneOutput output = shade(input);
     // Infinitely far away, the sky moves only with the camera's rotation. Without jitter this
@@ -78,4 +77,27 @@ SceneOutput shade(VSOut input)
                             + cloudImage.SampleLevel(linear, uv + float2(-texel.x, texel.y), 0.0)
                             + cloudImage.SampleLevel(linear, uv + float2(texel.x, texel.y), 0.0));
     return unlitOutput(sky * clouds.a + clouds.rgb);
+}
+
+
+[shader("fragment")]
+SceneOutput fragmentMain(VSOut input)
+{
+    return shadeScene(input);
+}
+
+[shader("fragment")]
+OccludedOutput occludedMain(VSOut input)
+{
+    SceneOutput lit = shadeScene(input);
+    OccludedOutput result = {lit.color, lit.diffuse, lit.specular, lit.motion};
+    return result;
+}
+
+[shader("fragment")]
+DirectOutput directMain(VSOut input)
+{
+    SceneOutput lit = shadeScene(input);
+    DirectOutput result = {lit.color, lit.motion};
+    return result;
 }

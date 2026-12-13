@@ -3,8 +3,10 @@
 #include "gfx/context.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -23,6 +25,7 @@ enum class Access : uint8_t
     StorageReadWrite,
     ColorAttachment, // rendered into
     DepthAttachment, // depth tested and written
+    DepthRead,       // depth tested, not written; the pass's shaders may also sample it
     TransferRead,    // copy or blit source
     TransferWrite,   // copy, blit, fill or update destination
     IndirectRead,    // draw arguments
@@ -57,6 +60,7 @@ struct ExternalSubmission
     uint64_t    doneValue = 0;
     std::function<void()> wait;
     std::function<bool()> encode;
+    std::shared_ptr<std::atomic<float>> gpuMs; // completion may arrive after slot retirement
 };
 
 struct ImageHandle
@@ -102,10 +106,12 @@ struct PassTiming
 // Switches for comparing and debugging (dev mode).
 struct RenderGraphOptions
 {
-    bool asyncCompute = true;  // run passes marked async on the compute queue, if there is one
-    bool cullPasses = true;    // skip passes whose results nothing uses
-    bool fullBarriers = false; // debug: a full barrier before every pass
-    bool aliasing = true;      // frame-local images that are never alive together share memory
+    bool measureSubmitCpu = false; // per-thread clock only for frame logs
+    bool timePasses = false;       // instrument individual passes in the developer panel
+    bool asyncCompute = true;      // run passes marked async on the compute queue, if there is one
+    bool cullPasses = true;        // skip passes whose results nothing uses
+    bool fullBarriers = false;     // debug: a full barrier before every pass
+    bool aliasing = true;          // frame-local images that are never alive together share memory
 };
 
 // What the last frame's graph did, for the dev panel.
@@ -114,10 +120,12 @@ struct RenderGraphStats
     uint32_t passes = 0;
     uint32_t culled = 0;
     uint32_t asyncPasses = 0;
-    uint32_t barriers = 0;      // barrier commands (one per pass boundary that needs one)
-    uint32_t imageBarriers = 0; // layout transitions and queue ownership transfers in them
+    uint32_t barriers = 0;       // barrier commands (one per pass boundary that needs one)
+    uint32_t imageBarriers = 0;  // layout transitions and queue ownership transfers in them
     uint32_t queueTransfers = 0;
     uint32_t submits = 0;
+    float    submitCpuMs = 0.0f; // active time on the submitting thread, where supported
+    float    submitMs = 0.0f;    // wall time inside vkQueueSubmit2, including driver waits
 };
 
 // The frame as a list of passes that declare which images and buffers they read and write.
@@ -229,10 +237,12 @@ class RenderGraph
     struct TimingSlot
     {
         std::vector<char const *> names;
-        std::vector<QueueType>            queues;
-        std::vector<uint32_t>             firstQuery;
-        std::array<uint64_t, kQueueCount> lastValue{}; // the frame is done at these values
-        bool                              submitted = false;
+        std::vector<QueueType>              queues;
+        std::vector<uint32_t>               firstQuery;
+        std::array<uint64_t, kQueueCount>   lastValue{}; // the frame is done at these values
+        std::array<uint32_t, kQueueCount>   queryCounts{};
+        std::shared_ptr<std::atomic<float>> externalMs;
+        bool                                submitted = false;
     };
 
     Context                               &d_context;
@@ -259,6 +269,7 @@ class RenderGraph
     std::array<TimingSlot, kFramesInFlight> d_timing;
     std::vector<PassTiming>                 d_timings;
     float                                   d_gpuFrameMs = 0.0f;
+    float                                   d_externalMs = 0.0f;
     RenderGraphStats                        d_stats;
     bool                                    d_compiled = false;
 
@@ -332,9 +343,12 @@ class RenderGraph
         RenderGraphOptions &options() { return d_options; }
         bool hasAsyncQueue() const { return d_hasAsyncQueue; }
         bool unifiedLayouts() const { return d_context.unifiedImageLayouts(); }
+        // The layout of a depth image a pass both tests against and samples (Access::DepthRead).
+        VkImageLayout depthReadLayout() const;
         RenderGraphStats const &stats() const { return d_stats; }
         std::span<PassTiming const> timings() const { return d_timings; }
-        // GPU time of the last measured frame: when any pass ran (overlap counted once).
+        // Elapsed GPU timeline, including gaps and any external upscale between submissions.
+        float externalMs() const { return d_externalMs; }
         float gpuFrameMs() const { return d_gpuFrameMs; }
 
     private:

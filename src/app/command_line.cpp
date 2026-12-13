@@ -164,7 +164,8 @@ bool setWord(
 
 bool setLevel(Parser &parser, std::string_view value)
 {
-    return setWord(value, parser.command.app.level, {"meadow", "parkour", "cloudbreak"});
+    return setWord(
+        value, parser.command.app.level, {"meadow", "parkour", "cloudbreak", "goldenhour"});
 }
 
 bool setDlss(Parser &parser, std::string_view value)
@@ -295,6 +296,10 @@ Option const kWindowOptions[] = {
      "file.csv",
      "write every frame's timings (CPU steps and GPU)",
      setPath<&AppOptions::frameLog>},
+    {"--offscreen",
+     "",
+     "benchmark without display presentation (requires --frames)",
+     setTrue<&AppOptions::offscreen>},
     {"--hidden",
      "",
      "render into a hidden window (captures and sheets only)",
@@ -323,7 +328,7 @@ Option const kPlayerOptions[] = {
      "name",
      "start as this character (models in assets/, assets/private/)",
      setText<&AppOptions::character>},
-    {"--level", "name", "start in this level: meadow, parkour, cloudbreak", setLevel},
+    {"--level", "name", "start in this level: meadow, parkour, cloudbreak, goldenhour", setLevel},
     {"--checkpoint",
      "n",
      "start at checkpoint n of the level's course (1 = first)",
@@ -660,6 +665,16 @@ int runCommand(CommandLine const &command)
     AppOptions options = command.app;
     if (options.capturePath and not options.frameLimit) // a capture is a short run
         options.frameLimit = 60;
+    if (options.offscreen)
+    {
+        if (not options.frameLimit)
+        {
+            log::error("--offscreen requires --frames");
+            return 1;
+        }
+        options.hiddenWindow = true;
+        options.vsync = false;
+    }
     if (options.recordFolder)
         std::filesystem::create_directories(*options.recordFolder);
     return run(options);

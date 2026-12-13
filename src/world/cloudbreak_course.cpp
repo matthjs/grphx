@@ -1,5 +1,7 @@
 #include "world/cloudbreak_course.hpp"
 
+#include "world/course_builder.hpp"
+
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -48,16 +50,9 @@ glm::vec3 const kMolten{1.00f, 0.35f, 0.05f};
 // Brightness of the glowing parts (cd/m^2): guides show by day, the summit's neon at dusk.
 constexpr float kGuideGlow = 12000.0f;
 constexpr float kNeonGlow = 180.0f;
-constexpr float kPadGlow = 1500.0f;  // by day
 constexpr float kDuskPadGlow = 0.6f; // at the summit, where the exposure is far higher
 constexpr float kMoltenGlow = 40000.0f;
 
-constexpr Material glow(float luminance)
-{
-    return {.roughness = 0.5f, .emission = luminance};
-}
-
-glm::quat const kUpright{1.0f, 0.0f, 0.0f, 0.0f};
 glm::quat const kAlongZ = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
 
 // The zones, in course order; each becomes one mesh.
@@ -68,224 +63,8 @@ constexpr size_t kSkyStairs = 3;
 constexpr size_t kSummit = 4;
 constexpr size_t kZones = 5;
 
-// Collects the pieces of the course. Works in coordinates around the terrain's middle (x, z);
-// heights are world heights.
-class Builder
-{
-    Terrain const &d_terrain;
-    glm::vec2      d_center;
-    CourseLayout   d_layout;
-    size_t         d_zone = kLakeshore;
-
-    public:
-        explicit Builder(Terrain const &terrain);
-
-        void setZone(size_t zone) { d_zone = zone; }
-        CourseLayout &layout() { return d_layout; }
-        glm::vec3 world(glm::vec3 local) const;
-        float ground(float x, float z) const;
-        // Over a rectangle, sampled every few metres.
-        float lowestGround(glm::vec2 x, glm::vec2 z) const;
-        float highestGround(glm::vec2 x, glm::vec2 z) const;
-
-        // A box spanning x[0]..x[1], y[0]..y[1] and z[0]..z[1].
-        void
-        box(glm::vec2 x,
-            glm::vec2 y,
-            glm::vec2 z,
-            glm::vec3 color,
-            Material material,
-            bool solid = true);
-        // A box from below the ground up to `top`.
-        void column(glm::vec2 x, glm::vec2 z, float top, glm::vec3 color, Material material);
-        void rotatedBox(
-            glm::vec3 center,
-            glm::vec3 halfSize,
-            glm::quat rotation,
-            glm::vec3 color,
-            Material material,
-            bool solid = true);
-        void cylinder(
-            glm::vec3 center,
-            float radius,
-            float halfHeight,
-            glm::vec3 color,
-            Material material,
-            bool solid = true,
-            glm::quat rotation = kUpright);
-        // An upright cylinder from `bottom` up to `top`.
-        void post(glm::vec2 xz, float radius, glm::vec2 y, glm::vec3 color, Material material);
-        // The same from below the ground.
-        void pillar(glm::vec2 xz, float radius, float top, glm::vec3 color, Material material);
-        // A glowing pad flush with the floor at `top`; the space above it is a checkpoint.
-        void checkpoint(
-            glm::vec2 center,
-            glm::vec2 halfSize,
-            float top,
-            char const *name,
-            float luminance = kPadGlow,
-            float yaw = 180.0f);
-        // Glowing strips along a wall's faces that look along x (`faces`: -1, 1 or 0 for both).
-        void stripsAlongZ(
-            glm::vec2 x, glm::vec2 z, float y, int faces, glm::vec3 color, float luminance);
-        void stripsAlongX(
-            glm::vec2 x, glm::vec2 z, float y, int faces, glm::vec3 color, float luminance);
-};
-
-Builder::Builder(Terrain const &terrain) :
-    d_terrain(terrain),
-    d_center(terrain.origin().x + terrain.halfSize(), terrain.origin().z + terrain.halfSize())
-{
-}
-
-glm::vec3 Builder::world(glm::vec3 local) const
-{
-    return {local.x + d_center.x, local.y, local.z + d_center.y};
-}
-
-float Builder::ground(float x, float z) const
-{
-    return d_terrain.heightAt(x + d_center.x, z + d_center.y);
-}
-
-float Builder::lowestGround(glm::vec2 x, glm::vec2 z) const
-{
-    float lowest = std::numeric_limits<float>::max();
-    constexpr size_t kSteps = 6;
-    for (size_t ix = 0; ix <= kSteps; ++ix)
-        for (size_t iz = 0; iz <= kSteps; ++iz)
-            lowest = std::min(
-                lowest,
-                ground(
-                    glm::mix(x[0], x[1], static_cast<float>(ix) / kSteps),
-                    glm::mix(z[0], z[1], static_cast<float>(iz) / kSteps)));
-    return lowest;
-}
-
-float Builder::highestGround(glm::vec2 x, glm::vec2 z) const
-{
-    float highest = std::numeric_limits<float>::lowest();
-    constexpr size_t kSteps = 12;
-    for (size_t ix = 0; ix <= kSteps; ++ix)
-        for (size_t iz = 0; iz <= kSteps; ++iz)
-            highest = std::max(
-                highest,
-                ground(
-                    glm::mix(x[0], x[1], static_cast<float>(ix) / kSteps),
-                    glm::mix(z[0], z[1], static_cast<float>(iz) / kSteps)));
-    return highest;
-}
-
-void Builder::box(
-    glm::vec2 x, glm::vec2 y, glm::vec2 z, glm::vec3 color, Material material, bool solid)
-{
-    glm::vec3 const low{x[0], y[0], z[0]};
-    glm::vec3 const high{x[1], y[1], z[1]};
-    rotatedBox(0.5f * (low + high), 0.5f * (high - low), kUpright, color, material, solid);
-}
-
-void Builder::column(glm::vec2 x, glm::vec2 z, float top, glm::vec3 color, Material material)
-{
-    box(x, {lowestGround(x, z) - 1.0f, top}, z, color, material);
-}
-
-void Builder::rotatedBox(
-    glm::vec3 center,
-    glm::vec3 halfSize,
-    glm::quat rotation,
-    glm::vec3 color,
-    Material material,
-    bool solid)
-{
-    d_layout.pieces.push_back(
-        {PieceShape::Box, world(center), halfSize, rotation, color, material, d_zone, solid});
-}
-
-void Builder::cylinder(
-    glm::vec3 center,
-    float radius,
-    float halfHeight,
-    glm::vec3 color,
-    Material material,
-    bool solid,
-    glm::quat rotation)
-{
-    d_layout.pieces.push_back(
-        {PieceShape::Cylinder,
-         world(center),
-         {radius, halfHeight, radius},
-         rotation,
-         color,
-         material,
-         d_zone,
-         solid});
-}
-
-void Builder::post(glm::vec2 xz, float radius, glm::vec2 y, glm::vec3 color, Material material)
-{
-    cylinder({xz.x, 0.5f * (y[0] + y[1]), xz.y}, radius, 0.5f * (y[1] - y[0]), color, material);
-}
-
-void Builder::pillar(glm::vec2 xz, float radius, float top, glm::vec3 color, Material material)
-{
-    float const bottom =
-        lowestGround({xz.x - radius, xz.x + radius}, {xz.y - radius, xz.y + radius}) - 1.0f;
-    post(xz, radius, {bottom, top}, color, material);
-}
-
-void Builder::checkpoint(
-    glm::vec2 center, glm::vec2 halfSize, float top, char const *name, float luminance, float yaw)
-{
-    glm::vec2 const low = center - halfSize;
-    glm::vec2 const high = center + halfSize;
-    box({low.x, high.x},
-        {top - 0.03f, top + 0.02f},
-        {low.y, high.y},
-        kGold,
-        glow(luminance),
-        false);
-    d_layout.checkpoints.push_back(
-        {world({low.x, top - 0.5f, low.y}), world({high.x, top + 3.0f, high.y}), name, yaw});
-}
-
-void Builder::stripsAlongZ(
-    glm::vec2 x, glm::vec2 z, float y, int faces, glm::vec3 color, float luminance)
-{
-    for (int const side : {-1, 1})
-    {
-        if (faces != 0 and faces != side)
-            continue;
-        float const face = side < 0 ? x[0] : x[1];
-        float const out = static_cast<float>(side) * 0.04f;
-        box({face + std::min(0.0f, out), face + std::max(0.0f, out)},
-            {y - 0.07f, y + 0.07f},
-            {z[0] + 0.3f, z[1] - 0.3f},
-            color,
-            glow(luminance),
-            false);
-    }
-}
-
-void Builder::stripsAlongX(
-    glm::vec2 x, glm::vec2 z, float y, int faces, glm::vec3 color, float luminance)
-{
-    for (int const side : {-1, 1})
-    {
-        if (faces != 0 and faces != side)
-            continue;
-        float const face = side < 0 ? z[0] : z[1];
-        float const out = static_cast<float>(side) * 0.04f;
-        box({x[0] + 0.3f, x[1] - 0.3f},
-            {y - 0.07f, y + 0.07f},
-            {face + std::min(0.0f, out), face + std::max(0.0f, out)},
-            color,
-            glow(luminance),
-            false);
-    }
-}
-
 // From the lake's middle along z (`direction` -1 or 1) to the first dry ground.
-float shoreZ(Builder const &b, glm::vec2 lake, float water, float direction)
+float shoreZ(CourseBuilder const &b, glm::vec2 lake, float water, float direction)
 {
     for (size_t step = 0; step != 400; ++step)
     {
@@ -297,7 +76,7 @@ float shoreZ(Builder const &b, glm::vec2 lake, float water, float direction)
 }
 
 // From `z` inland (`direction`) to where the ground reaches `height`.
-float inlandZ(Builder const &b, float x, float z, float direction, float height)
+float inlandZ(CourseBuilder const &b, float x, float z, float direction, float height)
 {
     for (size_t step = 0; step != 200; ++step)
     {
@@ -309,7 +88,7 @@ float inlandZ(Builder const &b, float x, float z, float direction, float height)
 }
 
 // A dock on posts from the shore out over the water, its top at `top`.
-void dock(Builder &b, glm::vec2 z, float top, float bed)
+void dock(CourseBuilder &b, glm::vec2 z, float top, float bed)
 {
     b.box({-1.5f, 1.5f}, {top - 0.3f, top}, z, kPlanks, kWood);
     auto const posts = static_cast<size_t>((z[1] - z[0] - 1.0f) / 3.0f) + 1;
@@ -325,7 +104,7 @@ void dock(Builder &b, glm::vec2 z, float top, float bed)
 
 // Zone 1: the start on the south bank, a dock, stepping stones and a ruined wall to run along
 // across the lake, a fallen log to balance on and a dock on the far side.
-void buildLakeshore(Builder &b, Terrain const &terrain)
+void buildLakeshore(CourseBuilder &b, Terrain const &terrain)
 {
     b.setZone(kLakeshore);
     float const water = terrain.waterLevel();
@@ -414,7 +193,7 @@ void buildLakeshore(Builder &b, Terrain const &terrain)
 // Zone 2: a marble colonnade under a slatted roof. Two pits cross it: one to wall run over, one
 // for a wall-run chain; a bench between them to vault. At the end a tall mirror, and the way on
 // leaves through the east side. Returns the floor's height.
-float buildHall(Builder &b)
+float buildHall(CourseBuilder &b)
 {
     b.setZone(kHall);
     constexpr glm::vec2 kWidth{-7.5f, 7.5f};
@@ -529,7 +308,7 @@ float buildHall(Builder &b)
 // Zone 3: steel steps up from the hall to a deck, beams to balance along over glowing molten
 // metal, two copper and brass tiers to climb by their ledges, and a chrome shaft to wall jump up.
 // Returns the height of the shaft's top.
-float buildFoundry(Builder &b, float hall)
+float buildFoundry(CourseBuilder &b, float hall)
 {
     b.setZone(kFoundry);
     float const deck = hall + 7.2f;
@@ -633,7 +412,7 @@ float buildFoundry(Builder &b, float hall)
 }
 
 // A floating island: a slab of stone with a smaller, darker root under it.
-void island(Builder &b, glm::vec2 center, float radius, float top)
+void island(CourseBuilder &b, glm::vec2 center, float radius, float top)
 {
     b.cylinder({center.x, top - 0.75f, center.y}, radius, 0.75f, kStoneColor, kStone);
     b.cylinder(
@@ -642,7 +421,7 @@ void island(Builder &b, glm::vec2 center, float radius, float top)
 
 // Zone 4: islands rising towards the sunset, a double-jump gap and a wall-run chain between two
 // standing slabs over the drop, to a landing under the clouds. Returns the landing's height.
-float buildSkyStairs(Builder &b, float base)
+float buildSkyStairs(CourseBuilder &b, float base)
 {
     b.setZone(kSkyStairs);
     island(b, {35.0f, 107.0f}, 2.5f, base + 1.0f);
@@ -688,7 +467,7 @@ float buildSkyStairs(Builder &b, float base)
 // One stage of the cloud tower: a shaft 4.5 m wide (the arena's) to wall jump up, heading along z
 // in `direction`, with a block 8.5 m above its floor at the far end. The floor and block
 // are slabs: the stages stack, each above the last but one.
-void towerStage(Builder &b, float lane, float floor, float direction)
+void towerStage(CourseBuilder &b, float lane, float floor, float direction)
 {
     glm::vec2 const shaft{108.5f, 118.5f}; // every stage's; they alternate lanes
     glm::vec2 const end = direction < 0.0f ? glm::vec2{102.5f, 108.5f} : glm::vec2{118.5f, 124.5f};
@@ -707,7 +486,7 @@ void towerStage(Builder &b, float lane, float floor, float direction)
 // Zone 4, continued: a tower of four stacked shafts from the sky stairs' landing up through the
 // cloud layer, a bridge across its top and an island to the summit, above the clouds. Returns
 // the summit's height.
-float buildCloudTower(Builder &b, float landing)
+float buildCloudTower(CourseBuilder &b, float landing)
 {
     constexpr float kLaneA = -29.5f; // over the landing, heading north to south
     constexpr float kLaneB = -35.5f; // beside it, heading back
@@ -727,7 +506,7 @@ float buildCloudTower(Builder &b, float landing)
 
 // Zone 5: a dark platform at dusk above the clouds, edged in neon. A wall-run chain between glowing
 // walls, a landing, and a long neon-lit slide down to the finish arch, looking out over the lake.
-void buildSummit(Builder &b, float top)
+void buildSummit(CourseBuilder &b, float top)
 {
     b.setZone(kSummit);
     constexpr glm::vec2 kX{-50.0f, -28.0f};
@@ -863,7 +642,7 @@ void buildSummit(Builder &b, float top)
 
 CourseLayout cloudbreakCourse(Terrain const &terrain)
 {
-    Builder b(terrain);
+    CourseBuilder b(terrain);
     buildLakeshore(b, terrain);
     float const hall = buildHall(b);
     float const foundry = buildFoundry(b, hall);

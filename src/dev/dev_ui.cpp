@@ -292,15 +292,10 @@ void DevUI::frameTimings(DevModeState const &state)
     float const average = std::accumulate(d_frameTimes.begin(), d_frameTimes.end(), 0.0f) / samples;
     ImGui::TextWrapped("%s", state.gpuName.c_str());
     ImGui::TextWrapped("Frame %.2f ms (%.0f FPS)", average, average > 0 ? 1000.0f / average : 0.0f);
-    // Vulkan pass time only: MetalFX runs outside Vulkan, on its own Metal command buffer.
-    char const *metalFx =
-        state.settings.antiAliasing == gfx::AntiAliasing::MetalFx ? " (+ MetalFX)" : "";
     ImGui::TextWrapped(
-        "Game CPU %.2f ms   Vulkan GPU %.2f ms (%.0f%% of frame)%s",
+        "Game CPU %.2f ms   GPU span %.2f ms",
         static_cast<double>(state.gameCpuMs),
-        static_cast<double>(state.gpuFrameMs),
-        average > 0 ? 100.0f * state.gpuFrameMs / average : 0.0f,
-        metalFx);
+        static_cast<double>(state.gpuFrameMs));
     int const plotted = static_cast<int>(d_frameTimeCount);
     int const offset =
         d_frameTimeCount == d_frameTimes.size() ? static_cast<int>(d_frameTimeCursor) : 0;

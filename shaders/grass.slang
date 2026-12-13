@@ -216,17 +216,25 @@ bool outsideView(Blade blade, float4x4 viewProj)
 
 // Tests one grid cell: is there a blade, is it inside this ring and inside the camera's view?
 [shader("compute")]
-[numthreads(64, 1, 1)]
-void cullMain(uint3 id : SV_DispatchThreadID)
+[numthreads(8, 8, 1)]
+void cullMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
 {
     uint cells = uint(push.ring.w);
-    if (id.x >= cells * cells)
-        return;
     SceneData scene = push.scene[0];
 
     float cellSize = push.ring.z;
     int2 cameraCell = int2(floor(scene.cameraPos.xz / cellSize));
-    int2 cell = cameraCell + int2(id.x % cells, id.x / cells) - int(cells / 2);
+    // Reject whole patches before hashing roots. Six cells cover the half-diagonal of
+    // an 8x8 patch including jitter. The last patch can extend beyond the grid.
+    int2 origin = cameraCell - int(cells / 2);
+    float2 center = float2(origin + int2(group.xy * 8) + 4) * cellSize;
+    float radius = 6.0 * cellSize;
+    float range = length(center - scene.cameraPos.xz);
+    if (range > push.ring.y + radius || range + radius < push.ring.x)
+        return;
+    if (any(id.xy >= cells))
+        return;
+    int2 cell = origin + int2(id.xy);
     uint seed = cellSeed(cell);
     float2 rootXZ = (float2(cell) + float2(random(seed, 1), random(seed, 2))) * cellSize;
 
@@ -319,10 +327,14 @@ Blade makeBlade(float3 root, uint seed, float ringScale, SceneData scene)
     float3 across = bladeAcross(seed);
     float2 lean = float2(-across.z, across.x) * lerp(0.05, 0.2, random(seed, 5)) - clumpSlope * 2.5;
 
-    float lastGust;
     blade.bend = lean + windBend(rootXZ, root.y, seed, scene.time, scene.player, blade.gust);
-    blade.lastBend = lean
-        + windBend(rootXZ, root.y, seed, scene.previousCamera.w, scene.previousPlayer, lastGust);
+    blade.lastBend = blade.bend;
+    if (scene.jitter.w != 0.0)
+    {
+        float lastGust;
+        blade.lastBend = lean + windBend(
+            rootXZ, root.y, seed, scene.previousCamera.w, scene.previousPlayer, lastGust);
+    }
 
     // Some blades flower, mostly in patches: a stem with a small round head facing the camera.
     float flowerPatch = saturate(valueNoise(rootXZ / 9.0 + 40.0) * 3.0 - 1.6);
@@ -439,7 +451,6 @@ VSOut buildVertex(uint vertexId, uint instanceId, out float3 previousClip)
     Blade blade = push.blades[instanceId];
     uint seed = blade.packed & 0xFFFFFFu;
     BladeVertex now = bladeVertex(blade, vertexId, blade.bend, scene.cameraPos.xyz);
-    BladeVertex before = bladeVertex(blade, vertexId, blade.lastBend, scene.previousCamera.xyz);
     float3 position = now.position;
     float t = now.t;
 
@@ -465,7 +476,12 @@ VSOut buildVertex(uint vertexId, uint instanceId, out float3 previousClip)
     }
 
     output.position = mul(scene.viewProj, float4(position, 1.0));
-    previousClip = mul(scene.previousViewProj, float4(before.position, 1.0)).xyw;
+    previousClip = float3(0.0);
+    if (scene.jitter.w != 0.0)
+    {
+        BladeVertex before = bladeVertex(blade, vertexId, blade.lastBend, scene.previousCamera.xyz);
+        previousClip = mul(scene.previousViewProj, float4(before.position, 1.0)).xyw;
+    }
     output.worldPos = position;
     output.normal = blade.normal;
     output.shape = float2(t, flower);
@@ -478,8 +494,7 @@ float4 reflectionMain(VSOut input) : SV_Target0
     return shade(input).color;
 }
 
-[shader("fragment")]
-SceneOutput fragmentMain(MotionVertex input)
+SceneOutput shadeScene(MotionVertex input)
 {
     SceneOutput output = shade(input.surface);
     // Blades keep the normal AO rebuilds from depth: their shading normals lean towards the sky.
@@ -524,4 +539,27 @@ SceneOutput shade(VSOut input)
     lit.nv = saturate(dot(n, toCamera));
     lit.roughness = 1.0;
     return sceneOutput(scene, lit, n);
+}
+
+
+[shader("fragment")]
+SceneOutput fragmentMain(MotionVertex input)
+{
+    return shadeScene(input);
+}
+
+[shader("fragment")]
+OccludedOutput occludedMain(MotionVertex input)
+{
+    SceneOutput lit = shadeScene(input);
+    OccludedOutput result = {lit.color, lit.diffuse, lit.specular, lit.motion};
+    return result;
+}
+
+[shader("fragment")]
+DirectOutput directMain(MotionVertex input)
+{
+    SceneOutput lit = shadeScene(input);
+    DirectOutput result = {lit.color, lit.motion};
+    return result;
 }

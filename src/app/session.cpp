@@ -348,7 +348,7 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
     d_automated(options.frameLimit or options.contactSheet or options.modelSheet),
     d_startTicks(SDL_GetTicksNS()),
     d_context(window, options.validation, options.syncValidation),
-    d_renderer(d_context, windowPixelSize(window), true),
+    d_renderer(d_context, windowPixelSize(window), options.vsync, options.offscreen),
     d_devUI(
         window, d_context, d_renderer.swapchain().format(), d_renderer.swapchain().imageCount()),
     d_world(d_renderer, d_physics, 1337),
@@ -507,7 +507,7 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
         d_frameLog << "frame,frame_ms,raw_ms,update_ms";
         for (gfx::PassTiming const &step : d_renderer.cpuTimings())
             d_frameLog << ',' << step.name;
-        d_frameLog << ",gpu_ms\n";
+        d_frameLog << ",gpu_ms,submit_ms,external_gpu_ms,submit_cpu_ms,occluded\n";
     }
 
     if (options.level != Level::Meadow)
@@ -886,7 +886,7 @@ void Session::drawFrame(FrameTime const &time)
     frameInput.windowExtent = extent;
     // Grass and water need a level with terrain, and nothing hides the feet or reflects the
     // body in a contact sheet. A level may also set the sun (Cloudbreak's sets as you climb) and
-    // bring its own clouds (Cloudbreak's are a sea of clouds to climb through).
+    // bring its own clouds (Cloudbreak's are a sea of clouds to climb through) and haze.
     gfx::RenderSettings levelSettings = d_settings;
     if (not d_world.hasTerrain() or d_contactSheet)
     {
@@ -906,6 +906,8 @@ void Session::drawFrame(FrameTime const &time)
         levelSettings.cloudCoverage = clouds->coverage;
         levelSettings.cloudDensity = clouds->density;
     }
+    if (std::optional<float> const fog = d_world.fogDensity(); fog and not d_contactSheet)
+        levelSettings.fogDensity = *fog;
     frameInput.settings = &levelSettings;
     frameInput.draws = d_draws;
     frameInput.joints = d_player.jointMatrices();
@@ -931,6 +933,12 @@ void Session::drawFrame(FrameTime const &time)
 
     d_updateMs = static_cast<double>(SDL_GetTicksNS() - d_updateStartTicks) * 1e-6;
     d_cpuProfile.start();
+    // Per-pass timestamps can force extra encoders on tile GPUs. The final report reads
+    // the slot from two frames ago. Multi-queue runs also need timings from the other queue.
+    gfx::RenderGraphOptions &graph = d_renderer.graph().options();
+    graph.measureSubmitCpu = d_frameLog.is_open();
+    graph.timePasses = d_devUI.visible() or graph.asyncCompute or
+        (d_options.frameLimit and time.frame + 3 >= *d_options.frameLimit);
     d_renderer.render(frameInput);
     d_cpuProfile.stop(CpuProfile::Render);
 }
@@ -954,7 +962,10 @@ void Session::finishFrame(FrameTime const &time)
                    << time.rawSeconds * 1000.0 << ',' << d_updateMs;
         for (gfx::PassTiming const &step : d_renderer.cpuTimings())
             d_frameLog << ',' << step.milliseconds;
-        d_frameLog << ',' << d_renderer.gpuFrameMs() << '\n';
+        gfx::RenderGraph const &graph = d_renderer.graph();
+        d_frameLog << ',' << graph.gpuFrameMs() << ',' << graph.stats().submitMs << ','
+                   << graph.externalMs() << ',' << graph.stats().submitCpuMs << ','
+                   << ((SDL_GetWindowFlags(d_window) & SDL_WINDOW_OCCLUDED) != 0) << '\n';
     }
     if (time.frame + 1 <= 2) // exclude initial shader compilation from every section
         d_cpuProfile = {};
@@ -965,7 +976,8 @@ void Session::finishFrame(FrameTime const &time)
     {
         glm::vec3 const p = d_player.position();
         log::info(
-            "t={:.2f}s player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}, GPU {:.2f} ms",
+            "t={:.2f}s player at ({:.1f}, {:.1f}, {:.1f}), speed {:.1f} m/s, {}, GPU span {:.2f} "
+            "ms",
             time.gameSeconds,
             p.x,
             p.y,
@@ -1134,7 +1146,7 @@ void Session::respawn()
 void Session::restart()
 {
     d_player.teleport(d_world.restartPoint());
-    if (d_world.level() == Level::Cloudbreak)
+    if (d_world.onCourse())
         d_playerCamera.turn(d_world.restartYaw() - d_playerCamera.yawDegrees());
     d_world.resetDynamicObjects();
     d_playerCamera.dropIn(kDropIn);
@@ -1144,7 +1156,7 @@ void Session::restart()
 void Session::travel(Level level)
 {
     d_levelMenu.close();
-    d_world.setLevel(level);
+    d_world.setLevel(level, d_renderer);
     respawn();
     d_playerCamera.turn(180.0f - d_playerCamera.yawDegrees());
     d_devUI.notify(levelInfo(level).name);
@@ -1336,6 +1348,12 @@ void Session::buildGamePanels()
         ImGui::SliderFloat("Wall jump speed", &t.wallJumpSpeed, 0.0f, 20.0f);
         ImGui::SliderFloat("Wall jump grace", &t.wallJumpGrace, 0.0f, 0.5f);
         ImGui::SliderFloat("Wall slide speed", &t.wallSlideSpeed, 0.0f, 10.0f);
+        ImGui::SeparatorText("Surf");
+        ImGui::SliderFloat("Min steepness", &t.surf.minSteepness, 50.0f, 70.0f, "%.0f deg");
+        ImGui::SliderFloat("Max steepness", &t.surf.maxSteepness, 50.0f, 85.0f, "%.0f deg");
+        ImGui::SliderFloat("Surf steering", &t.surf.steer, 0.0f, 200.0f);
+        ImGui::SliderFloat("Hold speed", &t.surf.holdSpeed, 0.0f, 8.0f);
+        ImGui::SliderFloat("Surf gravity", &t.surf.gravity, 0.2f, 2.0f);
         ImGui::SeparatorText("Ledges");
         ImGui::SliderFloat("Hang reach", &t.hangReach, 1.5f, 3.0f);
         ImGui::SliderFloat("Mantle height", &t.mantleHeight, 0.4f, 2.0f);
@@ -1347,13 +1365,13 @@ void Session::buildGamePanels()
         ImGui::SameLine();
         if (ImGui::Button("Parkour course"))
         {
-            d_world.setLevel(Level::Meadow);
+            d_world.setLevel(Level::Meadow, d_renderer);
             d_player.teleport(d_world.parkour());
         }
         ImGui::SameLine();
         if (ImGui::Button("Teleport to tea table"))
         {
-            d_world.setLevel(Level::Meadow);
+            d_world.setLevel(Level::Meadow, d_renderer);
             d_player.teleport(d_world.landmark() + glm::vec3(0, 2, 0));
         }
     }

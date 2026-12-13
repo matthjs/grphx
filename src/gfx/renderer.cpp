@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "gfx/cloud_noise.hpp"
+#include "gfx/pipeline_cache.hpp"
 #include "gfx/pipelines.hpp"
 #include "gfx/vertex_packing.hpp"
 
@@ -63,7 +64,10 @@ struct MeshPush
     VkDeviceAddress scene;
     VkDeviceAddress vertices;
     VkDeviceAddress transforms; // this draw's DrawTransforms
+    VkDeviceAddress textured;   // TexturedVertex per vertex, or 0
+    VkDeviceAddress materials;  // TexturedMaterial table
     uint32_t        cascade;    // shadow pass only
+    uint32_t        sampler;    // for material textures
 };
 
 struct SkinnedPush
@@ -252,7 +256,6 @@ struct IndirectPush
     uint32_t depth;
     uint32_t width;
     uint32_t height;
-    int      aoEnabled;
     float    bounce;
 };
 
@@ -340,6 +343,11 @@ constexpr std::array<GrassRing, 4> kGrassRings{{
 }};
 
 // The render graph and transient memory use the same names for colour and depth.
+// Reflections pick coarser levels of detail as if this many times farther away (they are
+// blurred, and drawn a second time).
+constexpr float kReflectionDetailBias = 2.0f;
+// Cut-out meshes smaller than this (bounding radius, m) stay out of shadows and reflections.
+constexpr float kSmallPlant = 1.0f;
 constexpr std::array<char const *, 2> kMirrorNames{"Mirror", "Mirror depth"};
 constexpr std::array<char const *, 2> kWaterReflectionNames{
     "Water reflection", "Water reflection depth"};
@@ -683,14 +691,14 @@ struct alignas(16) SceneData
     uint32_t  padding3;
     glm::vec4 lake;                 // xy: centre (x, z), z: half the side of its square
     // Motion vectors for TAA: viewProj includes the jitter, these don't.
-    glm::vec4 pixelToNdc; // xy scale and zw offset remove jitter from fragment positions
+    glm::vec4 pixelToNdc;       // xy scale and zw offset remove jitter from fragment positions
     glm::mat4 previousViewProj; // last frame's camera, without jitter
-    glm::vec4 previousCamera; // xyz: last frame's camera position, w: last frame's time
-    glm::vec4 previousPlayer; // last frame's `player`
-    glm::vec4 jitter; // xy: this frame's jitter in NDC (0 without TAA), z: texture LOD bias
+    glm::vec4 previousCamera;   // xyz: last frame's camera position, w: last frame's time
+    glm::vec4 previousPlayer;   // last frame's `player`
+    glm::vec4 jitter;           // xy: jitter in NDC, z: texture LOD bias, w: velocity needed
 };
 
-Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
+Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync, bool offscreen) :
     d_context(context),
     d_bindless(context),
     d_shaders(paths::shaderDirectory()),
@@ -704,7 +712,7 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     // only promises four, but every desktop GPU and Apple's offer eight.
     if (context.properties().limits.maxColorAttachments < 5)
         fatal("The GPU supports fewer than 5 colour attachments; grphx needs 5");
-    d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync);
+    d_swapchain = std::make_unique<Swapchain>(context, windowExtent, vsync, offscreen);
     // Every command buffer the graph starts sees the bindless set (compute only on a compute
     // queue, which has no graphics bind point).
     d_graph.setCommandBufferSetup(
@@ -764,6 +772,10 @@ Renderer::Renderer(Context &context, VkExtent2D windowExtent, bool vsync) :
     samplerInfo.maxAnisotropy = 8.0f;
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_materialSampler));
     d_materialSamplerIndex = d_bindless.addSampler(d_materialSampler);
+    d_materials = context.createBuffer(
+        kMaxMaterials * sizeof(TexturedMaterial),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        MemoryUsage::Upload);
     samplerInfo.maxAnisotropy = 2.0f;
     VK_CHECK(vkCreateSampler(context.device(), &samplerInfo, nullptr, &d_waveSampler));
     d_waveSamplerIndex = d_bindless.addSampler(d_waveSampler);
@@ -830,13 +842,15 @@ Renderer::~Renderer()
         d_context.destroyBuffer(mesh.vertices);
         d_context.destroyBuffer(mesh.morphs);
         d_context.destroyBuffer(mesh.indices);
+        d_context.destroyBuffer(mesh.textured);
     }
     d_context.destroyBuffer(d_grassHeights);
+    d_context.destroyBuffer(d_materials);
     d_context.destroyBuffer(d_captureBuffer);
     vkDestroySampler(d_context.device(), d_linearSampler, nullptr);
     vkDestroySampler(d_context.device(), d_materialSampler, nullptr);
     vkDestroySampler(d_context.device(), d_waveSampler, nullptr);
-    for (Image &texture : d_textures)
+    for (auto &[index, texture] : d_textures)
         d_context.destroyImage(texture);
     vkDestroySampler(d_context.device(), d_shadowSampler, nullptr);
     for (Frame &frame : d_frames)
@@ -1006,8 +1020,20 @@ void Renderer::createSkyResources()
     d_transmittanceStorage = d_bindless.addStorageImage(d_transmittanceLut.view);
     d_skyViewTexture = d_bindless.addTexture(d_skyViewLut.view, d_graph.sampledLayout(true));
     d_skyViewStorage = d_bindless.addStorageImage(d_skyViewLut.view);
+    // Only red is sampled. The bindless storage shader writes without a format qualifier.
+    VkFormatProperties3 features{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+    VkFormatProperties2 properties{
+        .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &features};
+    vkGetPhysicalDeviceFormatProperties2(
+        d_context.physicalDevice(), VK_FORMAT_R16_SFLOAT, &properties);
+    constexpr VkFormatFeatureFlags2 kNeeded = VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+        VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+        VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
+        VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+    VkFormat const shadowFormat =
+        (features.optimalTilingFeatures & kNeeded) == kNeeded ? VK_FORMAT_R16_SFLOAT : kHdrFormat;
     d_cloudShadow =
-        d_context.createImage(kCloudShadowSize, kHdrFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+        d_context.createImage(kCloudShadowSize, shadowFormat, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     d_cloudShadowTexture = d_bindless.addTexture(d_cloudShadow.view, d_graph.sampledLayout(true));
     d_cloudShadowStorage = d_bindless.addStorageImage(d_cloudShadow.view);
     d_cloudEnvironment =
@@ -1119,6 +1145,7 @@ void Renderer::applyRenderSize(RenderSettings const &settings)
 void Renderer::createRenderTargets(VkExtent2D extent)
 {
     d_renderExtent = extent;
+    log::info("Scene resolution {}x{}", extent.width, extent.height);
     VkExtent2D const half{std::max(1u, extent.width / 2), std::max(1u, extent.height / 2)};
     VkExtent2D const quarter{std::max(1u, half.width / 2), std::max(1u, half.height / 2)};
     constexpr VkImageUsageFlags kTarget =
@@ -1227,6 +1254,10 @@ void Renderer::createRenderTargets(VkExtent2D extent)
     setTexture(d_indirectSpecularIndex, d_indirectSpecular.view, false);
     setTexture(d_indirectReflectanceIndex, d_indirectReflectance.view, false);
     setTexture(d_depthTextureIndex, d_depthTarget.view, false);
+    if (d_depthReadTexture == kInvalidIndex)
+        d_depthReadTexture = d_bindless.addTexture(d_depthTarget.view, d_graph.depthReadLayout());
+    else
+        d_bindless.updateTexture(d_depthReadTexture, d_depthTarget.view, d_graph.depthReadLayout());
     setTexture(d_aoTextureIndex, d_aoTarget.view, true);
     setStorageImage(d_aoStorageIndex, d_aoTarget.view);
     for (uint32_t mip = 0; mip != kBloomMips; ++mip)
@@ -1294,6 +1325,7 @@ MeshId Renderer::uploadMesh(MeshData const &data)
 {
     GpuMesh mesh;
     mesh.skinned = data.skinned();
+    mesh.masked = data.masked;
 
     // A tight box for static geometry and a sphere for animated meshes.
     glm::vec3 lo(std::numeric_limits<float>::max());
@@ -1330,6 +1362,15 @@ MeshId Renderer::uploadMesh(MeshData const &data)
             data.vertices.data(),
             data.vertices.size() * sizeof(Vertex),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (not data.textured.empty())
+    {
+        if (data.textured.size() != data.vertices.size())
+            fatal("A textured mesh needs one TexturedVertex per vertex");
+        mesh.textured = d_context.createBufferWithData(
+            data.textured.data(),
+            data.textured.size() * sizeof(TexturedVertex),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    }
 
     size_t const vertexCount = mesh.skinned ? data.skinnedVertices.size() : data.vertices.size();
     if (vertexCount <= size_t{std::numeric_limits<uint16_t>::max()} + 1)
@@ -1346,19 +1387,95 @@ MeshId Renderer::uploadMesh(MeshData const &data)
             VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     mesh.indexCount = static_cast<uint32_t>(data.indices.size());
 
-    d_meshes.push_back(mesh);
-    return static_cast<MeshId>(d_meshes.size() - 1);
+    MeshId id = 0;
+    if (d_freeMeshes.empty())
+    {
+        d_meshes.push_back(mesh);
+        id = static_cast<MeshId>(d_meshes.size() - 1);
+    }
+    else
+    {
+        id = d_freeMeshes.back();
+        d_freeMeshes.pop_back();
+        d_meshes[id] = mesh;
+    }
+    if (d_scope)
+        d_scope->meshes.push_back(id);
+    return id;
+}
+
+void Renderer::setLevelOfDetail(MeshId fine, MeshId coarse, float ratio)
+{
+    d_meshes[fine].coarser = coarse;
+    d_meshes[fine].coarserFrom = ratio;
 }
 
 uint32_t Renderer::uploadTexture(ImageData const &image)
 {
     Image texture = image.bc7.empty()
         ? d_context.createMipmappedTexture(
-              {image.width, image.height}, VK_FORMAT_R8G8B8A8_SRGB, image.rgba.data())
+              {image.width, image.height},
+              image.linear ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB,
+              image.rgba.data())
         : d_context.createBc7Texture({image.width, image.height}, image.mipLevels, image.bc7);
     uint32_t const index = d_bindless.addTexture(texture.view);
-    d_textures.push_back(texture);
+    d_textures.emplace(index, texture);
+    if (d_scope)
+        d_scope->textures.push_back(index);
     return index;
+}
+
+void Renderer::beginResourceScope()
+{
+    d_scope = ResourceScope{.firstMaterial = d_materialCount};
+}
+
+ResourceScope Renderer::endResourceScope()
+{
+    if (not d_scope)
+        return {};
+    ResourceScope scope = std::move(*d_scope);
+    scope.materialCount = d_materialCount - scope.firstMaterial;
+    d_scope.reset();
+    return scope;
+}
+
+void Renderer::releaseResources(ResourceScope &scope)
+{
+    d_context.waitIdle();
+    for (MeshId const id : scope.meshes)
+    {
+        GpuMesh &mesh = d_meshes[id];
+        d_context.destroyBuffer(mesh.vertices);
+        d_context.destroyBuffer(mesh.textured);
+        d_context.destroyBuffer(mesh.morphs);
+        d_context.destroyBuffer(mesh.indices);
+        mesh = {};
+        d_freeMeshes.push_back(id);
+    }
+    for (uint32_t const index : scope.textures)
+    {
+        auto const found = d_textures.find(index);
+        d_context.destroyImage(found->second);
+        d_textures.erase(found);
+        d_bindless.releaseTexture(index);
+    }
+    if (scope.materialCount != 0)
+    {
+        if (scope.firstMaterial + scope.materialCount != d_materialCount)
+            fatal("Materials released out of order");
+        d_materialCount = scope.firstMaterial;
+    }
+    scope = {};
+}
+
+uint32_t Renderer::addMaterial(TexturedMaterial const &material)
+{
+    if (d_materialCount == kMaxMaterials)
+        fatal("Too many materials");
+    // Written once, before any frame uses this entry: no synchronisation needed.
+    static_cast<TexturedMaterial *>(d_materials.mapped)[d_materialCount] = material;
+    return d_materialCount++;
 }
 
 void Renderer::setGrassField(GrassField const &field)
@@ -1410,13 +1527,41 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
 {
     ZoneScoped;
     static constexpr char const *kStages[] = {"vertexMain", "fragmentMain"};
-    static constexpr char const *kSkyStages[] = {"vertexMain", "fragmentMain", "reflectionMain"};
+    static constexpr char const *kSkyStages[] = {
+        "vertexMain", "fragmentMain", "reflectionMain", "occludedMain", "directMain"};
     static constexpr char const *kStagesWithShadow[] = {
-        "vertexMain", "fragmentMain", "shadowVertexMain", "reflectionVertex", "reflectionMain"};
+        "vertexMain",
+        "fragmentMain",
+        "shadowVertexMain",
+        "reflectionVertex",
+        "reflectionMain",
+        "occludedMain",
+        "directMain"};
     static constexpr char const *kCompute[] = {"computeMain"};
+    // mesh.slang's entries for meshes with materials, in the order of kStagesWithShadow (no
+    // shadow entry: shadows need only positions).
+    static constexpr char const *kTexturedStages[] = {
+        "texturedVertexMain",
+        "texturedFragmentMain",
+        "texturedReflectionVertex",
+        "texturedReflectionMain",
+        "texturedOccludedMain",
+        "texturedDirectMain",
+        "maskedFragmentMain",
+        "maskedReflectionMain",
+        "maskedOccludedMain",
+        "maskedDirectMain",
+        "maskedShadowVertex",
+        "maskedShadowMain"};
 
     static constexpr char const *kGrassStages[] = {
-        "vertexMain", "fragmentMain", "cullMain", "reflectionVertex", "reflectionMain"};
+        "vertexMain",
+        "fragmentMain",
+        "cullMain",
+        "reflectionVertex",
+        "reflectionMain",
+        "occludedMain",
+        "directMain"};
     static constexpr char const *kBloomStages[] = {"downsampleMain", "upsampleMain"};
     static constexpr char const *kAoStages[] = {"ssaoMain", "bitmaskMain"};
 
@@ -1434,7 +1579,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     static constexpr std::array<VkFormat, 5> kSceneFormats{
         kHdrFormat, kHdrFormat, kHdrFormat, kHdrFormat, kMotionFormat};
     static constexpr std::array<VkFormat, 2> kWaterFormats{kHdrFormat, kMotionFormat};
-    std::array<ShaderRequest, 15> const requests{{
+    std::array<ShaderRequest, 16> const requests{{
         {"sky_luts", kLutStages},
         {"clouds", kCloudStages},
         {"sky", kSkyStages},
@@ -1450,6 +1595,7 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
         {"waves", kWaveStages},
         {"exposure", kCompute},
         {"taa", kCompute},
+        {"mesh", kTexturedStages},
     }};
     std::vector<ShaderResult> const compiled = d_shaders.compileAll(requests);
     for (ShaderResult const &result : compiled)
@@ -1470,39 +1616,67 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     auto const &waves = compiled[12];
     auto const &exposure = compiled[13];
     auto const &taa = compiled[14];
+    auto const &texturedMesh = compiled[15];
 
     Pipelines fresh;
     VkDevice const device = d_context.device();
+    PipelineCache cache(device, d_context.properties());
     VkPipelineLayout const layout = d_bindless.pipelineLayout();
 
-    GraphicsPipelineDesc desc{};
-    desc.vertex = &(*sky)[0];
-    desc.fragment = &(*sky)[1];
-    desc.colorFormats = kSceneFormats;
-    desc.depthFormat = kDepthFormat;
-    desc.depthTest = true; // the sky triangle at reverse-Z zero fills only uncovered pixels
-    fresh.sky = createGraphicsPipeline(device, layout, desc);
-
-    desc.depthWrite = true;
-    for (auto const &[shaders, solid, wireframe] :
-         {std::tuple{&*mesh, &fresh.mesh, &fresh.meshWireframe},
-          std::tuple{&*skinned, &fresh.skinned, &fresh.skinnedWireframe}})
+    // Each fragment entry emits exactly the attachments consumed by its lighting path.
+    auto buildScene = [&](ScenePipelines &scene,
+                          std::span<VkFormat const> formats,
+                          size_t fragment,
+                          size_t skyFragment,
+                          size_t texturedFragment,
+                          size_t maskedFragment)
     {
-        desc.vertex = &(*shaders)[0];
-        desc.fragment = &(*shaders)[1];
-        desc.polygonMode = VK_POLYGON_MODE_FILL;
-        *solid = createGraphicsPipeline(device, layout, desc);
-        desc.polygonMode = VK_POLYGON_MODE_LINE;
-        if (d_context.wireframe()) // optional: without it the wireframe view draws solid
-            *wireframe = createGraphicsPipeline(device, layout, desc);
-    }
+        GraphicsPipelineDesc desc{};
+        desc.vertex = &(*sky)[0];
+        desc.fragmentEntry = kStagesWithShadow[fragment];
+        desc.fragment = &(*sky)[skyFragment];
+        desc.colorFormats = formats;
+        desc.depthFormat = kDepthFormat;
+        desc.depthTest = true; // the sky triangle at reverse-Z zero fills only uncovered pixels
+        scene.sky = createGraphicsPipeline(device, cache.handle(), layout, desc);
 
-    desc.vertex = &(*grass)[0];
-    desc.fragment = &(*grass)[1];
-    desc.polygonMode = VK_POLYGON_MODE_FILL;
-    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; // one strip per blade (instance)
-    fresh.grass = createGraphicsPipeline(device, layout, desc);
-    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        desc.depthWrite = true;
+        for (auto const &[shaders, solid, wireframe] :
+             {std::tuple{&*mesh, &scene.mesh, &scene.meshWireframe},
+              std::tuple{&*skinned, &scene.skinned, &scene.skinnedWireframe}})
+        {
+            desc.vertex = &(*shaders)[0];
+            desc.fragment = &(*shaders)[fragment];
+            desc.polygonMode = VK_POLYGON_MODE_FILL;
+            *solid = createGraphicsPipeline(device, cache.handle(), layout, desc);
+            desc.polygonMode = VK_POLYGON_MODE_LINE;
+            if (d_context.wireframe()) // optional: without it the wireframe view draws solid
+                *wireframe = createGraphicsPipeline(device, cache.handle(), layout, desc);
+        }
+        desc.polygonMode = VK_POLYGON_MODE_FILL;
+        desc.vertexEntry = kTexturedStages[0];
+        desc.fragmentEntry = kTexturedStages[texturedFragment];
+        desc.vertex = &(*texturedMesh)[0];
+        desc.fragment = &(*texturedMesh)[texturedFragment];
+        scene.texturedMesh = createGraphicsPipeline(device, cache.handle(), layout, desc);
+        desc.fragmentEntry = kTexturedStages[maskedFragment];
+        desc.fragment = &(*texturedMesh)[maskedFragment];
+        scene.maskedMesh = createGraphicsPipeline(device, cache.handle(), layout, desc);
+        desc.vertexEntry = "vertexMain";
+        desc.fragmentEntry = kStagesWithShadow[fragment];
+
+        desc.vertex = &(*grass)[0];
+        desc.fragment = &(*grass)[fragment];
+        desc.polygonMode = VK_POLYGON_MODE_FILL;
+        desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; // one strip per blade (instance)
+        scene.grass = createGraphicsPipeline(device, cache.handle(), layout, desc);
+    };
+    static constexpr std::array<VkFormat, 4> kOccludedFormats{
+        kHdrFormat, kHdrFormat, kHdrFormat, kMotionFormat};
+    static constexpr std::array<VkFormat, 2> kDirectFormats{kHdrFormat, kMotionFormat};
+    buildScene(fresh.bounced, kSceneFormats, 1, 1, 1, 6);
+    buildScene(fresh.occluded, kOccludedFormats, 5, 3, 4, 8);
+    buildScene(fresh.direct, kDirectFormats, 6, 4, 5, 9);
 
     // Planar reflections shade directly into one target. No indirect buffers or motion.
     GraphicsPipelineDesc reflection{};
@@ -1512,19 +1686,30 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     reflection.fragmentEntry = "reflectionMain";
     reflection.vertex = &(*sky)[0];
     reflection.fragment = &(*sky)[2];
-    fresh.reflectedSky = createGraphicsPipeline(device, layout, reflection);
+    fresh.reflectedSky = createGraphicsPipeline(device, cache.handle(), layout, reflection);
     reflection.vertexEntry = "reflectionVertex";
     reflection.depthWrite = true;
     reflection.vertex = &(*mesh)[3];
     reflection.fragment = &(*mesh)[4];
-    fresh.reflectedMesh = createGraphicsPipeline(device, layout, reflection);
+    fresh.reflectedMesh = createGraphicsPipeline(device, cache.handle(), layout, reflection);
+    reflection.vertexEntry = kTexturedStages[2];
+    reflection.fragmentEntry = kTexturedStages[3];
+    reflection.vertex = &(*texturedMesh)[2];
+    reflection.fragment = &(*texturedMesh)[3];
+    fresh.reflectedTexturedMesh =
+        createGraphicsPipeline(device, cache.handle(), layout, reflection);
+    reflection.fragmentEntry = kTexturedStages[7];
+    reflection.fragment = &(*texturedMesh)[7];
+    fresh.reflectedMaskedMesh = createGraphicsPipeline(device, cache.handle(), layout, reflection);
+    reflection.vertexEntry = "reflectionVertex";
+    reflection.fragmentEntry = "reflectionMain";
     reflection.vertex = &(*skinned)[3];
     reflection.fragment = &(*skinned)[4];
-    fresh.reflectedSkinned = createGraphicsPipeline(device, layout, reflection);
+    fresh.reflectedSkinned = createGraphicsPipeline(device, cache.handle(), layout, reflection);
     reflection.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
     reflection.vertex = &(*grass)[3];
     reflection.fragment = &(*grass)[4];
-    fresh.reflectedGrass = createGraphicsPipeline(device, layout, reflection);
+    fresh.reflectedGrass = createGraphicsPipeline(device, cache.handle(), layout, reflection);
 
     // Shadow maps: depth only, standard depth (0 = near the sun), biased against shadow acne.
     GraphicsPipelineDesc shadowDesc{};
@@ -1537,64 +1722,94 @@ std::expected<Renderer::Pipelines, std::string> Renderer::buildPipelines(VkForma
     shadowDesc.depthBiasConstant = 1.5f;
     shadowDesc.depthBiasSlope = 2.0f;
     shadowDesc.vertex = &(*mesh)[2];
-    fresh.shadowMesh = createGraphicsPipeline(device, layout, shadowDesc);
+    fresh.shadowMesh = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
     shadowDesc.vertex = &(*skinned)[2];
-    fresh.shadowSkinned = createGraphicsPipeline(device, layout, shadowDesc);
+    fresh.shadowSkinned = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
     // A 16-bit map: the constant bias, in steps of the format, is then about 1.5 steps of 1/65536
     // (32-bit float steps are far finer, so there it hardly adds to the slope bias).
     shadowDesc.depthFormat = kShadowFormat16;
     shadowDesc.vertex = &(*mesh)[2];
-    fresh.shadowMesh16 = createGraphicsPipeline(device, layout, shadowDesc);
+    fresh.shadowMesh16 = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
     shadowDesc.vertex = &(*skinned)[2];
-    fresh.shadowSkinned16 = createGraphicsPipeline(device, layout, shadowDesc);
+    fresh.shadowSkinned16 = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
+    // Masked meshes test alpha in a fragment shader, which the other shadow pipelines don't have.
+    shadowDesc.vertexEntry = kTexturedStages[10];
+    shadowDesc.fragmentEntry = kTexturedStages[11];
+    shadowDesc.vertex = &(*texturedMesh)[10];
+    shadowDesc.fragment = &(*texturedMesh)[11];
+    fresh.shadowMasked16 = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
+    shadowDesc.depthFormat = kDepthFormat;
+    fresh.shadowMasked = createGraphicsPipeline(device, cache.handle(), layout, shadowDesc);
 
-    fresh.grassCulling = createComputePipeline(device, layout, (*grass)[2], "cullMain");
-    fresh.transmittanceLut = createComputePipeline(device, layout, (*luts)[0], "transmittanceMain");
-    fresh.skyViewLut = createComputePipeline(device, layout, (*luts)[1], "skyViewMain");
-    fresh.clouds = createComputePipeline(device, layout, (*clouds)[0], "computeMain");
-    fresh.cloudShadow = createComputePipeline(device, layout, (*clouds)[1], "shadowMain");
-    fresh.cloudEnvironment = createComputePipeline(device, layout, (*clouds)[2], "environmentMain");
-    fresh.cloudOverlay = createComputePipeline(device, layout, (*clouds)[3], "overlayMain");
-    fresh.ambientOcclusion = createComputePipeline(device, layout, (*ao)[0], "ssaoMain");
-    fresh.ambientOcclusionBitmask = createComputePipeline(device, layout, (*ao)[1], "bitmaskMain");
-    fresh.exposure = createComputePipeline(device, layout, (*exposure)[0], "computeMain");
-    fresh.taa = createComputePipeline(device, layout, (*taa)[0], "computeMain");
-    fresh.bloomDownsample = createComputePipeline(device, layout, (*bloom)[0], "downsampleMain");
-    fresh.bloomUpsample = createComputePipeline(device, layout, (*bloom)[1], "upsampleMain");
+    fresh.grassCulling =
+        createComputePipeline(device, cache.handle(), layout, (*grass)[2], "cullMain");
+    fresh.transmittanceLut =
+        createComputePipeline(device, cache.handle(), layout, (*luts)[0], "transmittanceMain");
+    fresh.skyViewLut =
+        createComputePipeline(device, cache.handle(), layout, (*luts)[1], "skyViewMain");
+    fresh.clouds =
+        createComputePipeline(device, cache.handle(), layout, (*clouds)[0], "computeMain");
+    fresh.cloudShadow =
+        createComputePipeline(device, cache.handle(), layout, (*clouds)[1], "shadowMain");
+    fresh.cloudEnvironment =
+        createComputePipeline(device, cache.handle(), layout, (*clouds)[2], "environmentMain");
+    fresh.cloudOverlay =
+        createComputePipeline(device, cache.handle(), layout, (*clouds)[3], "overlayMain");
+    fresh.ambientOcclusion =
+        createComputePipeline(device, cache.handle(), layout, (*ao)[0], "ssaoMain");
+    fresh.ambientOcclusionBitmask =
+        createComputePipeline(device, cache.handle(), layout, (*ao)[1], "bitmaskMain");
+    fresh.exposure =
+        createComputePipeline(device, cache.handle(), layout, (*exposure)[0], "computeMain");
+    fresh.taa = createComputePipeline(device, cache.handle(), layout, (*taa)[0], "computeMain");
+    fresh.bloomDownsample =
+        createComputePipeline(device, cache.handle(), layout, (*bloom)[0], "downsampleMain");
+    fresh.bloomUpsample =
+        createComputePipeline(device, cache.handle(), layout, (*bloom)[1], "upsampleMain");
     fresh.environmentCapture =
-        createComputePipeline(device, layout, (*environment)[0], "captureMain");
+        createComputePipeline(device, cache.handle(), layout, (*environment)[0], "captureMain");
     fresh.environmentPrefilter =
-        createComputePipeline(device, layout, (*environment)[1], "prefilterMain");
+        createComputePipeline(device, cache.handle(), layout, (*environment)[1], "prefilterMain");
     fresh.skyIrradiance =
-        createComputePipeline(device, layout, (*environment)[2], "irradianceMain");
-    fresh.brdfLut = createComputePipeline(device, layout, (*environment)[3], "brdfLutMain");
-    fresh.indirect = createComputePipeline(device, layout, (*indirect)[0], "computeMain");
-    fresh.waves.initial = createComputePipeline(device, layout, (*waves)[0], "initialMain");
-    fresh.waves.spectrum = createComputePipeline(device, layout, (*waves)[1], "spectrumMain");
-    fresh.waves.fft = createComputePipeline(device, layout, (*waves)[2], "fftMain");
-    fresh.waves.assemble = createComputePipeline(device, layout, (*waves)[3], "assembleMain");
-    fresh.waves.ripples = createComputePipeline(device, layout, (*waves)[4], "rippleMain");
+        createComputePipeline(device, cache.handle(), layout, (*environment)[2], "irradianceMain");
+    fresh.brdfLut =
+        createComputePipeline(device, cache.handle(), layout, (*environment)[3], "brdfLutMain");
+    fresh.indirect =
+        createComputePipeline(device, cache.handle(), layout, (*indirect)[0], "computeMain");
+    fresh.waves.initial =
+        createComputePipeline(device, cache.handle(), layout, (*waves)[0], "initialMain");
+    fresh.waves.spectrum =
+        createComputePipeline(device, cache.handle(), layout, (*waves)[1], "spectrumMain");
+    fresh.waves.fft = createComputePipeline(device, cache.handle(), layout, (*waves)[2], "fftMain");
+    fresh.waves.assemble =
+        createComputePipeline(device, cache.handle(), layout, (*waves)[3], "assembleMain");
+    fresh.waves.ripples =
+        createComputePipeline(device, cache.handle(), layout, (*waves)[4], "rippleMain");
 
-    // Water: drawn over the finished scene, which it samples (no depth attachment: it tests
-    // against the scene's depth itself).
+    // Water: drawn over the finished scene, which it samples. It tests against the scene's
+    // depth without writing it, so the hardware skips the water that terrain hides.
     GraphicsPipelineDesc waterDesc{};
     waterDesc.vertex = &(*water)[0];
     waterDesc.fragment = &(*water)[1];
     waterDesc.colorFormats = kWaterFormats;
-    fresh.water = createGraphicsPipeline(device, layout, waterDesc);
+    waterDesc.depthFormat = kDepthFormat;
+    waterDesc.depthTest = true;
+    fresh.water = createGraphicsPipeline(device, cache.handle(), layout, waterDesc);
+    waterDesc.depthTest = false; // underwater: the full screen, in front of everything
     waterDesc.vertex = &(*water)[2];
     waterDesc.fragment = &(*water)[3];
     waterDesc.vertexEntry = "underwaterVertex";
     waterDesc.fragmentEntry = "underwaterFragment";
     waterDesc.writtenAttachments = 1; // the light only: the motion of what lies behind stays
-    fresh.underwater = createGraphicsPipeline(device, layout, waterDesc);
+    fresh.underwater = createGraphicsPipeline(device, cache.handle(), layout, waterDesc);
 
     GraphicsPipelineDesc presentDesc{};
     presentDesc.vertex = &(*present)[0];
     presentDesc.fragment = &(*present)[1];
     presentDesc.colorFormats = {&swapchainFormat, 1};
-    fresh.present = createGraphicsPipeline(device, layout, presentDesc);
+    fresh.present = createGraphicsPipeline(device, cache.handle(), layout, presentDesc);
 
+    cache.save();
     return fresh;
 }
 
@@ -1646,15 +1861,23 @@ void Renderer::collectShaderReload(bool wait)
 
 void Renderer::destroyPipelines(Pipelines &pipelines)
 {
+    for (ScenePipelines const *scene : {&pipelines.direct, &pipelines.occluded, &pipelines.bounced})
+        for (VkPipeline pipeline :
+             {scene->sky,
+              scene->mesh,
+              scene->texturedMesh,
+              scene->maskedMesh,
+              scene->meshWireframe,
+              scene->skinned,
+              scene->skinnedWireframe,
+              scene->grass})
+            if (pipeline)
+                vkDestroyPipeline(d_context.device(), pipeline, nullptr);
     for (VkPipeline pipeline :
-         {pipelines.sky,
-          pipelines.mesh,
-          pipelines.meshWireframe,
-          pipelines.skinned,
-          pipelines.skinnedWireframe,
-          pipelines.grass,
-          pipelines.reflectedSky,
+         {pipelines.reflectedSky,
           pipelines.reflectedMesh,
+          pipelines.reflectedTexturedMesh,
+          pipelines.reflectedMaskedMesh,
           pipelines.reflectedSkinned,
           pipelines.reflectedGrass,
           pipelines.grassCulling,
@@ -1662,6 +1885,8 @@ void Renderer::destroyPipelines(Pipelines &pipelines)
           pipelines.shadowSkinned,
           pipelines.shadowMesh16,
           pipelines.shadowSkinned16,
+          pipelines.shadowMasked,
+          pipelines.shadowMasked16,
           pipelines.ambientOcclusion,
           pipelines.ambientOcclusionBitmask,
           pipelines.exposure,
@@ -1733,14 +1958,15 @@ void Renderer::render(FrameInput const &input)
     readExposure(frame, settings);
     d_cpuTimings[0].milliseconds = lap(clock);
 
-    uint32_t imageIndex = 0;
-    VkResult const acquire = vkAcquireNextImageKHR(
-        d_context.device(),
-        d_swapchain->handle(),
-        UINT64_MAX,
-        frame.imageAvailable,
-        VK_NULL_HANDLE,
-        &imageIndex);
+    uint32_t imageIndex = slot;
+    VkResult const acquire = d_swapchain->offscreen() ? VK_SUCCESS
+                                                      : vkAcquireNextImageKHR(
+                                                            d_context.device(),
+                                                            d_swapchain->handle(),
+                                                            UINT64_MAX,
+                                                            frame.imageAvailable,
+                                                            VK_NULL_HANDLE,
+                                                            &imageIndex);
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR)
     {
         --d_frameNumber; // this frame never reaches the GPU
@@ -1774,7 +2000,8 @@ void Renderer::render(FrameInput const &input)
 
     VkExtent2D const capturedExtent = d_swapchain->extent();
     VkFormat const capturedFormat = d_swapchain->format();
-    present(imageIndex, input);
+    if (not d_swapchain->offscreen())
+        present(imageIndex, input);
     d_cpuTimings[4].milliseconds = lap(clock);
     if (acquire == VK_SUBOPTIMAL_KHR)
         recreateSwapchain(input.windowExtent, settings.vsync);
@@ -1894,7 +2121,7 @@ Renderer::importResources(Frame const &frame, RenderSettings const &settings, ui
         res.waves[idx] = persistent(waveNames[idx], waves[idx], VK_IMAGE_LAYOUT_UNDEFINED);
     res.swapchain = d_graph.importSwapchain(
         d_swapchain->image(imageIndex),
-        frame.imageAvailable,
+        d_swapchain->offscreen() ? VK_NULL_HANDLE : frame.imageAvailable,
         d_swapchain->renderFinished(imageIndex));
 
     if (frame.grassBlades.buffer)
@@ -2076,13 +2303,15 @@ void Renderer::addGeometryPasses(
     readSceneInputs(scene, res, settings);
     scene.read(res.clouds, Access::Sampled)
         .write(res.hdr, Access::ColorAttachment)
-        .write(res.indirectDiffuse, Access::ColorAttachment)
-        .write(res.indirectSpecular, Access::ColorAttachment)
-        .write(res.indirectReflectance, Access::ColorAttachment)
         .write(res.motion, Access::ColorAttachment)
         .write(res.depth, Access::DepthAttachment)
         .record([this, &frame, &input](VkCommandBuffer cmd)
                 { recordScenePass(cmd, frame, input); });
+    if (aoEnabled(settings))
+        scene.write(res.indirectDiffuse, Access::ColorAttachment)
+            .write(res.indirectSpecular, Access::ColorAttachment);
+    if (bounceEnabled(settings))
+        scene.write(res.indirectReflectance, Access::ColorAttachment);
     if (res.mirrorPass)
         scene.read(res.mirror.color, Access::Sampled);
     if (grass)
@@ -2107,18 +2336,17 @@ void Renderer::addLightingPasses(
                     { recordAmbientOcclusion(cmd, frame, settings); });
         if (bounceEnabled(settings)) // gathers the light (and packed normals) to bounce
             pass.read(res.hdr, Access::Sampled).read(res.indirectDiffuse, Access::Sampled);
-    }
 
-    RenderGraph::PassBuilder indirect = d_graph.addPass("Indirect light", PassType::Compute);
-    indirect.modify(res.hdr, Access::StorageReadWrite)
-        .read(res.indirectDiffuse, Access::Sampled)
-        .read(res.indirectSpecular, Access::Sampled)
-        .read(res.depth, Access::Sampled)
-        .record([this, &settings](VkCommandBuffer cmd) { recordIndirect(cmd, settings); });
-    if (bounceEnabled(settings))
-        indirect.read(res.indirectReflectance, Access::Sampled);
-    if (ao)
+        RenderGraph::PassBuilder indirect = d_graph.addPass("Indirect light", PassType::Compute);
+        indirect.modify(res.hdr, Access::StorageReadWrite)
+            .read(res.indirectDiffuse, Access::Sampled)
+            .read(res.indirectSpecular, Access::Sampled)
+            .read(res.depth, Access::Sampled)
+            .record([this, &settings](VkCommandBuffer cmd) { recordIndirect(cmd, settings); });
+        if (bounceEnabled(settings))
+            indirect.read(res.indirectReflectance, Access::Sampled);
         indirect.read(res.ao, Access::Sampled);
+    }
 
     if (not res.waterPass)
         return;
@@ -2137,7 +2365,7 @@ void Renderer::addLightingPasses(
     water.modify(res.hdr, Access::ColorAttachment)
         .modify(res.motion, Access::ColorAttachment)
         .read(res.sceneCopy, Access::Sampled)
-        .read(res.depth, Access::Sampled)
+        .read(res.depth, Access::DepthRead) // hidden water is rejected before it is shaded
         .record([this, &frame](VkCommandBuffer cmd) { recordWater(cmd, frame); });
     for (ImageHandle const wave : res.waves)
         water.read(wave, Access::Sampled);
@@ -2261,6 +2489,8 @@ void Renderer::addOutputPasses(
     readback.read(capture, Access::HostRead).sideEffects();
     if (not retro)
         readback.read(res.exposureReadback, Access::HostRead);
+    if (d_swapchain->offscreen())
+        return;
     // Hand the image to the display (a layout change, no commands of its own).
     d_graph.addPass("Present", PassType::Graphics)
         .read(res.swapchain, Access::Present)
@@ -2297,8 +2527,9 @@ void Renderer::updateSceneData(Frame &frame, FrameInput const &input)
     scene.skyIrradiance = d_skyIrradianceTexture;
     scene.brdfLut = d_brdfLutTexture;
     // Bit 2: sky light goes to its own targets for the AO pass (not in the mirror, see below).
-    scene.skyLighting = (settings.skyIrradiance ? 1 : 0) | (settings.skyReflections ? 2 : 0) | 4 |
-        (settings.eonDiffuse ? 8 : 0) | (bounceEnabled(settings) ? 32 : 0);
+    scene.skyLighting = (settings.skyIrradiance ? 1 : 0) | (settings.skyReflections ? 2 : 0) |
+        (aoEnabled(settings) ? 4 : 0) | (settings.eonDiffuse ? 8 : 0) |
+        (bounceEnabled(settings) ? 32 : 0);
     scene.debugView = static_cast<int>(settings.debugView);
 
     Cascades const cascades = computeCascades(
@@ -2516,7 +2747,10 @@ void Renderer::updateMotionData(SceneData &scene, FrameInput const &input)
     scene.invViewProj = glm::inverse(jittered);
     scene.pixelToNdc =
         glm::vec4(2.0f / glm::vec2(extent.width, extent.height), glm::vec2(-1.0f) - ndc);
-    scene.jitter = glm::vec4(ndc, lodBias, 0.0f);
+    // AO still needs motion.zw (normals) when no temporal pass reads the velocity.
+    bool const motion =
+        (method != AntiAliasing::Off and not spatial) or settings.debugView == DebugView::Motion;
+    scene.jitter = glm::vec4(ndc, lodBias, motion ? 1.0f : 0.0f);
 
     glm::vec4 const camera(input.cameraPosition, input.time);
     if (not d_hasPrevious) // the first frame: nothing moved
@@ -2782,8 +3016,11 @@ void Renderer::recordShadowPass(VkCommandBuffer cmd, Frame const &frame, FrameIn
             cmd,
             frame,
             input,
-            unorm16 ? d_pipelines.shadowMesh16 : d_pipelines.shadowMesh,
-            unorm16 ? d_pipelines.shadowSkinned16 : d_pipelines.shadowSkinned,
+            DrawPipelines{
+                unorm16 ? d_pipelines.shadowMesh16 : d_pipelines.shadowMesh,
+                unorm16 ? d_pipelines.shadowMesh16 : d_pipelines.shadowMesh, // positions only
+                unorm16 ? d_pipelines.shadowMasked16 : d_pipelines.shadowMasked,
+                unorm16 ? d_pipelines.shadowSkinned16 : d_pipelines.shadowSkinned},
             d_shadowViewProj[layer],
             layer);
         vkCmdEndRendering(cmd);
@@ -2824,13 +3061,16 @@ void Renderer::recordReflection(
         cmd,
         frame,
         input,
-        d_pipelines.reflectedMesh,
-        d_pipelines.reflectedSkinned,
+        DrawPipelines{
+            d_pipelines.reflectedMesh,
+            d_pipelines.reflectedTexturedMesh,
+            d_pipelines.reflectedMaskedMesh,
+            d_pipelines.reflectedSkinned},
         viewProj,
         kReflectionPass);
     // The blades the main camera kept: the blurred reflection shows only the far rings.
     if (grass)
-        recordGrass(cmd, frame, *input.settings, true);
+        recordGrass(cmd, frame, *input.settings, d_pipelines.reflectedGrass, 2);
     SkyPush const sky{frame.sceneData.address};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.reflectedSky);
     vkCmdPushConstants(cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(sky), &sky);
@@ -2846,23 +3086,25 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
     // The sky fills the gaps after geometry. Reserve the other attachments for
     // indirect light, reflectance and motion (SceneOutput in shaders/lighting.slang).
     std::array<VkRenderingAttachmentInfo, 5> colors{};
-    std::array<Image const *, 5> const targets{
-        &d_hdrTarget,
-        &d_indirectDiffuse,
-        &d_indirectSpecular,
-        &d_indirectReflectance,
-        &d_motionTarget};
-    for (size_t idx = 0; idx != colors.size(); ++idx)
+    uint32_t count = 0;
+    auto attach = [&](Image const &target)
     {
-        colors[idx].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        colors[idx].imageView = targets[idx]->view;
-        colors[idx].imageLayout = d_graph.layout(targets[idx]->image);
-        colors[idx].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingAttachmentInfo &color = colors[count++];
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = target.view;
+        color.imageLayout = d_graph.layout(target.image);
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    };
+    attach(d_hdrTarget);
+    if (aoEnabled(settings))
+    {
+        attach(d_indirectDiffuse);
+        attach(d_indirectSpecular);
     }
-    // Only bounced light consumes reflectance. Tile GPUs can discard it on chip otherwise.
-    if (not bounceEnabled(settings))
-        colors[3].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if (bounceEnabled(settings))
+        attach(d_indirectReflectance);
+    attach(d_motionTarget);
     // Reverse-Z: 0 is infinitely far away. Depth is kept for ambient occlusion.
     VkRenderingAttachmentInfo const depth = depthAttachment(
         d_depthTarget.view,
@@ -2873,25 +3115,29 @@ void Renderer::recordScenePass(VkCommandBuffer cmd, Frame const &frame, FrameInp
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
-    rendering.colorAttachmentCount = static_cast<uint32_t>(colors.size());
+    rendering.colorAttachmentCount = count;
     rendering.pColorAttachments = colors.data();
     rendering.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &rendering);
     setViewport(cmd, extent);
 
-    bool const wireframe = settings.wireframe and d_pipelines.meshWireframe;
+    ScenePipelines const &scene = bounceEnabled(settings) ? d_pipelines.bounced
+        : aoEnabled(settings)                             ? d_pipelines.occluded
+                                                          : d_pipelines.direct;
+    bool const wireframe = settings.wireframe and scene.meshWireframe;
     d_sceneDraws = recordDraws(
         cmd,
         frame,
         input,
-        wireframe ? d_pipelines.meshWireframe : d_pipelines.mesh,
-        wireframe ? d_pipelines.skinnedWireframe : d_pipelines.skinned,
+        wireframe
+            ? DrawPipelines{scene.meshWireframe, scene.meshWireframe, scene.meshWireframe, scene.skinnedWireframe}
+            : DrawPipelines{scene.mesh, scene.texturedMesh, scene.maskedMesh, scene.skinned},
         d_viewProj,
         kScenePass);
     if (settings.grass and d_grassHeights.buffer and frame.grassCommands.buffer)
-        recordGrass(cmd, frame, settings, false);
+        recordGrass(cmd, frame, settings, scene.grass, 0);
     SkyPush const skyPush{frame.sceneData.address};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.sky);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene.sky);
     vkCmdPushConstants(
         cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(skyPush), &skyPush);
     vkCmdDraw(cmd, 3, 1, 0, 0); // fullscreen triangle
@@ -2901,8 +3147,7 @@ uint32_t Renderer::recordDraws(
     VkCommandBuffer cmd,
     Frame const &frame,
     FrameInput const &input,
-    VkPipeline staticPipeline,
-    VkPipeline skinnedPipeline,
+    DrawPipelines const &pipelines,
     glm::mat4 const &viewProj,
     uint32_t cascade)
 {
@@ -2926,8 +3171,7 @@ uint32_t Renderer::recordDraws(
         bool const mirrorPass = cascade == kReflectionPass;
         if ((mirrorPass and draw.mesh == d_mirrorMesh) or (draw.reflectionOnly and not mirrorPass))
             continue;
-        GpuMesh const &mesh = d_meshes[draw.mesh];
-        if (shadowPass and mesh.skinned != characterPass and d_characterShadow)
+        if (shadowPass and d_meshes[draw.mesh].skinned != characterPass and d_characterShadow)
             continue;
         if (characterPass and not d_characterShadow)
             continue;
@@ -2941,8 +3185,25 @@ uint32_t Renderer::recordDraws(
                     return glm::dot(normal, bounds.center) + plane.w < -radius;
                 }))
             continue;
+        // The level of detail by the camera's distance (shadows and reflections too, so they
+        // match), coarser sooner in the blurred reflection.
+        float const radius = glm::length(bounds.halfSize);
+        float const distance = glm::distance(bounds.center, input.cameraPosition) *
+            (mirrorPass ? kReflectionDetailBias : 1.0f);
+        MeshId id = draw.mesh;
+        for (std::optional<MeshId> coarser = d_meshes[id].coarser;
+             coarser and distance > d_meshes[id].coarserFrom * radius;
+             coarser = d_meshes[id].coarser)
+            id = *coarser;
+        GpuMesh const &mesh = d_meshes[id];
+        // Small cut-out plants: lost in the reflection's blur and too small for the shadow map.
+        if (mesh.masked and (mirrorPass or shadowPass) and radius < kSmallPlant)
+            continue;
+        VkPipeline const pipeline = mesh.skinned ? pipelines.skinned
+            : mesh.masked                        ? pipelines.masked
+            : mesh.textured.buffer               ? pipelines.textured
+                                                 : pipelines.plain;
         ++drawn;
-        VkPipeline const pipeline = mesh.skinned ? skinnedPipeline : staticPipeline;
         if (pipeline != bound)
         {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -2967,7 +3228,13 @@ uint32_t Renderer::recordDraws(
         else
         {
             MeshPush const push{
-                frame.sceneData.address, mesh.vertices.address, transforms, cascade};
+                frame.sceneData.address,
+                mesh.vertices.address,
+                transforms,
+                mesh.textured.address,
+                d_materials.address,
+                cascade,
+                d_materialSamplerIndex};
             vkCmdPushConstants(
                 cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         }
@@ -3036,7 +3303,7 @@ void Renderer::recordGrassCulling(
     {
         GrassRing const &ring = kGrassRings[idx];
         GrassRingLayout const &layout = layouts[idx];
-        uint32_t const cellCount = layout.cells * layout.cells;
+        uint32_t const patches = (layout.cells + 7) / 8;
         GrassPush const push{
             frame.sceneData.address,
             d_grassHeights.address,
@@ -3052,16 +3319,18 @@ void Renderer::recordGrassCulling(
             static_cast<uint32_t>(idx < 2 or not d_waterReflectionVisible)};
         vkCmdPushConstants(
             cmd, d_bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, (cellCount + 63) / 64, 1, 1);
+        vkCmdDispatch(cmd, patches, patches, 1);
         offset += layout.capacity;
     }
 }
 void Renderer::recordGrass(
-    VkCommandBuffer cmd, Frame const &frame, RenderSettings const &settings, bool reflection)
+    VkCommandBuffer cmd,
+    Frame const &frame,
+    RenderSettings const &settings,
+    VkPipeline pipeline,
+    size_t firstRing)
 {
     ZoneScoped;
-    size_t const firstRing = reflection ? 2 : 0;
-    VkPipeline const pipeline = reflection ? d_pipelines.reflectedGrass : d_pipelines.grass;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
     // Only the blades the culling pass kept: the GPU wrote how many into each draw command.
@@ -3129,7 +3398,6 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
 {
     ZoneScoped;
     VkExtent2D const extent = d_hdrTarget.extent;
-    bool const ao = aoEnabled(settings);
     IndirectPush const push{
         d_hdrStorageIndex,
         d_indirectDiffuseIndex,
@@ -3139,7 +3407,6 @@ void Renderer::recordIndirect(VkCommandBuffer cmd, RenderSettings const &setting
         d_depthTextureIndex,
         extent.width,
         extent.height,
-        ao ? 1 : 0,
         bounceEnabled(settings) ? settings.bounceLight : 0.0f};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d_pipelines.indirect);
     vkCmdPushConstants(
@@ -3182,11 +3449,18 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
         colors[idx].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         colors[idx].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
+    // The scene's depth, tested but kept as it is: later passes still read it.
+    VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = d_depthTarget.view;
+    depth.imageLayout = d_graph.layout(d_depthTarget.image);
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = static_cast<uint32_t>(colors.size());
     rendering.pColorAttachments = colors.data();
+    rendering.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &rendering);
     setViewport(cmd, extent);
 
@@ -3204,7 +3478,7 @@ void Renderer::recordWater(VkCommandBuffer cmd, Frame const &frame)
          1.0f / static_cast<float>(extent.width),
          1.0f / static_cast<float>(extent.height)},
         d_sceneCopyTexture,
-        d_depthTextureIndex};
+        d_depthReadTexture};
     if (d_cameraUnderwater) // first the water in front of everything, then the surface on top
     {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d_pipelines.underwater);

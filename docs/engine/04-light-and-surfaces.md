@@ -219,6 +219,16 @@ exposure. For scale, white paper in full sun is about 30000 cd/m²: neon at 1000
 day and glows at night, while 160000 blooms even in daylight. Retro shading has no HDR, so there
 an emissive surface is fully bright in its own colour (`GL_EMISSION`).
 
+**Textured materials** (glTF models, `world/static_model.*`). A static mesh may carry a second
+vertex stream (`gfx::TexturedVertex`: texture coordinates, a tangent and a material index) into a
+table of glTF metallic-roughness materials (`gfx::TexturedMaterial`, `Renderer::addMaterial`).
+The base colour texture replaces the vertex colour, the metallic-roughness texture (green
+roughness, blue metallic) the vertex's values, and the normal map tilts the normal in the
+tangent frame. glTF normal maps point +y up the image, towards decreasing v, so tangents are
+built from the uv gradients with the bitangent along -v. Ambient occlusion (red of the occlusion
+texture, or of Poly Haven's packed "arm" map) dims only the ambient light, sky diffuse and
+reflections, never the sun. Meshes without the stream cost nothing extra.
+
 ## 4.7 White furnace test
 
 An energy-conserving white material under uniform white illumination reflects exactly 1 and becomes

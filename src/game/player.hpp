@@ -64,6 +64,17 @@ struct AirControl
     }
 };
 
+// Surfing, as on CS surf maps: riding a face too steep to stand on without losing speed.
+// Gravity pulls down the face; pressing into the ramp pushes back up it.
+struct SurfControl
+{
+    float minSteepness = 50.0f; // degrees: anything flatter can be stood on
+    float maxSteepness = 68.0f; // degrees: anything steeper is a wall (wall runs)
+    float steer = 90.0f;        // acceleration along the face towards the input (m/s^2)
+    float holdSpeed = 2.5f;     // the input adds speed only up to this much along itself (m/s)
+    float gravity = 1.0f;       // share of the player's gravity
+};
+
 // Gameplay feel. All of it is tweakable live in dev mode.
 struct PlayerTuning
 {
@@ -84,6 +95,8 @@ struct PlayerTuning
     float turnGrip = 12.0f;
     // steering in the air; AirControl::upgraded() for the upgrade
     AirControl air;
+    // riding ramps too steep to stand on
+    SurfControl surf;
     // how fast the character rotates to face its movement
     float turnSpeed = 14.0f;
 
@@ -174,19 +187,22 @@ class Player
     PlayerTuning                     d_tuning;
 
     glm::vec3 d_previousPosition{0.0f};
-    float     d_facingYaw = 0.0f;     // radians; the model faces +Z rotated by this
+    float     d_facingYaw = 0.0f; // radians; the model faces +Z rotated by this
     float     d_flightPhase = 0.08f;
     bool      d_sliding = false;
+    bool      d_surfing = false; // on a face too steep to stand on (SurfControl)
+    glm::vec3 d_surfNormal{0.0f, 1.0f, 0.0f}; // the face surfed last
+    float     d_surfGrace = 0.0f; // time left to keep surfing without contact
     float     d_slideCooldown = 0.0f; // time until a slide can boost again
-    float     d_coyote = 0.0f;        // time left to jump after leaving the ground
-    float     d_jumpBuffered = 0.0f;  // time left for a jump pressed before landing
+    float     d_coyote = 0.0f; // time left to jump after leaving the ground
+    float     d_jumpBuffered = 0.0f; // time left for a jump pressed before landing
     int       d_airJumpsLeft = 0;
-    float     d_redirect = 0.0f;      // time left of stronger air turning after a jump in the air
-    bool      d_jumpRising = false;   // rising from a jump that is still held
-    float     d_squash = 0.0f;        // squash (< 0) and stretch (> 0) of the model, a spring
+    float     d_redirect = 0.0f; // time left of stronger air turning after a jump in the air
+    bool      d_jumpRising = false; // rising from a jump that is still held
+    float     d_squash = 0.0f; // squash (< 0) and stretch (> 0) of the model, a spring
     float     d_squashVelocity = 0.0f;
     bool      d_wasGrounded = true;
-    float     d_fallSpeed = 0.0f;     // downward speed before landing
+    float     d_fallSpeed = 0.0f; // downward speed before landing
 
     glm::vec3 d_wallNormal{0.0f};    // the wall last touched, pointing away from it
     float     d_wallGrace = 0.0f;    // time left to jump off that wall
@@ -323,6 +339,7 @@ class Player
         float horizontalSpeed() const;
         bool grounded() const;
         bool sliding() const { return d_sliding; }
+        bool surfing() const { return d_surfing; }
         bool wallRunning() const { return d_wallRunning; }
         bool onLedge() const { return d_ledgeMove != LedgeMove::None; }
         // Points away from the wall while wall running (length up to 1, smoothed): the model
@@ -365,6 +382,17 @@ class Player
         glm::vec3 slideVelocity(
             glm::vec3 horizontal, glm::vec3 wish, glm::vec3 slopeAcceleration, float dt) const;
         glm::vec3 airVelocity(glm::vec3 horizontal, glm::vec3 desired, float dt) const;
+        // Turns towards the movement direction (or the camera's in first person).
+        void turn(glm::vec3 horizontal, glm::vec3 camForward, bool faceCamera, float dt);
+        // Whether a face with this normal is surfed: too steep to stand on, not yet a wall.
+        bool surfable(glm::vec3 normal) const;
+        // The velocity riding the face with `normal`: gravity along it, steering within it.
+        glm::vec3 surfVelocity(
+            glm::vec3 velocity,
+            glm::vec3 wish,
+            glm::vec3 normal,
+            glm::vec3 gravity,
+            float dt) const;
         // Jumps, double jumps and gravity. `velocity` is relative to the ground under the player.
         glm::vec3 jumpVelocity(
             glm::vec3 velocity,

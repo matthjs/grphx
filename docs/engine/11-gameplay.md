@@ -42,8 +42,11 @@ h = h_{\text{tea hill}} + \big(18\cdot\text{fBm}_4(\mathbf{x}/260) + 0.4\cdot\te
 The same heights feed rendering, physics, grass and water.
 
 **Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow, a
-parkour arena and Cloudbreak. All are built at startup in one physics world, the arena 600 m east
-and 150 m up, Cloudbreak in its own valley 1600 m north, so travelling is a teleport, not a reload.
+parkour arena, Cloudbreak and Golden Hour. All are built at startup in one physics world, the arena
+600 m east and 150 m up, Cloudbreak in its own valley 1600 m north and Golden Hour in one 1600 m
+west, so travelling is a teleport, not a reload. Cloudbreak and Golden Hour are course levels
+(`World::CourseLevel`: a terrain, a `CourseLayout` and its terrain chunks), built by the shared
+`CourseBuilder` (`world/course_builder.*`).
 Only the current level's objects are drawn. A level with terrain gives the renderer its grass, lake
 and mirror when you arrive (`World::applyScenery`); the arena has neither grass nor water. Falling
 off restarts from the last checkpoint reached.
@@ -68,9 +71,26 @@ The arena is a course of plain blocks, one colour per move: 0.6 m steps (jumps),
 (ledges), two walls (wall run, wall jump across, wall run), and a 10 m slide to the finish. Off
 the start platform's right, a harder branch runs over the void: 0.5 m beams, 1 m pillars 3.5 m
 apart for standing jumps, a 15 m gap, wall-run walls with a wall jump between them, a 2.6 m shaft
-climbed by quick wall jumps, and a leap down. A fall 40 m restarts the course; R respawns at the
-last gold pad reached. A running jump covers about 6.5 m, a sprinting one about 10.5 m, a
+climbed by quick wall jumps, and a leap down. Off its left, a surf course descends along +x:
+60° wedge ramps (a steep drop-in, a long ramp across a gap, two ramps offset to either side, a
+checkpoint deck, a bend of six ramps turning 54°, a long jump to a final ramp) and a finish deck.
+A fall 40 m restarts the course (110 m over the surf course); R respawns at the last gold pad
+reached. A running jump covers about 6.5 m, a sprinting one about 10.5 m, a
 sprinting double jump about 18 m.
+
+**Golden Hour** (`world/golden_hour_course.*`) is built from photoscanned CC0 models from Poly
+Haven (`assets/polyhaven.json`; `tools/fetch_assets.py` downloads them into the git-ignored
+`assets/downloaded/`). An ancient sanctuary in ruins: a paved way between broken columns, a
+ruined bridge of piers across the lake with a fallen column to run along, a stair collapsed in two
+places (crossed on column stumps) and a temple on the hill whose front beams are the finish. The
+stonework is built from course pieces with photoscanned texture sets (`CoursePiece::texture`:
+chamfered blocks, fluted columns); trees, shrubs and weeds are cut-out foliage
+(`MeshData::masked`, one node of a set each via `ModelPlacement::part`), drawn coarser with
+distance (`Renderer::setLevelOfDetail`). Craggy mountains ring the horizon
+(`TerrainSettings::rimRidges`), and the terrain wears a tiling ground texture instead of the
+meadow's grass (`CourseLayout::groundTexture`, `CourseLayout::grass`). Each model file is loaded once, however
+often it is placed (`World::loadModels`), with a Jolt mesh shape for collision. Without the
+downloads the level still loads, as bare terrain with its lake.
 
 ## 11.3 Physics
 
@@ -91,6 +111,11 @@ rather than forces) for precise control of feel. All parameters are tunable in d
 - **Jump:** stronger gravity while falling, weaker near the apex while held; early release cuts
   the jump; coyote time, jump buffering, double jump.
 - **Walls:** wall run (reduced gravity), wall jump, wall slide, found by ray casts.
+- **Surf:** on a face between 50° and 68° (too steep to stand on, not yet a wall) the velocity
+  keeps everything along the face: the part into it is removed, gravity pulls down it, and the
+  input's part across the motion pushes up it, but only up to a small speed along itself (as CS
+  air strafing). Holding into the ramp keeps the player on; speed comes from descending. A small
+  push into the face and 0.05 s of grace keep the contact from step to step.
 - **Ledges:** in the air, moving towards a wall, a downward ray just past the capsule finds a top
   within the hands' reach, a horizontal ray below it finds the wall's face, and an upward ray
   checks room to stand. A top up to 1.2 m above the feet is vaulted onto; a higher one is hung

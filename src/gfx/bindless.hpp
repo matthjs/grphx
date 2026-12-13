@@ -73,6 +73,8 @@ class Bindless
             uint32_t index,
             VkImageView view,
             VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // Frees a texture slot for reuse; the GPU must be done with it.
+        void releaseTexture(uint32_t index);
         uint32_t addStorageImage(VkImageView view);
         void updateStorageImage(uint32_t index, VkImageView view);
 

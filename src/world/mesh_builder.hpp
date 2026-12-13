@@ -3,6 +3,7 @@
 #include "gfx/mesh.hpp"
 
 #include <functional>
+#include <optional>
 
 namespace grphx
 {
@@ -21,22 +22,46 @@ struct Material
     float emission = 0.0f;
 };
 
+// A tiling texture set (gfx::TexturedMaterial) on a shape: one repeat every `tile` metres,
+// shifted by `offset` repeats so neighbouring pieces don't start at the same spot.
+struct TextureMapping
+{
+    uint32_t  material = 0;
+    float     tile = 2.0f;
+    glm::vec2 offset{0.0f};
+};
+
 // Builds simple procedural meshes, mostly with flat (faceted) shading: a stylized low-poly look.
+// With a texture, every vertex also gets texture coordinates and a tangent (MeshData::textured);
+// set it before the first shape, and keep it for all shapes of one builder.
 class MeshBuilder
 {
-    gfx::MeshData d_data;
-    Material      d_material;
+    gfx::MeshData                 d_data;
+    Material                      d_material;
+    std::optional<TextureMapping> d_texture;
 
     public:
         gfx::MeshData const &data() const { return d_data; }
 
         // Applies to every shape added after this call.
         void setMaterial(Material material) { d_material = material; }
+        void setTexture(std::optional<TextureMapping> texture) { d_texture = texture; }
 
         // `inside` is a point inside the shape; used to make every face normal point outwards.
         void triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color, glm::vec3 inside);
 
         void box(glm::vec3 center, glm::vec3 halfExtents, glm::vec3 color);
+        // A box with its edges and corners cut off by `chamfer`: cut stone, not a CG cube.
+        void chamferedBox(glm::vec3 center, glm::vec3 halfExtents, float chamfer, glm::vec3 color);
+        // A fluted column shaft (smooth shading, sharp ridges between the flutes) standing on
+        // `base`, narrowing to `topRadius`, with flat ends.
+        void column(
+            glm::vec3 base,
+            float radius,
+            float topRadius,
+            float height,
+            size_t flutes,
+            glm::vec3 color);
         void cylinder(
             glm::vec3 base,
             float radius,
@@ -65,6 +90,14 @@ class MeshBuilder
 
     private:
         gfx::Vertex vertex(glm::vec3 position, glm::vec3 normal, glm::vec3 color) const;
+        // Appends a vertex; with a texture, `uv` (in metres) runs along `alongU` and `alongV`.
+        void push(
+            glm::vec3 position,
+            glm::vec3 normal,
+            glm::vec3 color,
+            glm::vec2 uv,
+            glm::vec3 alongU,
+            glm::vec3 alongV);
 };
 
 } // namespace grphx
