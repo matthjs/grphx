@@ -164,7 +164,8 @@ src/
   core/               logging, paths, parallelFor, smoothing
   gfx/                the renderer: everything Vulkan
   physics/            Jolt wrapper
-  world/              terrain, lake, props, grass field
+  level/              levels as data: file format, asset library, the loaded level
+  world/              the current level and the ball gun, terrain, meshes, glTF models
   scene/              camera maths, projection
   game/               player and player camera
   anim/               skinned models, animation, retargeting

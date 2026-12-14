@@ -76,11 +76,15 @@ else()
     _grphx_install_libraries(lib ${_libraries})
 endif()
 
+# The motion and the levels (the game can't start without its level files).
 if(APPLE)
-    install(FILES assets/motion/locomotion.glb DESTINATION "${_resources}/assets/motion")
+    set(_assets "${_resources}/assets")
 else()
-    install(FILES assets/motion/locomotion.glb DESTINATION assets/motion)
+    set(_assets assets)
 endif()
+install(FILES assets/motion/locomotion.glb DESTINATION "${_assets}/motion")
+install(FILES assets/library.json DESTINATION "${_assets}")
+install(DIRECTORY assets/levels/ DESTINATION "${_assets}/levels" FILES_MATCHING PATTERN "*.json")
 
 # Licenses: the game's own, every library built in from source, and a notice for the Vulkan SDK
 # components (their license text, Apache-2.0, is added by the release workflow).

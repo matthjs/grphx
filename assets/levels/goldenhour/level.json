@@ -1,0 +1,5383 @@
+{
+    "version": 1,
+    "environment": {
+        "terrain": {
+            "samples": 256,
+            "spacing": 2,
+            "hillHeight": 7,
+            "hillScale": 180,
+            "rimHeight": 70,
+            "rimRidges": 1,
+            "teaHillHeight": 9,
+            "teaHillRadius": 50,
+            "teaHillPlateau": 24,
+            "lakeCenter": [0, -85],
+            "lakeRadius": 30,
+            "lakeDepth": 3,
+            "seed": 1539,
+            "ground": "forrest_ground_01",
+            "groundTile": 4,
+            "grass": false
+        },
+        "sun": {
+            "azimuth": 240,
+            "elevations": [13, 10, 8, 6, 4, 2.5]
+        },
+        "fog": 4e-05
+    },
+    "spawn": {
+        "position": [0, 1.0643977, -143],
+        "yaw": 180
+    },
+    "rules": {
+        "killHeight": -25.29382,
+        "groundIsOutFromCheckpoint": 6
+    },
+    "objects": [
+        {
+            "id": 1,
+            "type": "box",
+            "position": [-1, 0.6203548, -144],
+            "rotation": [-0.008788921, -2.2658985e-05, 0.0025780224, 0.99995804],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 2,
+            "type": "box",
+            "position": [1, 0.6587448, -144],
+            "rotation": [0.0050339447, 7.22696e-05, 0.014354793, 0.99988425],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 3,
+            "type": "box",
+            "position": [-1, 0.7102666, -142],
+            "rotation": [-0.011484106, -1.8841129e-05, 0.0016405161, 0.9999327],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 4,
+            "type": "box",
+            "position": [1, 0.767043, -142],
+            "rotation": [0.002460869, -1.8024264e-05, -0.0073241307, 0.99997014],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 5,
+            "type": "box",
+            "position": [-1, 0.8166365, -140],
+            "rotation": [-0.011875433, 0.00010994366, -0.009257027, 0.99988663],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 6,
+            "type": "box",
+            "position": [1, 0.8866174, -140],
+            "rotation": [-0.0029295057, 3.227164e-05, -0.011015355, 0.99993503],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 7,
+            "type": "box",
+            "position": [-1, 0.9278693, -138],
+            "rotation": [-0.0011718257, -1.07115175e-05, 0.009140491, 0.9999575],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 8,
+            "type": "box",
+            "position": [1, 1.0046848, -138],
+            "rotation": [-0.008964187, 9.7962155e-05, -0.010927077, 0.9999001],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 9,
+            "type": "box",
+            "position": [-1, 1.0277071, -136],
+            "rotation": [-0.0024607824, -2.739656e-05, 0.011132549, 0.999935],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 10,
+            "type": "box",
+            "position": [1, 1.1065253, -136],
+            "rotation": [-0.011600727, -0.00011555794, 0.009960102, 0.9998831],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 11,
+            "type": "box",
+            "position": [-1, 1.1089547, -134],
+            "rotation": [-0.0060936147, -3.4455472e-05, 0.0056541613, 0.9999654],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 12,
+            "type": "box",
+            "position": [1, 1.185733, -134],
+            "rotation": [-0.009257659, 1.9527903e-05, -0.0021092829, 0.99995494],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 13,
+            "type": "box",
+            "position": [-1, 1.1803956, -132],
+            "rotation": [-0.012538501, -7.6407436e-05, 0.006093233, 0.9999028],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 14,
+            "type": "box",
+            "position": [1, 1.2520308, -132],
+            "rotation": [-0.0030466688, 3.503526e-05, -0.011498717, 0.99992925],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 15,
+            "type": "box",
+            "position": [-1, 1.2560804, -130],
+            "rotation": [-0.0053904788, 3.6007244e-05, -0.00667954, 0.99996316],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 16,
+            "type": "box",
+            "position": [1, 1.321925, -130],
+            "rotation": [-0.008905569, 0.00010019187, -0.011249316, 0.99989706],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 17,
+            "type": "box",
+            "position": [-1, 1.3457103, -128],
+            "rotation": [-0.0026950878, -3.4545865e-05, 0.012816985, 0.9999142],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 18,
+            "type": "box",
+            "position": [1, 1.407428, -128],
+            "rotation": [-0.0042478405, -4.0571427e-05, 0.00955055, 0.9999454],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 19,
+            "type": "box",
+            "position": [-1, 1.4316295, -126],
+            "rotation": [-0.00035154665, 3.3370468e-06, -0.009492043, 0.9999549],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 20,
+            "type": "box",
+            "position": [1, 1.4725053, -126],
+            "rotation": [-0.014413206, 0.00010134453, -0.0070304614, 0.9998714],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 21,
+            "type": "box",
+            "position": [-1, 1.3599094, -124],
+            "rotation": [-0.007529202, -1.8970099e-05, 0.0025194571, 0.99996847],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 22,
+            "type": "box",
+            "position": [1, 1.3478272, -124],
+            "rotation": [0.012069406, 0.0001216411, 0.01007722, 0.9998764],
+            "size": [1.94, 0.36, 1.94],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.05
+        },
+        {
+            "id": 23,
+            "type": "box",
+            "position": [-3.5999756, 0.6234637, -144],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 24,
+            "type": "column",
+            "position": [-3.5999756, 1.5619402, -144],
+            "radius": 0.55,
+            "height": 1.3769531,
+            "topRadius": 0.5284851,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 25,
+            "type": "box",
+            "position": [3.5999756, 0.76433897, -144],
+            "size": [1.5, 0.50000006, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 26,
+            "type": "column",
+            "position": [3.5999756, 1.5758624, -144],
+            "radius": 0.55,
+            "height": 1.1230469,
+            "topRadius": 0.5324524,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 27,
+            "type": "box",
+            "position": [-3.5999756, 0.80683184, -139.5],
+            "size": [1.5, 0.49999994, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 28,
+            "type": "column",
+            "position": [-3.5999756, 2.6060505, -139.5],
+            "radius": 0.55,
+            "height": 3.0984375,
+            "topRadius": 0.5015869,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 29,
+            "type": "box",
+            "position": [3.5999756, 1.0601676, -139.5],
+            "size": [1.5, 0.49999994, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 30,
+            "type": "column",
+            "position": [3.5999756, 4.5101676, -139.5],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 31,
+            "type": "cylinder",
+            "position": [3.5999756, 7.830168, -139.5],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 32,
+            "type": "box",
+            "position": [3.5999756, 8.080168, -139.5],
+            "size": [1.6000001, 0.26000023, 1.6000061],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 33,
+            "type": "box",
+            "position": [-3.5999756, 1.0252907, -135],
+            "size": [1.5, 0.50000006, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 34,
+            "type": "column",
+            "position": [-3.5999756, 4.475291, -135],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 35,
+            "type": "cylinder",
+            "position": [-3.5999756, 7.795291, -135],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 36,
+            "type": "box",
+            "position": [-3.5999756, 8.045291, -135],
+            "size": [1.6000001, 0.26000023, 1.6000061],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 37,
+            "type": "box",
+            "position": [3.5999756, 1.2851171, -135],
+            "size": [1.5, 0.5000001, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 38,
+            "type": "column",
+            "position": [3.5999756, 3.0792577, -135],
+            "radius": 0.55,
+            "height": 3.0882812,
+            "topRadius": 0.50174564,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 39,
+            "type": "box",
+            "position": [-3.5999756, 1.2081437, -130.5],
+            "size": [1.5, 0.49999994, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 40,
+            "type": "column",
+            "position": [-3.5999756, 2.822011, -130.5],
+            "radius": 0.55,
+            "height": 2.7277343,
+            "topRadius": 0.5073792,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 41,
+            "type": "box",
+            "position": [3.5999756, 1.4191666, -130.5],
+            "size": [1.5, 0.5000001, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 42,
+            "type": "column",
+            "position": [3.5999756, 4.8691664, -130.5],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 43,
+            "type": "cylinder",
+            "position": [3.5999756, 8.189166, -130.5],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 44,
+            "type": "box",
+            "position": [3.5999756, 8.439166, -130.5],
+            "size": [1.6000001, 0.26000023, 1.6000061],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 45,
+            "type": "box",
+            "position": [-3.5999756, 1.4115214, -126],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 46,
+            "type": "column",
+            "position": [-3.5999756, 2.0884745, -126],
+            "radius": 0.55,
+            "height": 0.8539063,
+            "topRadius": 0.53665775,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 47,
+            "type": "box",
+            "position": [3.5999756, 1.5746589, -126],
+            "size": [1.5, 0.5000001, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 48,
+            "type": "column",
+            "position": [3.5999756, 2.7695808, -126],
+            "radius": 0.55,
+            "height": 1.8898437,
+            "topRadius": 0.5204712,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 49,
+            "type": "box",
+            "position": [0, -0.49005842, -119.5],
+            "size": [3.2, 1.9924798, 7],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.08
+        },
+        {
+            "id": 50,
+            "type": "box",
+            "position": [-0.103149414, -0.90811193, -107.875],
+            "rotation": [0.0013663, 0.22463404, 0.0025548344, 0.9744389],
+            "size": [2.3, 3.8754618, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.08
+        },
+        {
+            "id": 51,
+            "type": "box",
+            "position": [-1.0969238, -1.3168995, -99.75],
+            "rotation": [-0.0059779547, 0.04620361, -0.012193179, 0.99883974],
+            "size": [2.3, 4.708662, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.08
+        },
+        {
+            "id": 52,
+            "type": "box",
+            "position": [-0.3140869, -1.7560525, -91.625],
+            "rotation": [-0.009859876, 0.18976119, 0.0008719283, 0.9817804],
+            "size": [2.3, 4.8104057, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.08
+        },
+        {
+            "id": 53,
+            "type": "column",
+            "position": [0.19995117, 0.34915027, -83.5],
+            "rotation": [-0.49999997, 0.49999997, -0.49999997, 0.49999997],
+            "radius": 0.55,
+            "height": 15.65,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 54,
+            "type": "box",
+            "position": [0.3762207, -1.6190038, -83.5],
+            "rotation": [-0.0057448093, 0.09548895, 0.01349552, 0.99532247],
+            "size": [2, 5.326933, 2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.08
+        },
+        {
+            "id": 55,
+            "type": "box",
+            "position": [-1.1999512, -1.4462185, -75.375],
+            "rotation": [0.015569018, 0.21707034, 0.0018664032, 0.97603],
+            "size": [2.3, 5.1110497, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.08
+        },
+        {
+            "id": 56,
+            "type": "box",
+            "position": [0.9187012, -1.3348957, -67.25],
+            "rotation": [0.00244019, 0.18545821, 0.0045761894, 0.9826385],
+            "size": [2.3, 4.0509043, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.08
+        },
+        {
+            "id": 57,
+            "type": "box",
+            "position": [-1.1624756, -0.690413, -59.125],
+            "rotation": [0.003951149, 0.21554433, -0.014841443, 0.9763733],
+            "size": [2.3, 3.0853763, 2.3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.08
+        },
+        {
+            "id": 58,
+            "type": "column",
+            "position": [-4.546875, -2.4016843, -70.453125],
+            "rotation": [-0.6926395, 0.6926395, -0.14230414, 0.14230414],
+            "radius": 0.55,
+            "height": 2.0378907,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 59,
+            "type": "column",
+            "position": [8.042969, -2.2117903, -68.92969],
+            "rotation": [-0.22149459, 0.22149459, -0.67152077, 0.67152077],
+            "radius": 0.55,
+            "height": 2.1121094,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 60,
+            "type": "column",
+            "position": [-8.189453, -1.7387643, -65.07031],
+            "rotation": [-0.4297981, 0.4297981, -0.56149226, 0.56149226],
+            "radius": 0.55,
+            "height": 1.4124024,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 61,
+            "type": "column",
+            "position": [8.560547, -1.908355, -101.45508],
+            "rotation": [-0.7000786, 0.7000786, -0.099448204, 0.099448204],
+            "radius": 0.55,
+            "height": 1.6355469,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 62,
+            "type": "column",
+            "position": [-5.0620117, -2.9446409, -89.85156],
+            "rotation": [-0.42815125, 0.42815125, -0.562749, 0.562749],
+            "radius": 0.55,
+            "height": 2.153125,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 63,
+            "type": "column",
+            "position": [6.1777344, -1.7145708, -62.9375],
+            "rotation": [-0.60877466, 0.60877466, -0.35971302, 0.35971302],
+            "radius": 0.55,
+            "height": 1.6335938,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.08
+        },
+        {
+            "id": 64,
+            "type": "box",
+            "position": [0, 0.26970464, -50.55],
+            "size": [6, 1.4503311, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 65,
+            "type": "box",
+            "position": [0, 0.5700383, -49.649998],
+            "size": [6, 1.4503362, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 66,
+            "type": "box",
+            "position": [0, 0.870368, -48.75],
+            "size": [6, 1.4503231, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 67,
+            "type": "box",
+            "position": [0, 1.1706926, -47.85],
+            "size": [6, 1.450326, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 68,
+            "type": "box",
+            "position": [0, 1.4710137, -46.95],
+            "size": [6, 1.4503162, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 69,
+            "type": "box",
+            "position": [0, 1.7713279, -46.05],
+            "size": [6, 1.4503124, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 70,
+            "type": "box",
+            "position": [0, 2.0716414, -45.149998],
+            "size": [6, 1.450315, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 71,
+            "type": "box",
+            "position": [0, 2.3719516, -44.25],
+            "size": [6, 1.4503055, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 72,
+            "type": "box",
+            "position": [-0.1171875, 2.7474139, -43.35],
+            "rotation": [0.014479168, 0.41476715, 0.047569443, 0.90856797],
+            "size": [2.4, 1, 1.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 73,
+            "type": "box",
+            "position": [-0.20117188, 3.0477128, -42.45],
+            "rotation": [0.028320387, 0.2664669, 0.059028905, 0.9616178],
+            "size": [2.4, 1, 1.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 74,
+            "type": "box",
+            "position": [-0.25, 3.3480117, -41.55],
+            "rotation": [0.039489783, 0.13559704, 0.06757726, 0.9876676],
+            "size": [2.4, 1, 1.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 75,
+            "type": "box",
+            "position": [0, 3.5731606, -40.649998],
+            "size": [6, 1.4502981, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 76,
+            "type": "box",
+            "position": [0, 3.873456, -39.75],
+            "size": [6, 1.4502926, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 77,
+            "type": "box",
+            "position": [0, 4.17375, -38.85],
+            "size": [6, 1.4502954, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 78,
+            "type": "box",
+            "position": [0, 4.474042, -37.95],
+            "size": [6, 1.4502892, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 79,
+            "type": "box",
+            "position": [0, 4.77433, -37.05],
+            "size": [6, 1.4502869, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 80,
+            "type": "box",
+            "position": [0, 5.0746183, -36.149998],
+            "size": [6, 1.4502902, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 81,
+            "type": "box",
+            "position": [0, 5.3749056, -35.25],
+            "size": [6, 1.450284, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 82,
+            "type": "box",
+            "position": [0, 5.67519, -34.35],
+            "size": [6, 1.4502854, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 83,
+            "type": "box",
+            "position": [0, 5.9754725, -33.45],
+            "size": [6, 1.4502797, 0.9000015],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 84,
+            "type": "box",
+            "position": [0.7734375, 6.350889, -32.55],
+            "rotation": [0.011960569, 0.44024068, 0.045389853, 0.896652],
+            "size": [2.4, 1, 1.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 85,
+            "type": "box",
+            "position": [0.7265625, 6.6511707, -31.650002],
+            "rotation": [0.04214957, 0.10276761, 0.06950892, 0.9913782],
+            "size": [2.4, 1, 1.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 86,
+            "type": "box",
+            "position": [0, 6.8763084, -30.75],
+            "size": [6, 1.4502754, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 87,
+            "type": "box",
+            "position": [0, 7.176586, -29.850002],
+            "size": [6, 1.4502802, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 88,
+            "type": "box",
+            "position": [0, 7.4768453, -28.95],
+            "size": [6, 1.4502382, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 89,
+            "type": "box",
+            "position": [0, 7.77707, -28.05],
+            "size": [6, 1.4502106, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 90,
+            "type": "box",
+            "position": [0, 8.068117, -27.150002],
+            "size": [6, 1.4318829, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 91,
+            "type": "box",
+            "position": [0, 8.331668, -26.25],
+            "size": [6, 1.3952179, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 92,
+            "type": "box",
+            "position": [0, 8.569727, -25.350002],
+            "size": [6, 1.3808994, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 93,
+            "type": "box",
+            "position": [0, 8.74334, -24.45],
+            "size": [6, 1.266324, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 94,
+            "type": "box",
+            "position": [0, 8.859663, -23.55],
+            "size": [6, 1.2663231, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 95,
+            "type": "box",
+            "position": [0, 8.9268265, -22.650002],
+            "size": [6, 1.168004, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 96,
+            "type": "box",
+            "position": [0, 8.938686, -21.75],
+            "size": [6, 1.1557131, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 97,
+            "type": "box",
+            "position": [0, 8.939589, -20.850002],
+            "size": [6, 1.1460905, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 98,
+            "type": "box",
+            "position": [0, 8.933273, -19.95],
+            "size": [6, 1.1412783, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 99,
+            "type": "box",
+            "position": [0, 8.923955, -19.05],
+            "size": [6, 1.1400852, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 100,
+            "type": "box",
+            "position": [0, 8.913295, -18.150002],
+            "size": [6, 1.1385937, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 101,
+            "type": "box",
+            "position": [0, 8.901686, -17.25],
+            "size": [6, 1.1381874, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 102,
+            "type": "box",
+            "position": [0, 8.889161, -16.350002],
+            "size": [6, 1.1367626, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 103,
+            "type": "box",
+            "position": [0, 8.875924, -15.450001],
+            "size": [6, 1.1367626, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 104,
+            "type": "box",
+            "position": [0, 8.862986, -14.550001],
+            "size": [6, 1.1373606, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 105,
+            "type": "box",
+            "position": [0, 8.850347, -13.650002],
+            "size": [6, 1.1373596, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 106,
+            "type": "box",
+            "position": [0, 8.838268, -12.750001],
+            "size": [6, 1.138484, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 107,
+            "type": "box",
+            "position": [0, 8.826914, -11.850001],
+            "size": [6, 1.1388044, 0.8999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "monastery_stone_floor",
+            "textureTile": 2.5,
+            "chamfer": 0.04
+        },
+        {
+            "id": 108,
+            "type": "box",
+            "position": [-3.6999512, 1.3586977, -49.5],
+            "size": [1.4000001, 3.2117186, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 109,
+            "type": "box",
+            "position": [3.6999512, 0.9834459, -49.5],
+            "size": [1.4000001, 3.3171873, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 110,
+            "type": "box",
+            "position": [-3.6999512, 2.486815, -46.5],
+            "size": [1.4000001, 3.450781, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 111,
+            "type": "box",
+            "position": [3.6999512, 2.063624, -46.5],
+            "size": [1.4000001, 3.475244, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 112,
+            "type": "box",
+            "position": [-3.6999512, 3.4240172, -43.5],
+            "size": [1.4000001, 3.3101563, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 113,
+            "type": "box",
+            "position": [3.6999512, 2.8604608, -43.5],
+            "size": [1.4000001, 3.066406, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 114,
+            "type": "box",
+            "position": [-3.6999512, 4.4917316, -40.5],
+            "size": [1.4000001, 3.4320312, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 115,
+            "type": "box",
+            "position": [3.6999512, 3.8582494, -40.5],
+            "size": [1.4000001, 3.0593753, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 116,
+            "type": "box",
+            "position": [-3.6999512, 5.361785, -37.5],
+            "size": [1.4000001, 3.1601562, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 117,
+            "type": "box",
+            "position": [3.6999512, 4.840236, -37.5],
+            "size": [1.4000001, 3.0207033, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 118,
+            "type": "box",
+            "position": [-3.6999512, 6.359039, -34.5],
+            "size": [1.4000001, 3.1437502, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 119,
+            "type": "box",
+            "position": [3.6999512, 5.8550396, -34.5],
+            "size": [1.4000001, 3.0476565, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 120,
+            "type": "box",
+            "position": [-3.6999512, 7.4049397, -31.5],
+            "size": [1.4000001, 3.225781, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 121,
+            "type": "box",
+            "position": [3.6999512, 7.054988, -31.5],
+            "size": [1.4000001, 3.4449215, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 122,
+            "type": "box",
+            "position": [-3.6999512, 8.398228, -28.5],
+            "size": [1.4000001, 3.2257805, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 123,
+            "type": "box",
+            "position": [3.6999512, 7.857657, -28.5],
+            "size": [1.4000001, 3.047656, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 124,
+            "type": "box",
+            "position": [-3.6999512, 8.985905, -25.5],
+            "size": [1.4000001, 3.3148432, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 125,
+            "type": "box",
+            "position": [3.6999512, 8.6857605, -25.5],
+            "size": [1.4000001, 3.1437492, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 126,
+            "type": "box",
+            "position": [-3.6999512, 9.015692, -22.5],
+            "size": [1.4000001, 3.206152, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 127,
+            "type": "box",
+            "position": [3.6999512, 8.818183, -22.5],
+            "size": [1.4000001, 2.9550781, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 128,
+            "type": "box",
+            "position": [-3.6999512, 8.965059, -19.5],
+            "size": [1.4000001, 3.1296873, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 129,
+            "type": "box",
+            "position": [3.6999512, 8.814081, -19.5],
+            "size": [1.4000001, 2.9468746, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 130,
+            "type": "box",
+            "position": [-3.6999512, 8.873579, -16.5],
+            "size": [1.4000001, 2.9867182, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 131,
+            "type": "box",
+            "position": [3.6999512, 9.015411, -16.5],
+            "size": [1.4000001, 3.4217768, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 132,
+            "type": "box",
+            "position": [-3.6999512, 9.089855, -13.5],
+            "size": [1.4000001, 3.4800777, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 133,
+            "type": "box",
+            "position": [3.6999512, 8.891066, -13.5],
+            "size": [1.4000001, 3.2609367, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 134,
+            "type": "box",
+            "position": [-3.6999512, 8.761021, -10.5],
+            "size": [1.4000001, 2.9164057, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 135,
+            "type": "box",
+            "position": [3.6999512, 8.691694, -10.5],
+            "size": [1.4000001, 2.9339838, 3],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "rabdentse_ruins_wall",
+            "textureTile": 2.5,
+            "chamfer": 0.1
+        },
+        {
+            "id": 136,
+            "type": "box",
+            "position": [-1.5999756, 3.0963295, -43.8],
+            "size": [1.4999999, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 137,
+            "type": "column",
+            "position": [-1.5999756, 3.5963295, -43.8],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 138,
+            "type": "box",
+            "position": [1.5999756, 3.0834606, -43.2],
+            "size": [1.4999999, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 139,
+            "type": "column",
+            "position": [1.5999756, 3.5834606, -43.2],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 140,
+            "type": "box",
+            "position": [-1.5999756, 3.5471735, -42.45],
+            "size": [1.4999999, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 141,
+            "type": "column",
+            "position": [-1.5999756, 4.0471735, -42.45],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 142,
+            "type": "box",
+            "position": [1.5999756, 3.5339332, -41.850002],
+            "size": [1.4999999, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 143,
+            "type": "column",
+            "position": [1.5999756, 4.033933, -41.850002],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 144,
+            "type": "box",
+            "position": [-1.5999756, 6.85252, -32.550003],
+            "size": [1.4999999, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 145,
+            "type": "column",
+            "position": [-1.5999756, 7.35252, -32.550003],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 146,
+            "type": "box",
+            "position": [1.5999756, 6.8373885, -31.950005],
+            "size": [1.4999999, 0.5, 1.5000019],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 147,
+            "type": "column",
+            "position": [1.5999756, 7.3373885, -31.950003],
+            "radius": 0.55,
+            "height": 0.5,
+            "topRadius": 0.5421875,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 148,
+            "type": "box",
+            "position": [0, 8.326581, 4],
+            "size": [18.2, 2.42, 30.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.05
+        },
+        {
+            "id": 149,
+            "type": "box",
+            "position": [0, 8.536581, 3.9999995],
+            "size": [16.6, 2.8400002, 28.599998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.05
+        },
+        {
+            "id": 150,
+            "type": "box",
+            "position": [0, 8.746581, 4],
+            "size": [15, 3.2600002, 27],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.05
+        },
+        {
+            "id": 151,
+            "type": "box",
+            "position": [0, 10.336581, 4],
+            "size": [15, 0.12000084, 27],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "marble_01",
+            "textureTile": 3,
+            "chamfer": 0.05
+        },
+        {
+            "id": 152,
+            "type": "box",
+            "position": [-6.699951, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 153,
+            "type": "column",
+            "position": [-6.699951, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 154,
+            "type": "cylinder",
+            "position": [-6.699951, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 155,
+            "type": "box",
+            "position": [-6.699951, 17.446583, -8.7],
+            "size": [1.6000004, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 156,
+            "type": "column",
+            "position": [-10.199951, 9.719444, -6.16],
+            "rotation": [-0.68148607, 0.68148607, -0.18861787, 0.18861787],
+            "radius": 0.55,
+            "height": 1.6,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 157,
+            "type": "box",
+            "position": [-6.699951, 10.426581, -3.62],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 158,
+            "type": "column",
+            "position": [-6.699951, 11.170331, -3.62],
+            "radius": 0.55,
+            "height": 0.9875,
+            "topRadius": 0.53457034,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 159,
+            "type": "column",
+            "position": [-10.199951, 9.6719475, -1.0799999],
+            "rotation": [-0.17226341, 0.17226341, -0.6858027, 0.6858027],
+            "radius": 0.55,
+            "height": 1.6,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 160,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 1.46],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 161,
+            "type": "column",
+            "position": [-6.699951, 12.955488, 1.46],
+            "radius": 0.55,
+            "height": 4.5578127,
+            "topRadius": 0.4787842,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 162,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 4],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 163,
+            "type": "column",
+            "position": [-6.699951, 13.876581, 4],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 164,
+            "type": "cylinder",
+            "position": [-6.699951, 17.196583, 4],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 165,
+            "type": "box",
+            "position": [-6.699951, 17.446583, 4],
+            "size": [1.6000004, 0.26000023, 1.6000001],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 166,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 6.54],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 167,
+            "type": "column",
+            "position": [-6.699951, 11.295331, 6.54],
+            "radius": 0.55,
+            "height": 1.2375,
+            "topRadius": 0.5306641,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 168,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 9.08],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 169,
+            "type": "column",
+            "position": [-6.699951, 13.876581, 9.08],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 170,
+            "type": "cylinder",
+            "position": [-6.699951, 17.196583, 9.08],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 171,
+            "type": "box",
+            "position": [-6.699951, 17.446583, 9.08],
+            "size": [1.6000004, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 172,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 11.62],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 173,
+            "type": "column",
+            "position": [-6.699951, 12.322675, 11.62],
+            "radius": 0.55,
+            "height": 3.2921875,
+            "topRadius": 0.4985596,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 174,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 14.16],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 175,
+            "type": "column",
+            "position": [-6.699951, 11.357831, 14.16],
+            "radius": 0.55,
+            "height": 1.3625,
+            "topRadius": 0.52871096,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 176,
+            "type": "box",
+            "position": [-6.699951, 10.426581, 16.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 177,
+            "type": "column",
+            "position": [-6.699951, 12.732832, 16.7],
+            "radius": 0.55,
+            "height": 4.1125,
+            "topRadius": 0.4857422,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 178,
+            "type": "box",
+            "position": [-4.0200195, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 179,
+            "type": "column",
+            "position": [-4.0200195, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 180,
+            "type": "cylinder",
+            "position": [-4.0200195, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 181,
+            "type": "box",
+            "position": [-4.0200195, 17.446583, -8.7],
+            "size": [1.6000001, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 182,
+            "type": "box",
+            "position": [-4.0200195, 10.426581, 16.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 183,
+            "type": "column",
+            "position": [-4.0200195, 13.876581, 16.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 184,
+            "type": "cylinder",
+            "position": [-4.0200195, 17.196583, 16.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 185,
+            "type": "box",
+            "position": [-4.0200195, 17.446583, 16.7],
+            "size": [1.6000001, 0.26000023, 1.5999994],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 186,
+            "type": "box",
+            "position": [-1.3399658, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 187,
+            "type": "column",
+            "position": [-1.3399658, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 188,
+            "type": "cylinder",
+            "position": [-1.3399658, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 189,
+            "type": "box",
+            "position": [-1.3399658, 17.446583, -8.7],
+            "size": [1.5999999, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 190,
+            "type": "box",
+            "position": [-1.3399658, 10.426581, 16.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 191,
+            "type": "column",
+            "position": [-1.3399658, 13.033613, 16.7],
+            "radius": 0.55,
+            "height": 4.7140627,
+            "topRadius": 0.4763428,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 192,
+            "type": "box",
+            "position": [1.3399658, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 193,
+            "type": "column",
+            "position": [1.3399658, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 194,
+            "type": "cylinder",
+            "position": [1.3399658, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 195,
+            "type": "box",
+            "position": [1.3399658, 17.446583, -8.7],
+            "size": [1.5999999, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 196,
+            "type": "column",
+            "position": [4.839966, 9.496834, 16.7],
+            "rotation": [-0.5028008, 0.5028008, -0.49718338, 0.49718338],
+            "radius": 0.55,
+            "height": 1.6,
+            "topRadius": 0.5225,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 197,
+            "type": "box",
+            "position": [4.0200195, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 198,
+            "type": "column",
+            "position": [4.0200195, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 199,
+            "type": "cylinder",
+            "position": [4.0200195, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 200,
+            "type": "box",
+            "position": [4.0200195, 17.446583, -8.7],
+            "size": [1.6000001, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 201,
+            "type": "box",
+            "position": [4.0200195, 10.426581, 16.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 202,
+            "type": "column",
+            "position": [4.0200195, 12.326581, 16.7],
+            "radius": 0.55,
+            "height": 3.3,
+            "topRadius": 0.49843752,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 203,
+            "type": "box",
+            "position": [6.699951, 10.426581, -8.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 204,
+            "type": "column",
+            "position": [6.699951, 13.876581, -8.7],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 205,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, -8.7],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 206,
+            "type": "box",
+            "position": [6.699951, 17.446583, -8.7],
+            "size": [1.6000004, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 207,
+            "type": "box",
+            "position": [6.699951, 10.426581, -6.16],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 208,
+            "type": "column",
+            "position": [6.699951, 13.876581, -6.16],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 209,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, -6.16],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 210,
+            "type": "box",
+            "position": [6.699951, 17.446583, -6.16],
+            "size": [1.6000004, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 211,
+            "type": "box",
+            "position": [6.699951, 10.426581, -3.62],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 212,
+            "type": "column",
+            "position": [6.699951, 13.876581, -3.62],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 213,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, -3.62],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 214,
+            "type": "box",
+            "position": [6.699951, 17.446583, -3.62],
+            "size": [1.6000004, 0.26000023, 1.6000001],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 215,
+            "type": "box",
+            "position": [6.699951, 10.426581, -1.0799999],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 216,
+            "type": "column",
+            "position": [6.699951, 13.876581, -1.0799999],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 217,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, -1.0799999],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 218,
+            "type": "box",
+            "position": [6.699951, 17.446583, -1.0799999],
+            "size": [1.6000004, 0.26000023, 1.5999999],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 219,
+            "type": "box",
+            "position": [6.699951, 10.426581, 1.46],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 220,
+            "type": "column",
+            "position": [6.699951, 13.876581, 1.46],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 221,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, 1.46],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 222,
+            "type": "box",
+            "position": [6.699951, 17.446583, 1.46],
+            "size": [1.6000004, 0.26000023, 1.5999999],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 223,
+            "type": "box",
+            "position": [6.699951, 10.426581, 4],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 224,
+            "type": "column",
+            "position": [6.699951, 11.1000185, 4],
+            "radius": 0.55,
+            "height": 0.846875,
+            "topRadius": 0.5367676,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 225,
+            "type": "box",
+            "position": [6.699951, 10.426581, 6.54],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 226,
+            "type": "column",
+            "position": [6.699951, 12.309003, 6.54],
+            "radius": 0.55,
+            "height": 3.2648437,
+            "topRadius": 0.49898684,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 227,
+            "type": "box",
+            "position": [6.699951, 10.426581, 9.08],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 228,
+            "type": "column",
+            "position": [6.699951, 11.8343935, 9.08],
+            "radius": 0.55,
+            "height": 2.315625,
+            "topRadius": 0.5138184,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 229,
+            "type": "box",
+            "position": [6.699951, 10.426581, 11.62],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 230,
+            "type": "column",
+            "position": [6.699951, 13.876581, 11.62],
+            "radius": 0.55,
+            "height": 6.4,
+            "topRadius": 0.45,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 231,
+            "type": "cylinder",
+            "position": [6.699951, 17.196583, 11.62],
+            "radius": 0.62,
+            "height": 0.24,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 232,
+            "type": "box",
+            "position": [6.699951, 17.446583, 11.62],
+            "size": [1.6000004, 0.26000023, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 233,
+            "type": "box",
+            "position": [6.699951, 10.426581, 14.16],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 234,
+            "type": "column",
+            "position": [6.699951, 12.497479, 14.16],
+            "radius": 0.55,
+            "height": 3.6417968,
+            "topRadius": 0.49309695,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 235,
+            "type": "box",
+            "position": [6.699951, 10.426581, 16.7],
+            "size": [1.5, 0.5, 1.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.04
+        },
+        {
+            "id": 236,
+            "type": "column",
+            "position": [6.699951, 11.6625185, 16.7],
+            "radius": 0.55,
+            "height": 1.971875,
+            "topRadius": 0.5191895,
+            "color": [0.72, 0.78, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "sandstone_cracks",
+            "textureTile": 1.6,
+            "chamfer": 0.04
+        },
+        {
+            "id": 237,
+            "type": "box",
+            "position": [0, 18.02658, -8.7],
+            "size": [14.8, 0.8999996, 1.6000004],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.06
+        },
+        {
+            "id": 238,
+            "type": "box",
+            "position": [6.699951, 18.02658, -4.49],
+            "size": [1.6000004, 0.8999996, 6.8199997],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.06
+        },
+        {
+            "id": 239,
+            "type": "box",
+            "position": [0, 18.65158, -8.7],
+            "size": [15.4, 0.35000038, 2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.06
+        },
+        {
+            "id": 240,
+            "type": "box",
+            "position": [-3.1999512, 11.276581, 8],
+            "rotation": [0.15253918, 0.1757523, -0.0034287353, 0.9725385],
+            "size": [1.6, 0.9, 5.2],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "mossy_sandstone",
+            "textureTile": 2,
+            "chamfer": 0.06
+        },
+        {
+            "id": 241,
+            "type": "box",
+            "position": [-3.6500244, 10.676581, 5.25],
+            "size": [0.70000005, 0.6000004, 16.5],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 242,
+            "type": "box",
+            "position": [-3.6500244, 11.276582, 5.283838],
+            "size": [0.70000005, 0.6000004, 16.374317],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 243,
+            "type": "box",
+            "position": [-3.6500244, 11.876581, 5.304141],
+            "size": [0.70000005, 0.6000004, 16.298906],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 244,
+            "type": "box",
+            "position": [-3.6500244, 12.476582, 5.2673497],
+            "size": [0.70000005, 0.6000004, 16.435558],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 245,
+            "type": "box",
+            "position": [-3.6500244, 13.076581, 5.5315313],
+            "size": [0.70000005, 0.6000004, 15.454311],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 246,
+            "type": "box",
+            "position": [-3.6500244, 13.676581, 5.7274218],
+            "size": [0.70000005, 0.6000004, 14.726719],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 247,
+            "type": "box",
+            "position": [-3.6500244, 14.276582, 5.39175],
+            "size": [0.70000005, 0.6000004, 15.9735],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 248,
+            "type": "box",
+            "position": [-3.6500244, 14.876582, 5.871879],
+            "size": [0.70000005, 0.6000004, 14.190164],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 249,
+            "type": "box",
+            "position": [3.6500244, 10.676581, 1],
+            "size": [0.70000005, 0.6000004, 8],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 250,
+            "type": "box",
+            "position": [3.6500244, 11.276582, 1.0706289],
+            "size": [0.70000005, 0.6000004, 7.7376637],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 251,
+            "type": "box",
+            "position": [3.6500244, 11.876581, 1.105328],
+            "size": [0.70000005, 0.6000004, 7.608781],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 252,
+            "type": "box",
+            "position": [3.6500244, 10.676581, 10.5],
+            "size": [0.70000005, 0.6000004, 6],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 253,
+            "type": "box",
+            "position": [3.6500244, 11.276582, 10.538637],
+            "size": [0.70000005, 0.6000004, 5.856492],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 254,
+            "type": "box",
+            "position": [3.6500244, 11.876581, 10.520672],
+            "size": [0.70000005, 0.6000004, 5.923219],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 255,
+            "type": "box",
+            "position": [3.6500244, 12.476582, 10.571613],
+            "size": [0.70000005, 0.6000004, 5.7340074],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 256,
+            "type": "box",
+            "position": [3.6500244, 13.076581, 10.815],
+            "size": [0.70000005, 0.6000004, 4.83],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 257,
+            "type": "box",
+            "position": [3.6500244, 13.676581, 10.908516],
+            "size": [0.70000005, 0.6000004, 4.4826565],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 258,
+            "type": "box",
+            "position": [3.6500244, 14.276582, 10.951828],
+            "size": [0.70000005, 0.6000004, 4.321781],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 259,
+            "type": "box",
+            "position": [3.6500244, 14.876582, 10.599914],
+            "size": [0.70000005, 0.6000004, 5.6288905],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 260,
+            "type": "box",
+            "position": [0, 10.676581, 13.15],
+            "size": [8, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 261,
+            "type": "box",
+            "position": [0.013305664, 11.276582, 13.15],
+            "size": [7.9506407, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 262,
+            "type": "box",
+            "position": [0.17773438, 11.876581, 13.15],
+            "size": [7.340047, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 263,
+            "type": "box",
+            "position": [0.3100586, 12.476582, 13.15],
+            "size": [6.8482814, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 264,
+            "type": "box",
+            "position": [0.34448242, 13.076581, 13.15],
+            "size": [6.720312, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 265,
+            "type": "box",
+            "position": [0.047973633, 13.676581, 13.15],
+            "size": [7.821758, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 266,
+            "type": "box",
+            "position": [0.3602295, 14.276582, 13.15],
+            "size": [6.6618123, 0.6000004, 0.6999998],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 267,
+            "type": "box",
+            "position": [-2.6500244, 10.676581, -2.65],
+            "size": [2.7, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 268,
+            "type": "box",
+            "position": [-2.5810547, 11.276582, -2.65],
+            "size": [2.4440625, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 269,
+            "type": "box",
+            "position": [-2.4353027, 11.876581, -2.65],
+            "size": [1.9024806, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 270,
+            "type": "box",
+            "position": [-2.5909424, 12.476582, -2.65],
+            "size": [2.4806252, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 271,
+            "type": "box",
+            "position": [-2.4274902, 13.076581, -2.65],
+            "size": [1.8736876, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 272,
+            "type": "box",
+            "position": [-2.1036377, 13.676581, -2.65],
+            "size": [0.6707814, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 273,
+            "type": "box",
+            "position": [-2.2438965, 14.276582, -2.65],
+            "size": [1.1917969, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 274,
+            "type": "box",
+            "position": [-2.322754, 14.876582, -2.65],
+            "size": [1.4842968, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 275,
+            "type": "box",
+            "position": [2.6500244, 10.676581, -2.65],
+            "size": [2.7, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 276,
+            "type": "box",
+            "position": [2.7253418, 11.276582, -2.65],
+            "size": [2.420297, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 277,
+            "type": "box",
+            "position": [2.7595215, 11.876581, -2.65],
+            "size": [2.293242, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 278,
+            "type": "box",
+            "position": [2.9482422, 12.476582, -2.65],
+            "size": [1.5921564, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 279,
+            "type": "box",
+            "position": [3.0644531, 13.076581, -2.65],
+            "size": [1.1607184, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 280,
+            "type": "box",
+            "position": [2.8690186, 13.676581, -2.65],
+            "size": [1.8864844, 0.6000004, 0.70000005],
+            "color": [1, 0.95, 0.88],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "large_sandstone_blocks",
+            "textureTile": 3,
+            "chamfer": 0.03
+        },
+        {
+            "id": 281,
+            "type": "box",
+            "position": [0, 10.396582, 5.25],
+            "size": [6.6, 0.03999996, 15.1],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "old_mosaic_floor",
+            "textureTile": 3
+        },
+        {
+            "id": 282,
+            "type": "box",
+            "position": [0, 10.876581, 11],
+            "size": [2.4, 1, 1.3999996],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "marble_01",
+            "textureTile": 3,
+            "chamfer": 0.04
+        },
+        {
+            "id": 283,
+            "type": "box",
+            "position": [-5.800049, 10.926581, -5.7],
+            "size": [1, 1.1000004, 1],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "marble_01",
+            "textureTile": 3,
+            "chamfer": 0.04
+        },
+        {
+            "id": 284,
+            "type": "box",
+            "position": [5.800049, 10.926581, -5.7],
+            "size": [1, 1.1000004, 1],
+            "finish": {
+                "roughness": 0.8
+            },
+            "texture": "marble_01",
+            "textureTile": 3,
+            "chamfer": 0.04
+        },
+        {
+            "id": 285,
+            "type": "model",
+            "asset": "marble_bust_01",
+            "position": [0, 11.376581, 11],
+            "rotation": [0, 1, 0, -4.371139e-08],
+            "scale": 2.6
+        },
+        {
+            "id": 286,
+            "type": "model",
+            "asset": "horse_statue_01",
+            "position": [-5.800049, 11.476582, -5.7],
+            "rotation": [0, 0.29552022, 0, 0.9553365],
+            "scale": 6
+        },
+        {
+            "id": 287,
+            "type": "model",
+            "asset": "lion_head",
+            "position": [5.800049, 11.476582, -5.7],
+            "rotation": [0, -0.24740396, 0, 0.9689124],
+            "scale": 2.4
+        },
+        {
+            "id": 288,
+            "type": "model",
+            "asset": "antique_ceramic_vase_01",
+            "position": [-1, 11.376581, 11.1],
+            "scale": 1.4,
+            "collision": "none"
+        },
+        {
+            "id": 289,
+            "type": "model",
+            "asset": "antique_ceramic_vase_01",
+            "position": [2.5999756, 10.396582, -1.4],
+            "rotation": [0, 0.47942555, 0, 0.87758255],
+            "scale": 2.2,
+            "collision": "none"
+        },
+        {
+            "id": 290,
+            "type": "model",
+            "asset": "jacaranda_tree",
+            "position": [13, 8.853869, 12],
+            "rotation": [0, 0.29552022, 0, 0.9553365],
+            "scale": 0.72,
+            "collision": "none"
+        },
+        {
+            "id": 291,
+            "type": "model",
+            "asset": "jacaranda_tree",
+            "position": [-14, 1.029562, -129],
+            "rotation": [0, 0.8912074, 0, 0.4535961],
+            "scale": 0.55,
+            "collision": "none"
+        },
+        {
+            "id": 292,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [-15, 9.155829, 6],
+            "scale": 2.8,
+            "collision": "none"
+        },
+        {
+            "id": 293,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [-12, 9.333878, -16],
+            "rotation": [0, 0.8134155, 0, 0.5816831],
+            "scale": 2.4,
+            "collision": "none"
+        },
+        {
+            "id": 294,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [14, 9.189507, -18],
+            "rotation": [0, 0.9463001, 0, -0.32328954],
+            "scale": 2.6,
+            "collision": "none"
+        },
+        {
+            "id": 295,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [18, 8.921771, -2],
+            "rotation": [0, 0.2874781, 0, -0.9577872],
+            "scale": 3,
+            "collision": "none"
+        },
+        {
+            "id": 296,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [-18, 9.096451, 20],
+            "rotation": [0, -0.61185783, 0, -0.79096776],
+            "scale": 2.7,
+            "collision": "none"
+        },
+        {
+            "id": 297,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [9, 8.771837, 26],
+            "rotation": [0, -0.9992928, 0, 0.037602153],
+            "scale": 2.5,
+            "collision": "none"
+        },
+        {
+            "id": 298,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [24, 5.3293195, -40],
+            "rotation": [0, -0.5506857, 0, 0.8347127],
+            "scale": 2.9,
+            "collision": "none"
+        },
+        {
+            "id": 299,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [-22, 4.5365314, -44],
+            "rotation": [0, 0.35864395, 0, 0.9334744],
+            "scale": 2.6,
+            "collision": "none"
+        },
+        {
+            "id": 300,
+            "type": "model",
+            "asset": "island_tree_02",
+            "position": [10, 1.6582808, -128],
+            "rotation": [0, 0.96791965, 0, 0.25125992],
+            "scale": 2.7,
+            "collision": "none"
+        },
+        {
+            "id": 301,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_d",
+            "position": [-10.669312, 9.101977, 7.188687],
+            "rotation": [0, 0.9999369, 0, -0.011234687],
+            "scale": 0.8335937,
+            "collision": "none"
+        },
+        {
+            "id": 302,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [4.4069824, 8.921702, 19.249708],
+            "rotation": [0, 0.6193926, 0, 0.78508145],
+            "scale": 0.859375,
+            "collision": "none"
+        },
+        {
+            "id": 303,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [-5.8547363, 4.210296, -40.648438],
+            "rotation": [0, 0.7151754, 0, 0.69894505],
+            "scale": 1.0257812,
+            "collision": "none"
+        },
+        {
+            "id": 304,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [5.2453613, 4.1651363, -38.84375],
+            "rotation": [0, 0.43073994, 0, 0.90247613],
+            "scale": 0.8863281,
+            "collision": "none"
+        },
+        {
+            "id": 305,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [1.8858643, 8.959366, 20.78051],
+            "rotation": [0, 0.80259967, 0, 0.59651804],
+            "scale": 3.0332031,
+            "collision": "none"
+        },
+        {
+            "id": 306,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_a",
+            "position": [-5.096924, 5.435859, -36.95703],
+            "rotation": [0, 0.287393, 0, 0.9578127],
+            "scale": 1.2050781,
+            "collision": "none"
+        },
+        {
+            "id": 307,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_d",
+            "position": [-5.4211426, 2.4271996, -45.918945],
+            "rotation": [0, 0.57793987, 0, -0.8160793],
+            "scale": 0.70703125,
+            "collision": "none"
+        },
+        {
+            "id": 308,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [-4.994385, 9.301643, -14.644531],
+            "rotation": [0, 0.035149008, 0, 0.9993821],
+            "scale": 0.86875,
+            "collision": "none"
+        },
+        {
+            "id": 309,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [-6.4836426, 1.2305357, -49.507812],
+            "rotation": [0, 0.7471409, 0, 0.6646657],
+            "scale": 1.4203124,
+            "collision": "none"
+        },
+        {
+            "id": 310,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [4.8234863, 4.4128113, -38.1875],
+            "rotation": [0, 0.43073994, 0, 0.90247613],
+            "scale": 1.2390624,
+            "collision": "none"
+        },
+        {
+            "id": 311,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_d",
+            "position": [-14.6484375, 1.0088452, -124.265625],
+            "rotation": [0, 0.9537955, 0, 0.30045658],
+            "scale": 1.6207031,
+            "collision": "none"
+        },
+        {
+            "id": 312,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [-5.096924, 7.005071, -32.28125],
+            "rotation": [0, 0.84252465, 0, 0.5386578],
+            "scale": 4.2789063,
+            "collision": "none"
+        },
+        {
+            "id": 313,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [-5.643799, 5.7790756, -35.972656],
+            "rotation": [0, 0.9616511, 0, -0.27427575],
+            "scale": 2.2039454,
+            "collision": "none"
+        },
+        {
+            "id": 314,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_d",
+            "position": [-5.4680176, 9.285387, -24.11914],
+            "rotation": [0, 0.49646556, 0, -0.8680564],
+            "scale": 1.7873437,
+            "collision": "none"
+        },
+        {
+            "id": 315,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [-5.907715, 9.112044, 19.320332],
+            "rotation": [0, 0.9943923, 0, 0.10575445],
+            "scale": 4.3,
+            "collision": "none"
+        },
+        {
+            "id": 316,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [6.5480957, 7.1892734, -29.492188],
+            "rotation": [0, 0.95408577, 0, -0.29953352],
+            "scale": 1.6747655,
+            "collision": "none"
+        },
+        {
+            "id": 317,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_d",
+            "position": [8.065186, 9.109727, -8.433386],
+            "rotation": [0, 0.19885202, 0, -0.9800295],
+            "scale": 0.9273437,
+            "collision": "none"
+        },
+        {
+            "id": 318,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [-0.3515625, 1.8271837, -47.078125],
+            "rotation": [0, 0.9072584, 0, 0.4205737],
+            "scale": 1.5911719,
+            "collision": "none"
+        },
+        {
+            "id": 319,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_c",
+            "position": [-8.811157, 9.216965, -9.053856],
+            "rotation": [0, 0.7955543, 0, 0.6058823],
+            "scale": 0.94433594,
+            "collision": "none"
+        },
+        {
+            "id": 320,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_c",
+            "position": [11.173096, 8.988682, 1.8874648],
+            "rotation": [0, 0.9396753, 0, 0.34206787],
+            "scale": 0.8078125,
+            "collision": "none"
+        },
+        {
+            "id": 321,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [-3.6328125, 1.1302768, -129.95898],
+            "rotation": [0, 0.51333165, 0, 0.8581903],
+            "scale": 3.2593749,
+            "collision": "none"
+        },
+        {
+            "id": 322,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [-3.9421387, 9.077195, 20.229511],
+            "rotation": [0, 0.54317904, 0, 0.8396169],
+            "scale": 5.115625,
+            "collision": "none"
+        },
+        {
+            "id": 323,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [-5.159424, 3.7554524, -41.960938],
+            "rotation": [0, 0.24455565, 0, -0.96963525],
+            "scale": 1.15,
+            "collision": "none"
+        },
+        {
+            "id": 324,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [4.652954, 8.91659, 19.261883],
+            "rotation": [0, 0.7780732, 0, -0.62817365],
+            "scale": 3.090625,
+            "collision": "none"
+        },
+        {
+            "id": 325,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [-6.7297363, 9.350923, -18.5],
+            "rotation": [0, 0.35534325, 0, 0.9347359],
+            "scale": 2.289375,
+            "collision": "none"
+        },
+        {
+            "id": 326,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [6.300049, 2.0871744, -44.914062],
+            "rotation": [0, 0.27848625, 0, -0.9604402],
+            "scale": 3.9578125,
+            "collision": "none"
+        },
+        {
+            "id": 327,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [7.5, 0.98087853, -141.96875],
+            "rotation": [0, 0.9923798, 0, 0.12321676],
+            "scale": 4.5050783,
+            "collision": "none"
+        },
+        {
+            "id": 328,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_c",
+            "position": [-11.3671875, 1.5185603, -49.070312],
+            "rotation": [0, 0.8469621, 0, -0.5316532],
+            "scale": 1.215625,
+            "collision": "none"
+        },
+        {
+            "id": 329,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [5.7648926, 9.251863, -20.161133],
+            "rotation": [0, 0.534121, 0, -0.845408],
+            "scale": 3.2171874,
+            "collision": "none"
+        },
+        {
+            "id": 330,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [-0.52734375, 1.677507, -47.5625],
+            "rotation": [0, 0.49816775, 0, 0.8670807],
+            "scale": 2.3104687,
+            "collision": "none"
+        },
+        {
+            "id": 331,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_d",
+            "position": [-3.005249, 9.263098, -13.659094],
+            "rotation": [0, 0.22176474, 0, -0.9751002],
+            "scale": 0.9976562,
+            "collision": "none"
+        },
+        {
+            "id": 332,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_c",
+            "position": [10.78125, 1.0807359, -142.39844],
+            "rotation": [0, 0.9965976, 0, 0.082421474],
+            "scale": 0.87578124,
+            "collision": "none"
+        },
+        {
+            "id": 333,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [-9.785156, 1.4668528, -49.015625],
+            "rotation": [0, 0.7700415, 0, 0.63799375],
+            "scale": 3.3390625,
+            "collision": "none"
+        },
+        {
+            "id": 334,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_a",
+            "position": [5.7922363, 4.5119786, -37.695312],
+            "rotation": [0, 0.623982, 0, 0.7814387],
+            "scale": 1.1435547,
+            "collision": "none"
+        },
+        {
+            "id": 335,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [4.8828125, 1.5214117, -125.94141],
+            "rotation": [0, 0.79790956, 0, -0.6027772],
+            "scale": 2.8292968,
+            "collision": "none"
+        },
+        {
+            "id": 336,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [-2.920288, 9.058368, 20.33525],
+            "rotation": [0, 0.03661291, 0, 0.9993295],
+            "scale": 4.9421873,
+            "collision": "none"
+        },
+        {
+            "id": 337,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [-6.2785645, 1.2348502, -49.487305],
+            "rotation": [0, 0.447402, 0, -0.89433295],
+            "scale": 1.662578,
+            "collision": "none"
+        },
+        {
+            "id": 338,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_c",
+            "position": [4.824463, 9.169598, -12.511719],
+            "rotation": [0, 0.24455565, 0, -0.96963525],
+            "scale": 0.896875,
+            "collision": "none"
+        },
+        {
+            "id": 339,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [-14.633789, 2.3915615, -47.140625],
+            "rotation": [0, 0.8329264, 0, 0.5533838],
+            "scale": 3.23125,
+            "collision": "none"
+        },
+        {
+            "id": 340,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [6.7297363, 4.940784, -36.21875],
+            "rotation": [0, 0.51333165, 0, 0.8581903],
+            "scale": 4.815625,
+            "collision": "none"
+        },
+        {
+            "id": 341,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [13.9453125, 1.90494, -124.953125],
+            "rotation": [0, 0.58271164, 0, -0.812679],
+            "scale": 4.6421876,
+            "collision": "none"
+        },
+        {
+            "id": 342,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_d",
+            "position": [-5.15625, 0.6842578, -139.47656],
+            "rotation": [0, 0.74388057, 0, -0.66831255],
+            "scale": 2.272434,
+            "collision": "none"
+        },
+        {
+            "id": 343,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [-6.4797363, 9.344767, -17.761719],
+            "rotation": [0, 0.3233578, 0, -0.9462768],
+            "scale": 1.0832031,
+            "collision": "none"
+        },
+        {
+            "id": 344,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [6.335205, 9.145794, -10.627563],
+            "rotation": [0, 0.94100124, 0, -0.33840305],
+            "scale": 3.0625,
+            "collision": "none"
+        },
+        {
+            "id": 345,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [8.027344, 0.8763794, -48.445312],
+            "rotation": [0, 0.32226864, 0, 0.94664824],
+            "scale": 4.76875,
+            "collision": "none"
+        },
+        {
+            "id": 346,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [13.123169, 0.51338893, -50.5625],
+            "rotation": [0, 0.6293023, 0, -0.7771606],
+            "scale": 2.065781,
+            "collision": "none"
+        },
+        {
+            "id": 347,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [4.1601562, 1.0162573, -139.04688],
+            "rotation": [0, 0.785381, 0, -0.61901265],
+            "scale": 1.7240624,
+            "collision": "none"
+        },
+        {
+            "id": 348,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_a",
+            "position": [9.384888, 8.875875, 15.508291],
+            "rotation": [0, 0.96057487, 0, 0.27802154],
+            "scale": 3.915625,
+            "collision": "none"
+        },
+        {
+            "id": 349,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [6.2922363, 6.3883004, -31.953125],
+            "rotation": [0, 0.9845055, 0, 0.17535375],
+            "scale": 2.0309765,
+            "collision": "none"
+        },
+        {
+            "id": 350,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [7.3828125, 1.4289649, -131.22656],
+            "rotation": [0, 0.8414662, 0, -0.5403098],
+            "scale": 3.7328124,
+            "collision": "none"
+        },
+        {
+            "id": 351,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [2.890625, 1.0843912, -136.70508],
+            "rotation": [0, 0.9191888, 0, 0.3938172],
+            "scale": 4.9,
+            "collision": "none"
+        },
+        {
+            "id": 352,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [-11.637939, 9.11407, 7.9279857],
+            "rotation": [0, 0.4939203, 0, -0.8695072],
+            "scale": 1.5528905,
+            "collision": "none"
+        },
+        {
+            "id": 353,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [-2.53833, 9.24497, -12.833997],
+            "rotation": [0, 0.62015194, 0, -0.7844817],
+            "scale": 1.614375,
+            "collision": "none"
+        },
+        {
+            "id": 354,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [-3.3398438, 1.7722206, -47.703125],
+            "rotation": [0, 0.8329264, 0, 0.5533838],
+            "scale": 1.3213282,
+            "collision": "none"
+        },
+        {
+            "id": 355,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_b",
+            "position": [8.59021, 9.112443, -8.832879],
+            "rotation": [0, 0.9999369, 0, -0.011234687],
+            "scale": 0.9109375,
+            "collision": "none"
+        },
+        {
+            "id": 356,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [9.7265625, 1.4622276, -132.60156],
+            "rotation": [0, 0.869746, 0, 0.49349955],
+            "scale": 1.3833984,
+            "collision": "none"
+        },
+        {
+            "id": 357,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [-5.15625, 1.184632, -49.59375],
+            "rotation": [0, 0.3361005, 0, 0.94182616],
+            "scale": 4.065039,
+            "collision": "none"
+        },
+        {
+            "id": 358,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [5.503174, 2.0363367, -45.20117],
+            "rotation": [0, 0.99994487, 0, -0.010502309],
+            "scale": 4.95625,
+            "collision": "none"
+        },
+        {
+            "id": 359,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_c",
+            "position": [-6.390991, 9.115314, 17.43647],
+            "rotation": [0, 0.431613, 0, -0.9020589],
+            "scale": 4.825,
+            "collision": "none"
+        },
+        {
+            "id": 360,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_b",
+            "position": [8.702515, 8.885736, 15.54727],
+            "rotation": [0, 0.5731483, 0, -0.8194517],
+            "scale": 4.91875,
+            "collision": "none"
+        },
+        {
+            "id": 361,
+            "type": "model",
+            "asset": "shrub_02",
+            "part": "shrub_02_a",
+            "position": [6.596924, 9.186289, -14.5625],
+            "rotation": [0, 0.47340745, 0, -0.8808436],
+            "scale": 1.16875,
+            "collision": "none"
+        },
+        {
+            "id": 362,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [9.7890625, 9.0702, -6.8342767],
+            "rotation": [0, 0.71585137, 0, -0.6982527],
+            "scale": 1.3359375,
+            "collision": "none"
+        },
+        {
+            "id": 363,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [10.3125, 1.0841556, -47.875],
+            "rotation": [0, 0.20937671, 0, 0.97783506],
+            "scale": 1.7071875,
+            "collision": "none"
+        },
+        {
+            "id": 364,
+            "type": "model",
+            "asset": "shrub_04",
+            "position": [11.484375, 0.29327348, -50.71875],
+            "rotation": [0, 0.94649225, 0, 0.3227266],
+            "scale": 1.286289,
+            "collision": "none"
+        },
+        {
+            "id": 365,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_b",
+            "position": [8.4375, 1.510406, -130.10938],
+            "rotation": [0, 0.9923798, 0, 0.12321676],
+            "scale": 1.6249219,
+            "collision": "none"
+        },
+        {
+            "id": 366,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [-12.890625, 0.99337906, -131.61328],
+            "rotation": [0, 0.8487791, 0, 0.5287477],
+            "scale": 1.8210937,
+            "collision": "none"
+        },
+        {
+            "id": 367,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [-5.7648926, 5.837066, -35.808594],
+            "rotation": [0, 0.99992555, 0, 0.012202274],
+            "scale": 1.6860937,
+            "collision": "none"
+        },
+        {
+            "id": 368,
+            "type": "model",
+            "asset": "shrub_03",
+            "part": "shrub_03_d",
+            "position": [-11.107666, 9.109276, 5.893152],
+            "rotation": [0, 0.925969, 0, 0.37759957],
+            "scale": 3.859375,
+            "collision": "none"
+        },
+        {
+            "id": 369,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [-6.0532227, 9.115066, 18.93197],
+            "rotation": [0, 0.96975344, 0, 0.24408649],
+            "scale": 2.318906,
+            "collision": "none"
+        },
+        {
+            "id": 370,
+            "type": "model",
+            "asset": "fern_02",
+            "part": "fern_02_a",
+            "position": [5.5891113, 6.6011825, -31.460938],
+            "rotation": [0, 0.19885202, 0, -0.9800295],
+            "scale": 1.7430468,
+            "collision": "none"
+        },
+        {
+            "id": 371,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [0.29296875, 1.1638803, -131.7832],
+            "rotation": [0, 0.35397363, 0, 0.9352554],
+            "scale": 4.069922,
+            "collision": "none"
+        },
+        {
+            "id": 372,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [0.5673828, 1.732066, -47.17578],
+            "rotation": [0, 0.35076654, 0, -0.93646294],
+            "scale": 4.0625,
+            "collision": "none"
+        },
+        {
+            "id": 373,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-1.8969727, 0.75355715, -139.41016],
+            "rotation": [0, 0.8810725, 0, 0.4729812],
+            "scale": 3.575,
+            "collision": "none"
+        },
+        {
+            "id": 374,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_b_LOD0",
+            "position": [2.9941406, 4.737944, -37.625],
+            "rotation": [0, 0.45177147, 0, 0.8921337],
+            "scale": 4.8406253,
+            "collision": "none"
+        },
+        {
+            "id": 375,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [-0.703125, 1.0209044, -122.4375],
+            "rotation": [0, 0.8870019, 0, -0.4617658],
+            "scale": 3.5390625,
+            "collision": "none"
+        },
+        {
+            "id": 376,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_c_LOD0",
+            "position": [-2.40625, 9.174485, -24.65625],
+            "rotation": [0, 0.94680405, 0, -0.32181057],
+            "scale": 2.9589844,
+            "collision": "none"
+        },
+        {
+            "id": 377,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [0.91796875, 1.1494884, -132.92188],
+            "rotation": [0, 0.80259967, 0, 0.59651804],
+            "scale": 3.216504,
+            "collision": "none"
+        },
+        {
+            "id": 378,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_a_LOD0",
+            "position": [0.9296875, 4.242427, -39.578125],
+            "rotation": [0, 0.97804, 0, 0.20841734],
+            "scale": 4.135156,
+            "collision": "none"
+        },
+        {
+            "id": 379,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_01_LOD0",
+            "position": [-0.9472656, 1.2293292, -128.97949],
+            "rotation": [0, 0.9203386, 0, 0.39112258],
+            "scale": 3.3457031,
+            "collision": "none"
+        },
+        {
+            "id": 380,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_02_LOD0",
+            "position": [-0.32470703, 5.3836613, -36.414062],
+            "rotation": [0, 0.9999856, 0, -0.005375522],
+            "scale": 3.890625,
+            "collision": "none"
+        },
+        {
+            "id": 381,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_a_LOD0",
+            "position": [-0.5517578, 1.1785052, -130.5586],
+            "rotation": [0, 0.61091644, 0, -0.79169506],
+            "scale": 5.2156253,
+            "collision": "none"
+        },
+        {
+            "id": 382,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [0.17773438, 9.29565, -18.875],
+            "rotation": [0, 0.58271164, 0, -0.812679],
+            "scale": 2.428125,
+            "collision": "none"
+        },
+        {
+            "id": 383,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [1.640625, 0.99170715, -137.47656],
+            "rotation": [0, 0.046857838, 0, 0.99890155],
+            "scale": 4.109375,
+            "collision": "none"
+        },
+        {
+            "id": 384,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [2.3789062, 0.19893394, -51.375],
+            "rotation": [0, 0.9072584, 0, 0.4205737],
+            "scale": 2.6408205,
+            "collision": "none"
+        },
+        {
+            "id": 385,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-2.421875, 1.273484, -127.33594],
+            "rotation": [0, 0.39067724, 0, 0.9205277],
+            "scale": 4.0144534,
+            "collision": "none"
+        },
+        {
+            "id": 386,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [-0.84765625, 2.0043287, -46.648438],
+            "rotation": [0, 0.8510944, 0, 0.5250126],
+            "scale": 3.6128907,
+            "collision": "none"
+        },
+        {
+            "id": 387,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [-1.8310547, 1.3269724, -126.46582],
+            "rotation": [0, 0.9001476, 0, -0.435585],
+            "scale": 2.8851564,
+            "collision": "none"
+        },
+        {
+            "id": 388,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_b_LOD0",
+            "position": [-1.1245117, 9.0838585, -25.046875],
+            "rotation": [0, 0.72331685, 0, 0.6905163],
+            "scale": 4.165625,
+            "collision": "none"
+        },
+        {
+            "id": 389,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [0.8691406, 1.4087412, -124.92969],
+            "rotation": [0, 0.9345639, 0, 0.35579544],
+            "scale": 4.709375,
+            "collision": "none"
+        },
+        {
+            "id": 390,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [-1.6132812, 5.632819, -35.90625],
+            "rotation": [0, 0.9505102, 0, -0.31069338],
+            "scale": 3.509375,
+            "collision": "none"
+        },
+        {
+            "id": 391,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_02_LOD0",
+            "position": [-0.48828125, 1.1000447, -132.83594],
+            "rotation": [0, 0.37715152, 0, 0.9261516],
+            "scale": 2.6285157,
+            "collision": "none"
+        },
+        {
+            "id": 392,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [0.90234375, 1.820062, -46.84375],
+            "rotation": [0, 0.3717184, 0, 0.92834556],
+            "scale": 5.3834963,
+            "collision": "none"
+        },
+        {
+            "id": 393,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_c_LOD0",
+            "position": [-1.8554688, 0.9197596, -121.79297],
+            "rotation": [0, 0.4006467, 0, -0.91623265],
+            "scale": 4.859375,
+            "collision": "none"
+        },
+        {
+            "id": 394,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_c_LOD0",
+            "position": [-2.6113281, 9.285751, -15.608398],
+            "rotation": [0, 0.8759366, 0, -0.4824262],
+            "scale": 3.621875,
+            "collision": "none"
+        },
+        {
+            "id": 395,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [2.0489502, 1.1492926, -134.21094],
+            "rotation": [0, 0.50323975, 0, 0.8641468],
+            "scale": 2.7585938,
+            "collision": "none"
+        },
+        {
+            "id": 396,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [1.3398438, 2.4131038, -44.96875],
+            "rotation": [0, 0.56270653, 0, 0.8266567],
+            "scale": 2.8851564,
+            "collision": "none"
+        },
+        {
+            "id": 397,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_c_LOD0",
+            "position": [-1.6210938, 1.2439319, -123.38281],
+            "rotation": [0, 0.72331685, 0, 0.6905163],
+            "scale": 2.934375,
+            "collision": "none"
+        },
+        {
+            "id": 398,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [-2.1054688, 3.8851154, -41.21875],
+            "rotation": [0, 0.777465, 0, 0.6289262],
+            "scale": 3.264844,
+            "collision": "none"
+        },
+        {
+            "id": 399,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [-1.1523438, 1.3766767, -125.53125],
+            "rotation": [0, 0.99164075, 0, 0.12902935],
+            "scale": 3.0222654,
+            "collision": "none"
+        },
+        {
+            "id": 400,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-1.421875, 6.665385, -32.78125],
+            "rotation": [0, 0.86093736, 0, 0.50871104],
+            "scale": 3.8140626,
+            "collision": "none"
+        },
+        {
+            "id": 401,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_03_LOD0",
+            "position": [-0.09765625, 1.3630449, -126.60547],
+            "rotation": [0, 0.6943945, 0, 0.71959454],
+            "scale": 3.648047,
+            "collision": "none"
+        },
+        {
+            "id": 402,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_03_LOD0",
+            "position": [-1.0800781, 3.6482816, -41.765625],
+            "rotation": [0, 0.8730949, 0, -0.48755032],
+            "scale": 4.1789064,
+            "collision": "none"
+        },
+        {
+            "id": 403,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-1.2207031, 1.0228282, -134.2539],
+            "rotation": [0, 0.17583007, 0, -0.98442054],
+            "scale": 5.5625,
+            "collision": "none"
+        },
+        {
+            "id": 404,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_b_LOD0",
+            "position": [1.3535156, 9.194952, -12.46875],
+            "rotation": [0, 0.18735391, 0, -0.9822925],
+            "scale": 4.85,
+            "collision": "none"
+        },
+        {
+            "id": 405,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [2.4414062, 0.8345054, -140.65625],
+            "rotation": [0, 0.8815298, 0, -0.47212842],
+            "scale": 3.5531251,
+            "collision": "none"
+        },
+        {
+            "id": 406,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_01_LOD0",
+            "position": [3.390625, 8.957395, -24.5],
+            "rotation": [0, 0.9390023, 0, -0.34391087],
+            "scale": 3.0292969,
+            "collision": "none"
+        },
+        {
+            "id": 407,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_a_LOD0",
+            "position": [0.9375, 1.1444869, -133.09375],
+            "rotation": [0, 0.8668395, 0, 0.49858722],
+            "scale": 5.054199,
+            "collision": "none"
+        },
+        {
+            "id": 408,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_02_LOD0",
+            "position": [0.984375, 4.760021, -38.015625],
+            "rotation": [0, 0.7337626, 0, -0.6794059],
+            "scale": 2.4527345,
+            "collision": "none"
+        },
+        {
+            "id": 409,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_c_LOD0",
+            "position": [-0.7519531, 0.96762496, -135.99683],
+            "rotation": [0, 0.08777751, 0, 0.9961401],
+            "scale": 3.939844,
+            "collision": "none"
+        },
+        {
+            "id": 410,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_03_LOD0",
+            "position": [1.908081, 0.4145926, -50.828125],
+            "rotation": [0, 0.5439912, 0, -0.83909094],
+            "scale": 3.1664064,
+            "collision": "none"
+        },
+        {
+            "id": 411,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [-2.3535156, 0.8244668, -137.82031],
+            "rotation": [0, 0.9572509, 0, 0.28925893],
+            "scale": 5.43125,
+            "collision": "none"
+        },
+        {
+            "id": 412,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_a_LOD0",
+            "position": [2.4882812, 5.662837, -34.96875],
+            "rotation": [0, 0.34527346, 0, -0.93850213],
+            "scale": 3.4906251,
+            "collision": "none"
+        },
+        {
+            "id": 413,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [-0.37109375, 0.80026364, -139.45312],
+            "rotation": [0, 0.35534325, 0, 0.9347359],
+            "scale": 3.2609375,
+            "collision": "none"
+        },
+        {
+            "id": 414,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_a_LOD0",
+            "position": [3.0078125, 1.5558519, -47.15625],
+            "rotation": [0, 0.07609823, 0, 0.99710035],
+            "scale": 3.4660156,
+            "collision": "none"
+        },
+        {
+            "id": 415,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_tall_b_LOD0",
+            "position": [-1.8945312, 0.27179503, -119.55859],
+            "rotation": [0, 0.32642558, 0, 0.9452229],
+            "scale": 4.4234376,
+            "collision": "none"
+        },
+        {
+            "id": 416,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [-3.3222656, 1.8175455, -47.566406],
+            "rotation": [0, 0.999139, 0, 0.04148754],
+            "scale": 3.532031,
+            "collision": "none"
+        },
+        {
+            "id": 417,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-1.9458008, 1.1542019, -130.21484],
+            "rotation": [0, 0.9505102, 0, -0.31069338],
+            "scale": 4.1843753,
+            "collision": "none"
+        },
+        {
+            "id": 418,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_03_LOD0",
+            "position": [0.068359375, 8.5403595, -26.84375],
+            "rotation": [0, 0.9426454, 0, 0.3337959],
+            "scale": 3.609375,
+            "collision": "none"
+        },
+        {
+            "id": 419,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_01_LOD0",
+            "position": [0.64453125, 1.3253372, -128.02344],
+            "rotation": [0, 0.9026844, 0, -0.43030325],
+            "scale": 4.192969,
+            "collision": "none"
+        },
+        {
+            "id": 420,
+            "type": "model",
+            "asset": "periwinkle_plant",
+            "part": "periwinkle_plant_01_LOD0",
+            "position": [-0.62890625, 9.042129, -25.125],
+            "rotation": [0, 0.15271153, 0, -0.9882708],
+            "scale": 3.7570314,
+            "collision": "none"
+        },
+        {
+            "id": 421,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_c_LOD0",
+            "position": [0.859375, 0.7561373, -140.91406],
+            "rotation": [0, 0.77065855, 0, -0.63724834],
+            "scale": 5.0820312,
+            "collision": "none"
+        },
+        {
+            "id": 422,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [3.4726562, 9.25711, -21.84375],
+            "rotation": [0, 0.7096868, 0, -0.7045173],
+            "scale": 3.7847657,
+            "collision": "none"
+        },
+        {
+            "id": 423,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_c_LOD0",
+            "position": [1.2695312, 1.0364158, -136.25195],
+            "rotation": [0, 0.6675825, 0, 0.74453586],
+            "scale": 2.561719,
+            "collision": "none"
+        },
+        {
+            "id": 424,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_a_LOD0",
+            "position": [1.9892578, 3.2695048, -42.253906],
+            "rotation": [0, 0.26627964, 0, 0.9638958],
+            "scale": 3.1593752,
+            "collision": "none"
+        },
+        {
+            "id": 425,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [-1.2817383, 0.6606641, -120.97656],
+            "rotation": [0, 0.9537955, 0, 0.30045658],
+            "scale": 2.8851564,
+            "collision": "none"
+        },
+        {
+            "id": 426,
+            "type": "model",
+            "asset": "nettle_plant",
+            "part": "nettle_plant_medium_a_LOD0",
+            "position": [-2.8710938, 5.962995, -35.125],
+            "rotation": [0, 0.72331685, 0, 0.6905163],
+            "scale": 4.015625,
+            "collision": "none"
+        },
+        {
+            "id": 427,
+            "type": "model",
+            "asset": "dandelion_01",
+            "part": "dandelion_01_b_LOD0",
+            "position": [-0.390625, 1.3966907, -124.92969],
+            "rotation": [0, 0.8518626, 0, 0.5237653],
+            "scale": 3.7078123,
+            "collision": "none"
+        },
+        {
+            "id": 428,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [-1.6132812, 4.798143, -38.40625],
+            "rotation": [0, 0.8202827, 0, -0.57195824],
+            "scale": 4.1046877,
+            "collision": "none"
+        },
+        {
+            "id": 429,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_a_LOD0",
+            "position": [-0.80078125, 1.0110345, -134.98438],
+            "rotation": [0, 0.90477854, 0, 0.42588243],
+            "scale": 3.5626953,
+            "collision": "none"
+        },
+        {
+            "id": 430,
+            "type": "model",
+            "asset": "weed_plant_02",
+            "part": "weed_plant_02_b_LOD0",
+            "position": [1.5859375, 5.0794377, -36.921875],
+            "rotation": [0, 0.4379968, 0, 0.8989765],
+            "scale": 3.3523438,
+            "collision": "none"
+        },
+        {
+            "id": 431,
+            "type": "model",
+            "asset": "mountainside",
+            "position": [-48, 1.1367958, -91],
+            "rotation": [0, 0.6816388, 0, 0.73168886],
+            "scale": 2.4
+        },
+        {
+            "id": 432,
+            "type": "model",
+            "asset": "rock_moss_set_01",
+            "position": [50, 2.5248015, -81],
+            "rotation": [0, -0.7512804, 0, 0.6599831],
+            "scale": 2.2
+        },
+        {
+            "id": 433,
+            "type": "model",
+            "asset": "rock_face_01",
+            "position": [-38, 3.9358542, -61],
+            "rotation": [0, 0.43496552, 0, 0.90044713],
+            "scale": 2.4
+        },
+        {
+            "id": 434,
+            "type": "model",
+            "asset": "rock_face_01",
+            "position": [40, 2.2502873, -111],
+            "rotation": [0, -0.8912074, 0, 0.4535961],
+            "scale": 2.2
+        },
+        {
+            "id": 435,
+            "type": "model",
+            "asset": "rock_face_01",
+            "position": [-30, 0.7886531, -113],
+            "rotation": [0, 0.84147096, 0, 0.5403023],
+            "scale": 1.6
+        },
+        {
+            "id": 436,
+            "type": "model",
+            "asset": "rock_moss_set_01",
+            "position": [24, 2.627147, -53],
+            "rotation": [0, 0.14943814, 0, 0.9887711],
+            "scale": 1.4
+        },
+        {
+            "id": 437,
+            "type": "model",
+            "asset": "coast_rocks_05",
+            "position": [16, 1.8675601, -121],
+            "rotation": [0, 0.47942555, 0, 0.87758255],
+            "scale": 1.3
+        },
+        {
+            "id": 438,
+            "type": "model",
+            "asset": "rock_moss_set_02",
+            "position": [-22, 2.9374526, -50],
+            "rotation": [0, 0.9757234, 0, 0.21900666],
+            "scale": 1.3
+        },
+        {
+            "id": 439,
+            "type": "model",
+            "asset": "namaqualand_boulder_02",
+            "position": [9, -1.2061403, -111],
+            "rotation": [0, 0.19866933, 0, 0.9800666],
+            "scale": 1.6
+        },
+        {
+            "id": 440,
+            "type": "model",
+            "asset": "tree_stump_01",
+            "position": [-6, 0.10261768, -118],
+            "rotation": [0, 0.43496552, 0, 0.90044713],
+            "scale": 1.4
+        },
+        {
+            "id": 441,
+            "type": "checkpoint",
+            "name": "Jetty",
+            "min": [-1.5999756, 0.0061814785, -121.5],
+            "max": [1.5999756, 3.5061815, -116.5],
+            "yaw": 180
+        },
+        {
+            "id": 442,
+            "type": "checkpoint",
+            "name": "Shore",
+            "min": [-3, 0.54509425, -51],
+            "max": [3, 4.0450945, -48],
+            "yaw": 180
+        },
+        {
+            "id": 443,
+            "type": "checkpoint",
+            "name": "Temple steps",
+            "min": [-7, 9.876581, -9.700001],
+            "max": [7, 13.376581, -7.700001],
+            "yaw": 180
+        },
+        {
+            "id": 444,
+            "type": "checkpoint",
+            "name": "Inner hall",
+            "min": [-3, 9.876581, 2],
+            "max": [3, 13.376581, 10],
+            "yaw": 180
+        },
+        {
+            "id": 445,
+            "type": "checkpoint",
+            "name": "Temple roof",
+            "min": [-7, 18.326582, -9.599999],
+            "max": [7, 21.826582, -7.7999997],
+            "yaw": 180
+        }
+    ]
+}

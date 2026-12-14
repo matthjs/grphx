@@ -132,9 +132,12 @@ add_executable(grphx
     src/anim/motion_check.cpp
     src/anim/motion_matching.cpp
     src/anim/retarget.cpp
-    src/world/cloudbreak_course.cpp
-    src/world/course_builder.cpp
-    src/world/golden_hour_course.cpp
+    src/level/asset_library.cpp
+    src/level/builtin_props.cpp
+    src/level/json_reader.cpp
+    src/level/json_writer.cpp
+    src/level/level_io.cpp
+    src/level/level_runtime.cpp
     src/world/mesh_builder.cpp
     src/world/perlin_noise.cpp
     src/world/static_model.cpp

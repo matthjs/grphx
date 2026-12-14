@@ -148,8 +148,8 @@ guards.
   `.cpp`.
 - Include every header you use directly. Order: own header, project headers, library headers,
   standard headers, separated by blank lines.
-- Directories by subsystem: `app/`, `core/`, `gfx/`, `physics/`, `anim/`, `world/`, `game/`,
-  `scene/`, `dev/`.
+- Directories by subsystem: `app/`, `core/`, `gfx/`, `physics/`, `anim/`, `level/`, `world/`,
+  `game/`, `scene/`, `dev/`.
 
 ## Comments
 

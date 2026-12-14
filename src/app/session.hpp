@@ -141,7 +141,7 @@ class Session : public GameLoop
     glm::vec3                         d_feet{0.0f};
     float                             d_shaderPollTimer = 0.0f;
     float                             d_gunCooldown = 0.0f; // seconds until the next ball can fire
-    std::optional<Level>              d_sceneryLevel; // whose grass, lake and mirror are shown
+    std::optional<uint32_t>           d_sceneryLevel; // World::generation of the scenery shown
     float                             d_sunElevation = 0.0f; // degrees, where a level moves it
     float                             d_mouseDx = 0.0f;
     float                             d_mouseDy = 0.0f;
@@ -180,7 +180,8 @@ class Session : public GameLoop
         void applyWindowMode(WindowMode mode);
         void respawn();
         void restart();
-        void travel(Level level);
+        void travel(std::string const &level);
+        void teleportToMarker(std::string const &name, glm::vec3 offset);
         // Gives the renderer the level's scenery when the level changes, and eases the sun
         // towards where the level puts it.
         void syncScenery(float deltaSeconds);

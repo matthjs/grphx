@@ -517,6 +517,8 @@ class Renderer
         // Textures may be given as BC7 mip chains (ImageData::bc7) on this GPU.
         bool compressedTextures() const { return d_context.bc7(); }
         void setMirror(MeshId glass, glm::vec3 center, glm::vec2 halfSize);
+        // No mirror (before its glass is freed: the id may be reused for another mesh).
+        void clearMirror() { d_mirrorMesh = kInvalidIndex; }
         void setGrassField(GrassField const &field);
         void setLake(Lake const &lake);
 

@@ -1,0 +1,634 @@
+{
+    "version": 1,
+    "environment": {
+        "terrain": {
+            "samples": 256,
+            "spacing": 2,
+            "hillHeight": 18,
+            "hillScale": 260,
+            "rimHeight": 32,
+            "rimRidges": 0,
+            "teaHillHeight": 16,
+            "teaHillRadius": 40,
+            "teaHillPlateau": 7,
+            "lakeCenter": [-30, 85],
+            "lakeRadius": 24,
+            "lakeDepth": 3,
+            "seed": 1337,
+            "grass": true
+        }
+    },
+    "spawn": {
+        "position": [0, 16.12579, -3.5],
+        "yaw": 180
+    },
+    "rules": {
+        "killHeight": -60
+    },
+    "objects": [
+        {
+            "id": 1,
+            "type": "builtin",
+            "asset": "tea_table",
+            "position": [0, 15.937414, 0],
+            "rotation": [0, 0.14943814, 0, 0.9887711]
+        },
+        {
+            "id": 2,
+            "type": "builtin",
+            "asset": "tea_chair",
+            "position": [-0.9553365, 15.932626, 0.29552022],
+            "rotation": [0, -0.593498, 0, 0.80483544]
+        },
+        {
+            "id": 3,
+            "type": "builtin",
+            "asset": "tea_chair",
+            "position": [0.9553365, 15.942221, -0.29552022],
+            "rotation": [0, 0.8048355, 0, 0.593498]
+        },
+        {
+            "id": 4,
+            "type": "builtin",
+            "asset": "mirror_frame",
+            "position": [-3, 17.241224, 1.5]
+        },
+        {
+            "id": 5,
+            "type": "mirror",
+            "position": [-3, 17.241224, 1.5],
+            "size": [1.68, 2.38]
+        },
+        {
+            "id": 6,
+            "type": "builtin",
+            "asset": "meadow_rock_1",
+            "position": [-180.89752, 13.217421, 144.59131],
+            "rotation": [0, 0.9568499, 0, -0.2905827],
+            "scale": 1.595575,
+            "collision": "hull"
+        },
+        {
+            "id": 7,
+            "type": "builtin",
+            "asset": "meadow_rock_0",
+            "position": [115.96706, 2.3765352, -166.77194],
+            "rotation": [0, 0.024692725, 0, 0.99969506],
+            "scale": 1.5555556,
+            "collision": "hull"
+        },
+        {
+            "id": 8,
+            "type": "builtin",
+            "asset": "meadow_rock_4",
+            "position": [40.191814, 3.569229, 139.40999],
+            "rotation": [0, 0.6013629, 0, 0.798976],
+            "scale": 1.3627878,
+            "collision": "hull"
+        },
+        {
+            "id": 9,
+            "type": "builtin",
+            "asset": "meadow_rock_1",
+            "position": [-107.660645, -1.4557981, 151.35724],
+            "rotation": [0, 0.80235964, 0, -0.59684086],
+            "scale": 0.97372997,
+            "collision": "hull"
+        },
+        {
+            "id": 10,
+            "type": "builtin",
+            "asset": "meadow_rock_4",
+            "position": [-32.56051, 6.5971384, -26.328629],
+            "rotation": [0, 0.4277596, 0, -0.9038925],
+            "scale": 1.1000377,
+            "collision": "hull"
+        },
+        {
+            "id": 11,
+            "type": "builtin",
+            "asset": "meadow_rock_2",
+            "position": [-189.1829, 4.037581, 17.360947],
+            "rotation": [0, 0.72299224, 0, 0.69085616],
+            "scale": 2.074913,
+            "collision": "hull"
+        },
+        {
+            "id": 12,
+            "type": "builtin",
+            "asset": "meadow_rock_1",
+            "position": [193.11284, 4.806707, -48.107807],
+            "rotation": [0, 0.43582156, 0, 0.9000331],
+            "scale": 1.114325,
+            "collision": "hull"
+        },
+        {
+            "id": 13,
+            "type": "builtin",
+            "asset": "meadow_rock_1",
+            "position": [197.3807, 29.16144, -163.7411],
+            "rotation": [0, 0.99310213, 0, 0.117252685],
+            "scale": 0.7950781,
+            "collision": "hull"
+        },
+        {
+            "id": 14,
+            "type": "builtin",
+            "asset": "meadow_rock_0",
+            "position": [-34.346706, -2.9008803, -154.77934],
+            "rotation": [0, 0.48041275, 0, 0.87704253],
+            "scale": 0.9771311,
+            "collision": "hull"
+        },
+        {
+            "id": 15,
+            "type": "builtin",
+            "asset": "meadow_rock_1",
+            "position": [59.440136, 1.8575208, 51.78361],
+            "rotation": [0, 0.7955343, 0, 0.6059085],
+            "scale": 1.6163626,
+            "collision": "hull"
+        },
+        {
+            "id": 16,
+            "type": "builtin",
+            "asset": "meadow_rock_4",
+            "position": [-11.861327, -2.5639398, -128.66774],
+            "rotation": [0, 0.17517804, 0, 0.98453677],
+            "scale": 1.1527156,
+            "collision": "hull"
+        },
+        {
+            "id": 17,
+            "type": "builtin",
+            "asset": "meadow_rock_3",
+            "position": [-167.63881, 6.0946937, 94.42399],
+            "rotation": [0, 0.1844085, 0, 0.98284966],
+            "scale": 1.7904503,
+            "collision": "hull"
+        },
+        {
+            "id": 18,
+            "type": "builtin",
+            "asset": "meadow_rock_3",
+            "position": [-34.700565, -1.3302398, 197.45923],
+            "rotation": [0, 0.12992208, 0, 0.9915242],
+            "scale": 0.6003583,
+            "collision": "hull"
+        },
+        {
+            "id": 19,
+            "type": "builtin",
+            "asset": "meadow_rock_4",
+            "position": [56.464962, 1.599889, -83.95025],
+            "rotation": [0, 0.7394678, 0, 0.67319196],
+            "scale": 1.0729264,
+            "collision": "hull"
+        },
+        {
+            "id": 20,
+            "type": "builtin",
+            "asset": "meadow_rock_2",
+            "position": [40.586178, 4.3457737, -33.118816],
+            "rotation": [0, 0.086784646, 0, 0.9962271],
+            "scale": 1.867641,
+            "collision": "hull"
+        },
+        {
+            "id": 21,
+            "type": "builtin",
+            "asset": "meadow_rock_5",
+            "position": [47.36533, 6.0057445, -4.2315316],
+            "rotation": [0, 0.29838946, 0, 0.95444417],
+            "scale": 2.1429894,
+            "collision": "hull"
+        },
+        {
+            "id": 22,
+            "type": "ball",
+            "position": [3, 16.948513, -1.5],
+            "color": [0.85, 0.35, 0.3]
+        },
+        {
+            "id": 23,
+            "type": "ball",
+            "position": [4.6, 16.953135, -1.5],
+            "color": [0.3, 0.5, 0.85]
+        },
+        {
+            "id": 24,
+            "type": "ball",
+            "position": [6.2, 16.95345, -1.5],
+            "color": [0.95, 0.8, 0.3]
+        },
+        {
+            "id": 25,
+            "type": "ball",
+            "position": [7.8, 16.931484, -1.5],
+            "color": [0.9, 0.9, 0.92]
+        },
+        {
+            "id": 26,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [4.2, 15.95235, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0
+            },
+            "height": 0.55
+        },
+        {
+            "id": 27,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [4.2, 15.846794, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 28,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [2.8, 15.972588, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0.16666667
+            },
+            "height": 0.55
+        },
+        {
+            "id": 29,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [2.8, 15.875668, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0.16666667,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 30,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [1.4, 15.974272, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0.33333334
+            },
+            "height": 0.55
+        },
+        {
+            "id": 31,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [1.4, 15.882098, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0.33333334,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 32,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [0, 15.9658375, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0.5
+            },
+            "height": 0.55
+        },
+        {
+            "id": 33,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [0, 15.873459, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0.5,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 34,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-1.4, 15.949674, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0.6666667
+            },
+            "height": 0.55
+        },
+        {
+            "id": 35,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-1.4, 15.852836, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0.6666667,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 36,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-2.8, 15.924306, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 0.8333333
+            },
+            "height": 0.55
+        },
+        {
+            "id": 37,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-2.8, 15.817316, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 0.8333333,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 38,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-4.2, 15.88227, 9],
+            "color": [0.75, 0.08, 0.06],
+            "finish": {
+                "roughness": 1
+            },
+            "height": 0.55
+        },
+        {
+            "id": 39,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-4.2, 15.760073, 11],
+            "color": [0.913, 0.922, 0.924],
+            "finish": {
+                "roughness": 1,
+                "metallic": 1
+            },
+            "height": 1.1500001
+        },
+        {
+            "id": 40,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [4.2, 15.665951, 13],
+            "color": [1, 0.766, 0.336],
+            "finish": {
+                "roughness": 0.3,
+                "metallic": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 41,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [2.8, 15.699788, 13],
+            "color": [0.955, 0.638, 0.538],
+            "finish": {
+                "roughness": 0.3,
+                "metallic": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 42,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [1.4, 15.708227, 13],
+            "color": [0.972, 0.96, 0.915],
+            "finish": {
+                "roughness": 0.3,
+                "metallic": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 43,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [0, 15.698198, 13],
+            "color": [0.562, 0.565, 0.578],
+            "finish": {
+                "roughness": 0.45,
+                "metallic": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 44,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-1.4, 15.673207, 13],
+            "color": [0.972, 0.96, 0.915],
+            "finish": {
+                "roughness": 0,
+                "metallic": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 45,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-2.8, 15.629279, 13],
+            "color": [0.25, 0.02, 0.06],
+            "finish": {
+                "roughness": 0.9,
+                "sheen": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 46,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-4.2, 15.559615, 13],
+            "color": [0.05, 0.15, 0.6],
+            "finish": {
+                "roughness": 0.5,
+                "clearcoat": 1
+            },
+            "height": 1.75
+        },
+        {
+            "id": 47,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [4.2, 15.407496, 15],
+            "finish": {
+                "emission": 10000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 48,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [2.8, 15.442946, 15],
+            "finish": {
+                "emission": 40000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 49,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [1.4, 15.450776, 15],
+            "finish": {
+                "emission": 160000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 50,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [0, 15.437773, 15],
+            "color": [1, 0.08, 0.45],
+            "finish": {
+                "emission": 160000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 51,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-1.4, 15.407842, 15],
+            "color": [0.05, 0.75, 1],
+            "finish": {
+                "emission": 160000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 52,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-2.8, 15.356422, 15],
+            "color": [0.35, 1, 0.08],
+            "finish": {
+                "emission": 160000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 53,
+            "type": "builtin",
+            "asset": "test_sphere",
+            "position": [-4.2, 15.277098, 15],
+            "color": [1, 0.45, 0.03],
+            "finish": {
+                "emission": 160000
+            },
+            "height": 2.3500001
+        },
+        {
+            "id": 54,
+            "type": "builtin",
+            "asset": "color_checker",
+            "position": [-6.5, 15.626822, 11]
+        },
+        {
+            "id": 55,
+            "type": "box",
+            "position": [67.45, 6.4790654, -45],
+            "size": [0.6, 9.123225, 18],
+            "color": [0.45, 0.72, 0.76],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 56,
+            "type": "box",
+            "position": [72.55, 6.606145, -45],
+            "size": [0.6, 9.09059, 18],
+            "color": [0.45, 0.72, 0.76],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 57,
+            "type": "box",
+            "position": [82, 5.289933, -48],
+            "size": [0.6, 5.8921013, 12],
+            "color": [0.9, 0.86, 0.78],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 58,
+            "type": "box",
+            "position": [82, 5.1730328, -32],
+            "size": [0.6, 5.9578133, 12],
+            "color": [0.9, 0.86, 0.78],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 59,
+            "type": "box",
+            "position": [57, 7.4542947, -45],
+            "size": [6, 10.82347, 0.6],
+            "color": [0.88, 0.55, 0.47],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 60,
+            "type": "box",
+            "position": [57, 4.1028166, -39],
+            "size": [4, 3.9786525, 4],
+            "color": [0.9, 0.86, 0.78],
+            "finish": {
+                "roughness": 0.5
+            }
+        },
+        {
+            "id": 61,
+            "type": "marker",
+            "name": "landmark",
+            "position": [0, 15.937414, 0]
+        },
+        {
+            "id": 62,
+            "type": "marker",
+            "name": "testBed",
+            "position": [0, 15.9658375, 9]
+        },
+        {
+            "id": 63,
+            "type": "marker",
+            "name": "parkour",
+            "position": [70, 3.3405313, -65]
+        }
+    ]
+}

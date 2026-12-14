@@ -2,7 +2,6 @@
 
 #include "anim/soft_tissue_shape.hpp"
 #include "anim/vrm.hpp"
-#include "world/level.hpp"
 
 #include <glm/glm.hpp>
 
@@ -53,12 +52,12 @@ struct AppOptions
     // Characters show the body regions their garments bind to (paintGarmentBindings).
     bool showBindings = false;
     // Start next to the landmark (tea table) instead of the spawn point.
-    bool  startAtLandmark = false;
-    bool  startAtMirror = false;
-    bool  startAtTestBed = false;
-    bool  startAtLake = false;
-    bool  startAtParkour = false;
-    Level level = Level::Meadow; // the level to start in
+    bool        startAtLandmark = false;
+    bool        startAtMirror = false;
+    bool        startAtTestBed = false;
+    bool        startAtLake = false;
+    bool        startAtParkour = false;
+    std::string level; // the level to start in (an id in assets/levels); empty: the first
     std::optional<uint64_t>
         checkpoint; // start at this checkpoint of the level's course (1 = first)
     bool       vsync = true;

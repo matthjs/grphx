@@ -1,0 +1,36 @@
+{
+    "version": 1,
+    "textureSets": {
+        "forrest_ground_01": "downloaded/polyhaven/forrest_ground_01",
+        "large_sandstone_blocks": "downloaded/polyhaven/large_sandstone_blocks",
+        "marble_01": "downloaded/polyhaven/marble_01",
+        "monastery_stone_floor": "downloaded/polyhaven/monastery_stone_floor",
+        "mossy_sandstone": "downloaded/polyhaven/mossy_sandstone",
+        "old_mosaic_floor": "downloaded/polyhaven/old_mosaic_floor",
+        "rabdentse_ruins_wall": "downloaded/polyhaven/rabdentse_ruins_wall",
+        "sandstone_cracks": "downloaded/polyhaven/sandstone_cracks"
+    },
+    "models": {
+        "antique_ceramic_vase_01": "downloaded/polyhaven/antique_ceramic_vase_01/antique_ceramic_vase_01.gltf",
+        "coast_rocks_05": "downloaded/polyhaven/coast_rocks_05/coast_rocks_05.gltf",
+        "dandelion_01": "downloaded/polyhaven/dandelion_01/dandelion_01.gltf",
+        "fern_02": "downloaded/polyhaven/fern_02/fern_02.gltf",
+        "horse_statue_01": "downloaded/polyhaven/horse_statue_01/horse_statue_01.gltf",
+        "island_tree_02": "downloaded/polyhaven/island_tree_02/island_tree_02.gltf",
+        "jacaranda_tree": "downloaded/polyhaven/jacaranda_tree/jacaranda_tree.gltf",
+        "lion_head": "downloaded/polyhaven/lion_head/lion_head.gltf",
+        "marble_bust_01": "downloaded/polyhaven/marble_bust_01/marble_bust_01.gltf",
+        "mountainside": "downloaded/polyhaven/mountainside/mountainside.gltf",
+        "namaqualand_boulder_02": "downloaded/polyhaven/namaqualand_boulder_02/namaqualand_boulder_02.gltf",
+        "nettle_plant": "downloaded/polyhaven/nettle_plant/nettle_plant.gltf",
+        "periwinkle_plant": "downloaded/polyhaven/periwinkle_plant/periwinkle_plant.gltf",
+        "rock_face_01": "downloaded/polyhaven/rock_face_01/rock_face_01.gltf",
+        "rock_moss_set_01": "downloaded/polyhaven/rock_moss_set_01/rock_moss_set_01.gltf",
+        "rock_moss_set_02": "downloaded/polyhaven/rock_moss_set_02/rock_moss_set_02.gltf",
+        "shrub_02": "downloaded/polyhaven/shrub_02/shrub_02.gltf",
+        "shrub_03": "downloaded/polyhaven/shrub_03/shrub_03.gltf",
+        "shrub_04": "downloaded/polyhaven/shrub_04/shrub_04.gltf",
+        "tree_stump_01": "downloaded/polyhaven/tree_stump_01/tree_stump_01.gltf",
+        "weed_plant_02": "downloaded/polyhaven/weed_plant_02/weed_plant_02.gltf"
+    }
+}

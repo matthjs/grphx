@@ -1,0 +1,26 @@
+{
+    "version": 1,
+    "start": "meadow",
+    "levels": [
+        {
+            "id": "meadow",
+            "name": "Meadow",
+            "description": "Rolling hills, a lake and a tea table"
+        },
+        {
+            "id": "parkour",
+            "name": "Parkour arena",
+            "description": "A course of blocks that tests every move"
+        },
+        {
+            "id": "cloudbreak",
+            "name": "Cloudbreak",
+            "description": "From a lakeshore to a neon summit as the sun sets"
+        },
+        {
+            "id": "goldenhour",
+            "name": "Golden Hour",
+            "description": "Ancient ruins above a lake, photoscanned, at golden hour"
+        }
+    ]
+}

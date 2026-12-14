@@ -351,10 +351,10 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
     d_renderer(d_context, windowPixelSize(window), options.vsync, options.offscreen),
     d_devUI(
         window, d_context, d_renderer.swapchain().format(), d_renderer.swapchain().imageCount()),
-    d_world(d_renderer, d_physics, 1337),
+    d_world(d_renderer, d_physics, options.level),
     d_mannequin(buildMannequin(kCharacterHeight)),
     d_characterMesh(d_renderer.uploadMesh(d_mannequin.model.mesh)),
-    d_player(d_physics, d_mannequin.model, d_world.spawnPoint()),
+    d_player(d_physics, d_mannequin.model, d_world.level().spawnPoint()),
     d_windowMode(options.windowMode),
     d_devState{
         .settings = d_settings,
@@ -380,9 +380,7 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
     d_devUI.show(options.devModeVisible);
     log::info("Startup: {:.1f} ms", static_cast<double>(SDL_GetTicksNS() - d_startTicks) * 1e-6);
 
-    // --- Game world ---
-    d_world.applyScenery(d_renderer);
-    d_sceneryLevel = d_world.level();
+    // --- Game world (its scenery follows on the first frame, with the sun already in place) ---
     d_player.tuning().softTissue = options.softTissue;
     d_player.tuning().garments = options.garments;
     if (options.simpleAnimation)
@@ -413,19 +411,19 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
             }
 
     if (options.startAtLandmark)
-        d_player.teleport(d_world.landmark() + glm::vec3(0.0f, 0.5f, -4.0f));
+        teleportToMarker("landmark", {0.0f, 0.5f, -4.0f});
     if (options.startAtMirror)
-        d_player.teleport(d_world.landmark() + glm::vec3(-3.0f, 0.5f, -1.5f));
+        teleportToMarker("landmark", {-3.0f, 0.5f, -1.5f});
     if (options.startAtTestBed)
-        d_player.teleport(d_world.testBed() + glm::vec3(0.0f, 0.5f, -3.5f));
+        teleportToMarker("testBed", {0.0f, 0.5f, -3.5f});
     if (options.startAtParkour)
-        d_player.teleport(d_world.parkour());
-    if (options.startAtLake)
+        teleportToMarker("parkour", glm::vec3(0.0f));
+    Terrain const *terrain = d_world.level().terrain();
+    if (std::optional<gfx::Lake> const lake = d_world.level().lake(); lake and options.startAtLake)
     {
         // On the north shore, looking south across the water towards the sun and the tea hill.
-        gfx::Lake const lake = d_world.lake();
-        glm::vec2 const shore = lake.center + glm::vec2(0.0f, lake.halfSize * 0.95f);
-        d_player.teleport({shore.x, d_world.terrain().heightAt(shore.x, shore.y) + 0.5f, shore.y});
+        glm::vec2 const shore = lake->center + glm::vec2(0.0f, lake->halfSize * 0.95f);
+        d_player.teleport({shore.x, terrain->heightAt(shore.x, shore.y) + 0.5f, shore.y});
         d_playerCamera.turn(-d_playerCamera.yawDegrees());
     }
     if (options.cameraDistance)
@@ -510,11 +508,11 @@ Session::Session(AppOptions const &options, SDL_Window *window) :
         d_frameLog << ",gpu_ms,submit_ms,external_gpu_ms,submit_cpu_ms,occluded\n";
     }
 
-    if (options.level != Level::Meadow)
+    if (not options.level.empty() and options.level != d_world.index().start)
         travel(options.level);
     if (options.checkpoint)
     {
-        d_world.reachCheckpoints(static_cast<size_t>(*options.checkpoint));
+        d_world.level().reachCheckpoints(static_cast<size_t>(*options.checkpoint));
         restart();
     }
     if (options.cameraYaw)
@@ -728,9 +726,10 @@ void Session::update(double fixedSeconds)
     d_cpuProfile.stop(CpuProfile::Physics);
     d_player.animate(step);
     d_cpuProfile.stop(CpuProfile::Animation);
-    if (d_world.fellOff(d_player.position()))
+    if (d_world.level().fellOff(d_player.position()))
         restart(); // from the last checkpoint reached
-    if (std::optional<char const *> const checkpoint = d_world.reachCheckpoint(d_player.position()))
+    if (std::optional<std::string> const checkpoint =
+            d_world.level().reachCheckpoint(d_player.position()))
         d_devUI.notify(*checkpoint);
 }
 
@@ -747,6 +746,8 @@ void Session::render(FrameTime const &time)
         d_shaderPollTimer = 0.0f;
         if (d_renderer.shaderCompiler().shadersChanged())
             d_renderer.requestShaderReload();
+        if (d_world.reloadIfChanged()) // level files reload as the shaders do
+            d_devUI.notify(std::format("Reloaded {}", d_world.levelEntry().name));
     }
 
     // Measured frame time, not the paced step, which can claim refreshes the GPU misses.
@@ -860,11 +861,11 @@ void Session::prepareDraws(FrameTime const &time)
 
 void Session::syncScenery(float dt)
 {
-    std::optional<SunPosition> const sun = d_world.sun();
-    if (d_sceneryLevel != d_world.level())
+    std::optional<SunPosition> const sun = d_world.level().sun();
+    if (d_sceneryLevel != d_world.generation())
     {
-        d_world.applyScenery(d_renderer);
-        d_sceneryLevel = d_world.level();
+        d_world.level().applyScenery(d_renderer);
+        d_sceneryLevel = d_world.generation();
         if (sun)
             d_sunElevation = sun->elevation; // arrive with the sun already in place
     }
@@ -888,17 +889,18 @@ void Session::drawFrame(FrameTime const &time)
     // body in a contact sheet. A level may also set the sun (Cloudbreak's sets as you climb) and
     // bring its own clouds (Cloudbreak's are a sea of clouds to climb through) and haze.
     gfx::RenderSettings levelSettings = d_settings;
-    if (not d_world.hasTerrain() or d_contactSheet)
+    LevelRuntime const &level = d_world.level();
+    if (level.terrain() == nullptr or d_contactSheet)
     {
         levelSettings.grass = false;
         levelSettings.water = false;
     }
-    if (std::optional<SunPosition> const sun = d_world.sun(); sun and not d_contactSheet)
+    if (std::optional<SunPosition> const sun = level.sun(); sun and not d_contactSheet)
     {
         levelSettings.sunAzimuthDegrees = sun->azimuth;
         levelSettings.sunElevationDegrees = d_sunElevation;
     }
-    if (std::optional<CloudLayer> const clouds = d_world.clouds(); clouds and not d_contactSheet)
+    if (std::optional<LevelClouds> const &clouds = level.clouds(); clouds and not d_contactSheet)
     {
         levelSettings.cloudAltitude = clouds->altitude;
         levelSettings.cloudThickness = clouds->thickness;
@@ -906,7 +908,7 @@ void Session::drawFrame(FrameTime const &time)
         levelSettings.cloudCoverage = clouds->coverage;
         levelSettings.cloudDensity = clouds->density;
     }
-    if (std::optional<float> const fog = d_world.fogDensity(); fog and not d_contactSheet)
+    if (std::optional<float> const fog = level.fog(); fog and not d_contactSheet)
         levelSettings.fogDensity = *fog;
     frameInput.settings = &levelSettings;
     frameInput.draws = d_draws;
@@ -1030,8 +1032,10 @@ void Session::handleKey(SDL_KeyboardEvent const &key)
         d_emoteWheel.cancel();
     else if (d_levelMenu.isOpen() and (key.key == SDLK_ESCAPE or key.key == SDLK_L))
         d_levelMenu.close();
-    else if (d_levelMenu.isOpen() and key.key >= SDLK_1 and key.key < SDLK_1 + kLevels.size())
-        travel(kLevels[key.key - SDLK_1].level);
+    else if (
+        d_levelMenu.isOpen() and key.key >= SDLK_1 and
+        key.key < SDLK_1 + std::min<size_t>(d_world.index().levels.size(), 9))
+        travel(d_world.index().levels[key.key - SDLK_1].id);
     else if (d_emoteWheel.isOpen() and key.key >= SDLK_1 and key.key <= SDLK_8)
     {
         if (std::optional<size_t> const slot = d_emoteWheel.atSlot(key.key - SDLK_1))
@@ -1138,28 +1142,49 @@ void Session::applyWindowMode(WindowMode mode)
 
 void Session::respawn()
 {
-    d_player.teleport(d_world.spawnPoint());
+    d_player.teleport(d_world.level().spawnPoint());
     d_world.resetDynamicObjects();
     d_playerCamera.dropIn(kDropIn);
 }
 
 void Session::restart()
 {
-    d_player.teleport(d_world.restartPoint());
-    if (d_world.onCourse())
-        d_playerCamera.turn(d_world.restartYaw() - d_playerCamera.yawDegrees());
+    d_player.teleport(d_world.level().restartPoint());
+    if (d_world.level().hasCheckpoints())
+        d_playerCamera.turn(d_world.level().restartYaw() - d_playerCamera.yawDegrees());
     d_world.resetDynamicObjects();
     d_playerCamera.dropIn(kDropIn);
 }
 
-// Travels to a level: its start, facing along +z, with the meadow's balls put back.
-void Session::travel(Level level)
+// Travels to a level (loading it unless it is the current one): its start, facing the way its
+// spawn faces, with its balls put back.
+void Session::travel(std::string const &level)
 {
     d_levelMenu.close();
-    d_world.setLevel(level, d_renderer);
+    if (level != d_world.levelId() and not d_world.setLevel(level))
+        return;
+    d_world.level().clearCheckpoint();
     respawn();
-    d_playerCamera.turn(180.0f - d_playerCamera.yawDegrees());
-    d_devUI.notify(levelInfo(level).name);
+    d_playerCamera.turn(d_world.level().desc().spawnYaw - d_playerCamera.yawDegrees());
+    d_devUI.notify(d_world.levelEntry().name);
+}
+
+// Moves the player next to a named marker (`offset` from it), travelling to the first level
+// that has one if the current level doesn't.
+void Session::teleportToMarker(std::string const &name, glm::vec3 offset)
+{
+    if (not d_world.level().marker(name))
+        for (LevelEntry const &entry : d_world.index().levels)
+            if (entry.id != d_world.levelId())
+            {
+                travel(entry.id);
+                if (d_world.level().marker(name))
+                    break;
+            }
+    if (std::optional<glm::vec3> const marker = d_world.level().marker(name))
+        d_player.teleport(*marker + offset);
+    else
+        log::warn("No level has a marker \"{}\"", name);
 }
 
 void Session::playQueuedEmotes()
@@ -1364,16 +1389,10 @@ void Session::buildGamePanels()
             restart();
         ImGui::SameLine();
         if (ImGui::Button("Parkour course"))
-        {
-            d_world.setLevel(Level::Meadow, d_renderer);
-            d_player.teleport(d_world.parkour());
-        }
+            teleportToMarker("parkour", glm::vec3(0.0f));
         ImGui::SameLine();
         if (ImGui::Button("Teleport to tea table"))
-        {
-            d_world.setLevel(Level::Meadow, d_renderer);
-            d_player.teleport(d_world.landmark() + glm::vec3(0, 2, 0));
-        }
+            teleportToMarker("landmark", {0.0f, 2.0f, 0.0f});
     }
     if (ImGui::CollapsingHeader("Display"))
     {
@@ -1431,7 +1450,8 @@ void Session::drawGameOverlay()
             d_sheetShot->label.c_str());
     }
     d_emoteWheel.draw(d_devUI.scale());
-    if (std::optional<Level> const chosen = d_levelMenu.draw(d_world.level(), d_devUI.scale()))
+    if (std::optional<std::string> const chosen =
+            d_levelMenu.draw(d_world.index(), d_world.levelId(), d_devUI.scale()))
         travel(*chosen);
 }
 

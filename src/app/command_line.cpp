@@ -164,8 +164,8 @@ bool setWord(
 
 bool setLevel(Parser &parser, std::string_view value)
 {
-    return setWord(
-        value, parser.command.app.level, {"meadow", "parkour", "cloudbreak", "goldenhour"});
+    parser.command.app.level = value;
+    return not value.empty();
 }
 
 bool setDlss(Parser &parser, std::string_view value)
@@ -328,7 +328,7 @@ Option const kPlayerOptions[] = {
      "name",
      "start as this character (models in assets/, assets/private/)",
      setText<&AppOptions::character>},
-    {"--level", "name", "start in this level: meadow, parkour, cloudbreak, goldenhour", setLevel},
+    {"--level", "id", "start in this level (its folder in assets/levels)", setLevel},
     {"--checkpoint",
      "n",
      "start at checkpoint n of the level's course (1 = first)",

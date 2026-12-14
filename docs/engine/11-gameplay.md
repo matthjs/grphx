@@ -41,29 +41,38 @@ h = h_{\text{tea hill}} + \big(18\cdot\text{fBm}_4(\mathbf{x}/260) + 0.4\cdot\te
 
 The same heights feed rendering, physics, grass and water.
 
-**Levels** (`world/level.hpp`, `game/level_menu.*`). L opens a menu of levels: the meadow, a
-parkour arena, Cloudbreak and Golden Hour. All are built at startup in one physics world, the arena
-600 m east and 150 m up, Cloudbreak in its own valley 1600 m north and Golden Hour in one 1600 m
-west, so travelling is a teleport, not a reload. Cloudbreak and Golden Hour are course levels
-(`World::CourseLevel`: a terrain, a `CourseLayout` and its terrain chunks), built by the shared
-`CourseBuilder` (`world/course_builder.*`).
-Only the current level's objects are drawn. A level with terrain gives the renderer its grass, lake
-and mirror when you arrive (`World::applyScenery`); the arena has neither grass nor water. Falling
-off restarts from the last checkpoint reached.
+**Levels** (`level/`, `world/world.*`, `game/level_menu.*`). Levels are data, not code: each is a
+file, `assets/levels/<id>/level.json`, listed in `assets/levels/index.json` (the menu's order and
+the start level). A level file holds its environment (procedural terrain settings, ground texture,
+grass, the sun's elevation per checkpoint, a cloud layer, haze), its spawn, its rules (a kill
+height, kill volumes, the checkpoint from which the ground is out of bounds) and its objects:
+boxes, cylinders, fluted columns, surf wedges, glTF models, props built in C++ (`builtin`:
+the tea set, the mirror frame, test spheres, the meadow's rocks), checkpoints, mirrors, balls and
+named markers. Objects name assets by id; `assets/library.json` maps ids to files. Adding a level
+is adding a folder and an index entry, without code. The format and its reasoning are in
+`docs/plans/levels-as-data.md`.
 
-**Cloudbreak** (`world/cloudbreak_course.*`) is a course in five zones, each built around one move
+One level is loaded at a time, around its own origin. `World::setLevel` reads the file
+(`readLevel`) and builds a `LevelRuntime`, which owns everything the level makes: its meshes and
+textures (a renderer resource scope) and its physics bodies, all freed when you leave. Primitives
+are merged into one mesh per 64 m region and texture set. L opens the menu of levels; picking one
+loads it. In dev mode a changed level file reloads while the game runs, as shaders do, keeping
+the player where they stand. A level with terrain gives the renderer its grass, lake and mirror
+when you arrive (`LevelRuntime::applyScenery`); the arena has neither grass nor water. Falling off
+restarts from the last checkpoint reached, facing along the route (the checkpoint's `yaw`).
+
+**Cloudbreak** (`assets/levels/cloudbreak`) is a course in five zones, each built around one move
 set and one rendering technique: stepping stones and a ruined wall to run along across a lake
 (grass, waves, ripples), a marble hall with pits, wall-run walls, a slatted roof and a tall mirror
 (planar reflection, clearcoat, ambient occlusion, velvet banners), a foundry of beams, copper and
 brass tiers and a chrome shaft over glowing molten metal (metals, emission), floating sky stairs
 with a wall-run chain, and a neon summit with a slide to the finish. Four wall-jump shafts
 climb 34 m through the clouds between the stairs and the summit. The bridge, summit and finish
-all sit above the cloud tops. The sun sets as
-you climb: each checkpoint lowers it, eased over a few seconds (`World::sun`), from afternoon at
-the lake to sunset at the summit, where the neon (emissive surfaces, ch. 4) glows. Glowing strips
+all sit above the cloud tops. The sun sets as you climb: each checkpoint lowers it, eased over a
+few seconds (`LevelRuntime::sun`), from afternoon at the lake to sunset at the summit, where the
+neon (emissive surfaces, ch. 4) glows. Glowing strips
 mark the route: cyan along walls to run on, amber along ledges to catch. Past the hall, landing on
-the valley floor counts as falling off. The course is built as data (`CourseLayout`: boxes and
-cylinders, one mesh per zone), and its jumps reuse the arena's tested distances.
+the valley floor counts as falling off. Its jumps reuse the arena's tested distances.
 
 The arena is a course of plain blocks, one colour per move: 0.6 m steps (jumps), 3/5/7 m platform gaps (running and sprinting jumps), a 3 m block
 (vault or double jump), an 18 m gap beside a wall (wall run), a shaft climbed by wall jumps, a
@@ -78,18 +87,18 @@ A fall 40 m restarts the course (110 m over the surf course); R respawns at the 
 reached. A running jump covers about 6.5 m, a sprinting one about 10.5 m, a
 sprinting double jump about 18 m.
 
-**Golden Hour** (`world/golden_hour_course.*`) is built from photoscanned CC0 models from Poly
+**Golden Hour** (`assets/levels/goldenhour`) is built from photoscanned CC0 models from Poly
 Haven (`assets/polyhaven.json`; `tools/fetch_assets.py` downloads them into the git-ignored
 `assets/downloaded/`). An ancient sanctuary in ruins: a paved way between broken columns, a
 ruined bridge of piers across the lake with a fallen column to run along, a stair collapsed in two
 places (crossed on column stumps) and a temple on the hill whose front beams are the finish. The
-stonework is built from course pieces with photoscanned texture sets (`CoursePiece::texture`:
+stonework is built from primitives with photoscanned texture sets (an object's `texture`:
 chamfered blocks, fluted columns); trees, shrubs and weeds are cut-out foliage
-(`MeshData::masked`, one node of a set each via `ModelPlacement::part`), drawn coarser with
+(`MeshData::masked`, one node of a set each via a model object's `part`), drawn coarser with
 distance (`Renderer::setLevelOfDetail`). Craggy mountains ring the horizon
 (`TerrainSettings::rimRidges`), and the terrain wears a tiling ground texture instead of the
-meadow's grass (`CourseLayout::groundTexture`, `CourseLayout::grass`). Each model file is loaded once, however
-often it is placed (`World::loadModels`), with a Jolt mesh shape for collision. Without the
+meadow's grass (the terrain's `ground` and `grass`). Each model file is loaded once, however
+often it is placed (`LevelRuntime::loadModels`), with a Jolt mesh shape for collision. Without the
 downloads the level still loads, as bare terrain with its lake.
 
 ## 11.3 Physics
